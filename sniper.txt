@@ -1,9 +1,16 @@
-local SCRIPT_VERSION = "v1.0-ready"
-print("[SNIPER " .. SCRIPT_VERSION .. "] Готовый скрипт запущен")
+local SCRIPT_VERSION = "v2.3"
+local DEBUG = true
+local STAY_SECONDS = 30
+
+print("[SNIPER " .. SCRIPT_VERSION .. "] Старт v2.3 — окно получено")
+warn("[SNIPER " .. SCRIPT_VERSION .. "] Проверка вывода в консоль F9")
+
+getgenv().SNIPER_RUNNING = true
+getgenv().SNIPER_JOBID = game.JobId
+getgenv().SNIPER_VERSION = SCRIPT_VERSION
 
 local Webhook = "Webhook Here"
 
--- Чёрный список: вписывай точные названия предметов через запятую
 local Blacklist = {
     -- "Пример названия предмета",
 }
@@ -58,6 +65,14 @@ local Config = {
     }
 }
 
+local function slog(...)
+    print("[SNIPER " .. SCRIPT_VERSION .. "]", ...)
+end
+
+local function swarn(...)
+    warn("[SNIPER " .. SCRIPT_VERSION .. "]", ...)
+end
+
 if not game:IsLoaded() then
     game.Loaded:Wait()
 end
@@ -66,7 +81,7 @@ local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
 
 local loadWait = 0
-while not LocalPlayer:GetAttribute("__LOADED") and loadWait < 10 do
+while not LocalPlayer:GetAttribute("__LOADED") and loadWait < 8 do
     task.wait(0.25)
     loadWait = loadWait + 0.25
 end
@@ -74,31 +89,47 @@ end
 local TeleportService = game:GetService("TeleportService")
 
 if game.PlaceId ~= 15502339080 then
-    print("[SNIPER " .. SCRIPT_VERSION .. "] Не в Trading Plaza, телепорт...")
+    slog("Не в Trading Plaza, телепорт...")
     TeleportService:Teleport(15502339080, LocalPlayer)
     return
 end
 
 local HttpService = game:GetService("HttpService")
 local HttpRequest = (syn and syn.request) or http_request or request or (http and http.request)
+
 local getUpvals = (type(getupvalues) == "function" and getupvalues)
     or (debug and type(debug.getupvalues) == "function" and debug.getupvalues)
-    or (type(getupvalue) == "function" and getupvalue)
+    or nil
 
-local BoothCmds = require(game.ReplicatedStorage.Library.Client:WaitForChild("BoothCmds"))
-local Booths = {}
-if type(BoothCmds.getState) == "function" and getUpvals then
-    local ok, ups = pcall(getUpvals, BoothCmds.getState)
-    if ok and type(ups) == "table" then
-        Booths = ups
-    end
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Library = ReplicatedStorage:WaitForChild("Library", 10)
+local ClientLib = Library and Library:WaitForChild("Client", 10)
+local BoothCmds = ClientLib and require(ClientLib:WaitForChild("BoothCmds", 10))
+local Currency = ClientLib and require(ClientLib:WaitForChild("CurrencyCmds", 10))
+local Network = ReplicatedStorage:WaitForChild("Network", 10)
+local PurchaseThing = Network and Network:WaitForChild("Booths_RequestPurchase", 10)
+
+if not BoothCmds or not Currency or not Network or not PurchaseThing then
+    swarn("Не загрузились модули/ремоуты")
+    return
 end
 
-local Currency = require(game.ReplicatedStorage.Library.Client.CurrencyCmds)
-local DiamondCount = Currency.Get("Diamonds")
-print("[SNIPER " .. SCRIPT_VERSION .. "] Баланс гемов:", DiamondCount, "| Таблиц в Booths:", #Booths)
+local Suffixes = {k = 1e3, m = 1e6, b = 1e9, t = 1e12}
+local CategoryMaxPrice = {}
+for className, entries in pairs(Config) do
+    local best = 0
+    for _, entry in ipairs(entries) do
+        local num, suf = tostring(entry.MaxPrice or ""):match("^(%d+%.?%d*)([kmbtKMBT]?)$")
+        if num then
+            local val = tonumber(num) * (Suffixes[suf and suf:lower() or ""] or 1)
+            if val > best then best = val end
+        end
+    end
+    CategoryMaxPrice[className] = best
+end
 
-local PurchaseThing = game.ReplicatedStorage.Network.Booths_RequestPurchase
+local DiamondCount = Currency.Get("Diamonds")
+slog("Баланс гемов:", DiamondCount)
 
 local function Suffix(Info)
     if Info >= 1e12 then local v = Info/1e12 return v % 1 == 0 and ("%.0ft"):format(v) or ("%.2ft"):format(v):gsub("%.0*t", "t"):gsub("0*t", "t")
@@ -161,10 +192,10 @@ local function Purchase(UserId, ListingUid, Quantity, ItemData, ItemPrice, Icon)
         return PurchaseThing:InvokeServer(unpack(args))
     end)
 
-    print("[SNIPER " .. SCRIPT_VERSION .. "] Ответ PurchaseThing:", DisplayName, "Success=", tostring(Success), "Result=", tostring(Result))
+    slog("Ответ PurchaseThing:", DisplayName, "Success=", tostring(Success), "Result=", tostring(Result))
 
     if Success and Result then
-        print("[SNIPER " .. SCRIPT_VERSION .. "] КУПЛЕНО:", DisplayName, "x" .. Quantity, "за", Suffix(ItemPrice * Quantity))
+        slog("КУПЛЕНО:", DisplayName, "x" .. Quantity, "за", Suffix(ItemPrice * Quantity))
         SendWebhook(DisplayName, Quantity, ItemPrice, Rap, Icon)
         return true
     else
@@ -194,10 +225,9 @@ local function CheckVariants(i, v)
 end
 
 local function MaxPrice(i, v)
-    local Suffixes = {k = 1e3, m = 1e6, b = 1e9, t = 1e12}
-    local Number, Suffix = tostring(i.MaxPrice):match("^(%d+%.?%d*)([kmbtKMBT]?)$")
+    local Number, Suf = tostring(i.MaxPrice):match("^(%d+%.?%d*)([kmbtKMBT]?)$")
     if not Number then return false end
-    if v.DiamondCost > (tonumber(Number) * (Suffixes[Suffix and Suffix:lower() or ""] or 1)) then return false end
+    if v.DiamondCost > (tonumber(Number) * (Suffixes[Suf and Suf:lower() or ""] or 1)) then return false end
     return true
 end
 
@@ -226,59 +256,287 @@ local function TeleportToBooth(UserId)
     return false
 end
 
-print("[SNIPER " .. SCRIPT_VERSION .. "] Сканирование лавок...")
+local function IsBoothData(t)
+    return type(t) == "table" and type(rawget(t, "Listings")) == "table" and rawget(t, "Player") ~= nil
+end
 
-for _, Players in pairs(Booths) do
-    if type(Players) == "table" then
-        for _, BoothData in pairs(Players) do
-            if type(BoothData) == "table" and BoothData.Listings and BoothData.Player then
-                for Uid, v in pairs(BoothData.Listings) do
-                    local ok, err = pcall(function()
-                        local DisplayName = v.Item:GetName()
-                        if IsBlacklisted(DisplayName) then return end
+local function GetValidOwners()
+    local owners, count = {}, 0
+    local things = workspace:FindFirstChild("__THINGS")
+    local folder = things and things:FindFirstChild("Booths")
+    if folder then
+        for _, model in ipairs(folder:GetChildren()) do
+            local o = model:GetAttribute("Owner")
+            if o ~= nil and tostring(o) ~= "" and tostring(o) ~= "0" then
+                owners[tostring(o)] = true
+                count = count + 1
+            end
+        end
+    end
+    return owners, count
+end
 
-                        local Class = v.Item.Class.Name
-                        local Amount = v.Item._data._am or 1
-                        local UserId = BoothData.Player.UserId
-                        local Icon = v.Item:GetIcon()
+local function OwnerOf(b)
+    local p = rawget(b, "Player")
+    local ok, id = pcall(function() return p.UserId end)
+    if ok and type(id) == "number" then
+        return id, p
+    end
+end
 
-                        if Config[Class] then
-                            local configEntry = ConfigHelper(Config[Class], DisplayName, v)
-                            if configEntry and CheckVariants(configEntry, v) and MaxPrice(configEntry, v) and PercentOffRap(configEntry, v) then
-                                local Quantity = math.min(Amount, math.floor(DiamondCount / v.DiamondCost))
-                                if Quantity > 0 then
-                                    print("[SNIPER " .. SCRIPT_VERSION .. "] Кандидат:", DisplayName, "x" .. Quantity, "Цена:", v.DiamondCost, "RAP:", v.Item:GetRAP())
-                                    if TeleportToBooth(UserId) then
-                                        task.wait(0.3)
-                                        if v.ReadyTimestamp and workspace:GetServerTimeNow() < v.ReadyTimestamp then
-                                            task.wait(v.ReadyTimestamp - workspace:GetServerTimeNow())
-                                        end
-                                        local Success = Purchase(UserId, Uid, Quantity, v.Item, v.DiamondCost, Icon)
-                                        if Success then
-                                            DiamondCount = DiamondCount - (v.DiamondCost * Quantity)
-                                        end
-                                        task.wait(1)
-                                    else
-                                        warn("[SNIPER " .. SCRIPT_VERSION .. "] Не нашёл модель лавки для UserId:", UserId)
-                                    end
-                                end
-                            end
-                        end
-                    end)
-                    if not ok then
-                        warn("[SNIPER " .. SCRIPT_VERSION .. "] Ошибка лота:", err)
+local UpvalSources = nil
+local function GetUpvalSources()
+    if UpvalSources then return UpvalSources end
+    local sources, seen = {}, {}
+    local function walk(fn, depth)
+        if depth > 3 or type(fn) ~= "function" or seen[fn] or not getUpvals then return end
+        seen[fn] = true
+        local ok, ups = pcall(getUpvals, fn)
+        if not ok or type(ups) ~= "table" then return end
+        for _, up in next, ups do
+            if type(up) == "table" and not seen[up] then
+                seen[up] = true
+                table.insert(sources, up)
+            elseif type(up) == "function" then
+                walk(up, depth + 1)
+            end
+        end
+    end
+    for _, v in next, BoothCmds do
+        if type(v) == "function" then walk(v, 1) end
+    end
+    UpvalSources = sources
+    return sources
+end
+
+local function CollectBooths(useGC)
+    local list, seen = {}, {}
+    local owners, ownerCount = GetValidOwners()
+    local myId = LocalPlayer.UserId
+
+    local function consider(t)
+        if seen[t] or not IsBoothData(t) then return end
+        local id, p = OwnerOf(t)
+        if not id or id == myId then return end
+        if typeof(p) == "Instance" and p.Parent ~= Players then return end
+        if ownerCount > 0 and not owners[tostring(id)] then return end
+        seen[t] = true
+        table.insert(list, t)
+    end
+
+    for _, src in ipairs(GetUpvalSources()) do
+        consider(src)
+        pcall(function()
+            for _, child in next, src do
+                if type(child) == "table" then
+                    consider(child)
+                    for _, sub in next, child do
+                        if type(sub) == "table" then consider(sub) end
                     end
-                    task.wait(0.05)
                 end
             end
+        end)
+    end
+
+    if useGC and type(getgc) == "function" then
+        local ok, gc = pcall(getgc, true)
+        if ok and type(gc) == "table" then
+            for _, obj in ipairs(gc) do
+                if type(obj) == "table" then consider(obj) end
+            end
+        end
+    end
+
+    return list
+end
+
+local Seen = {}
+local Busy = false
+local BoothList = {}
+local LastGC = 0
+local FirstScanDone = false
+
+local function HandleListing(UserId, Uid, v)
+    local item, cost = v.Item, v.DiamondCost
+    if not item or type(cost) ~= "number" or cost <= 0 then return end
+
+    local className = item.Class and item.Class.Name
+    local maxCat = className and CategoryMaxPrice[className]
+    if not maxCat or cost > DiamondCount or cost > maxCat then return end
+
+    local DisplayName = item:GetName()
+    if IsBlacklisted(DisplayName) then return end
+
+    local configEntry = ConfigHelper(Config[className], DisplayName, v)
+    if not (configEntry and CheckVariants(configEntry, v) and MaxPrice(configEntry, v) and PercentOffRap(configEntry, v)) then
+        return
+    end
+
+    local Amount = (item._data and item._data._am) or 1
+    local Quantity = math.min(Amount, math.floor(DiamondCount / cost))
+    if Quantity <= 0 then return end
+
+    local Icon = item:GetIcon()
+    slog("Кандидат:", DisplayName, "x" .. Quantity, "Цена:", cost, "RAP:", item:GetRAP())
+
+    if not TeleportToBooth(UserId) then
+        swarn("Не нашёл модель лавки для UserId:", UserId)
+        return
+    end
+    task.wait(0.2)
+
+    local ready = v.ReadyTimestamp
+    if ready and workspace:GetServerTimeNow() < ready then
+        task.wait(ready - workspace:GetServerTimeNow())
+    end
+
+    if Purchase(UserId, Uid, Quantity, item, cost, Icon) then
+        DiamondCount = DiamondCount - (cost * Quantity)
+    end
+    task.wait(0.3)
+end
+
+local function ScanAll()
+    if Busy then return end
+    Busy = true
+
+    pcall(function()
+        BoothList = CollectBooths(false)
+        if #BoothList == 0 and os.clock() - LastGC > 3 then
+            LastGC = os.clock()
+            BoothList = CollectBooths(true)
+        end
+
+        for _, BoothData in ipairs(BoothList) do
+            local UserId = OwnerOf(BoothData)
+            local listings = rawget(BoothData, "Listings")
+            if UserId and type(listings) == "table" then
+                local snapshot = {}
+                for Uid, v in next, listings do
+                    snapshot[#snapshot + 1] = {Uid, v}
+                end
+                for _, pair in ipairs(snapshot) do
+                    local Uid, v = pair[1], pair[2]
+                    local key = UserId .. ":" .. tostring(Uid)
+                    if not Seen[key] and type(v) == "table" then
+                        Seen[key] = true
+                        local ok, err = pcall(HandleListing, UserId, Uid, v)
+                        if not ok then swarn("Ошибка лота:", err) end
+                    end
+                end
+            end
+        end
+    end)
+
+    FirstScanDone = FirstScanDone or #BoothList > 0
+    Busy = false
+end
+
+local function Dump(v, depth, maxKeys)
+    if type(v) ~= "table" then return typeof(v) .. ":" .. tostring(v) end
+    if depth <= 0 then return "{...}" end
+    local parts, n = {}, 0
+    for k, val in next, v do
+        n = n + 1
+        if n > maxKeys then parts[#parts + 1] = "..." break end
+        parts[#parts + 1] = tostring(k) .. "=" .. Dump(val, depth - 1, maxKeys)
+    end
+    return "{" .. table.concat(parts, ", ") .. "}"
+end
+
+local function Diagnostics()
+    swarn("=== ДИАГНОСТИКА: лавки не найдены ===")
+    local keys = {}
+    for k, v in next, BoothCmds do keys[#keys + 1] = tostring(k) .. ":" .. typeof(v) end
+    swarn("BoothCmds:", table.concat(keys, ", "))
+
+    local rem = {}
+    for _, c in ipairs(Network:GetChildren()) do
+        if c.Name:find("Booth") then rem[#rem + 1] = c.Name .. "(" .. c.ClassName .. ")" end
+    end
+    swarn("Network Booth*:", table.concat(rem, ", "))
+
+    local owners, count = GetValidOwners()
+    local ol = {}
+    for id in pairs(owners) do ol[#ol + 1] = id end
+    swarn("Моделей лавок с Owner:", count, "|", table.concat(ol, ","))
+    swarn("getupvalues:", tostring(getUpvals ~= nil), "| upvalue-таблиц:", #GetUpvalSources(), "| getgc:", tostring(type(getgc) == "function"))
+
+    if type(getgc) == "function" then
+        local ok, gc = pcall(getgc, true)
+        if ok then
+            local total, shown = 0, 0
+            for _, obj in ipairs(gc) do
+                if type(obj) == "table" and type(rawget(obj, "Listings")) == "table" then
+                    total = total + 1
+                    if shown < 3 then
+                        shown = shown + 1
+                        swarn("Образец таблицы с Listings:", select(2, pcall(Dump, obj, 1, 12)))
+                    end
+                end
+            end
+            swarn("В GC таблиц с Listings (без фильтра):", total)
         end
     end
 end
 
-print("[SNIPER " .. SCRIPT_VERSION .. "] Сканирование завершено. Жду 30 сек до смены сервера...")
+local Dirty, DirtyAt = true, 0
+local DebugShown = 0
+
+local Broadcast = Network:FindFirstChild("Booths_Broadcast")
+if Broadcast and Broadcast:IsA("RemoteEvent") then
+    Broadcast.OnClientEvent:Connect(function(...)
+        Dirty, DirtyAt = true, os.clock()
+        if DEBUG and DebugShown < 6 then
+            DebugShown = DebugShown + 1
+            local args = table.pack(...)
+            local out = {}
+            for i = 1, args.n do
+                local ok, s = pcall(Dump, args[i], 3, 8)
+                out[#out + 1] = ok and s or "?"
+            end
+            slog("Broadcast #" .. DebugShown .. ":", table.concat(out, " | "))
+        end
+    end)
+    slog("Подписка на Booths_Broadcast: OK")
+else
+    swarn("Booths_Broadcast не найден/не RemoteEvent — работаю только по таймеру (каждые 2 сек)")
+end
+
+task.spawn(function()
+    local last = 0
+    while true do
+        local now = os.clock()
+        if (Dirty and now - DirtyAt >= 0.1) or now - last >= 2 then
+            Dirty = false
+            last = now
+            ScanAll()
+        end
+        task.wait(0.1)
+    end
+end)
+
+local waited = 0
+while not FirstScanDone and waited < 25 do
+    task.wait(0.5)
+    waited = waited + 0.5
+end
+if #BoothList == 0 then
+    slog("Лавок найдено: 0")
+    if DEBUG then Diagnostics() end
+else
+    local n = 0
+    for _, b in ipairs(BoothList) do
+        for _ in next, rawget(b, "Listings") do n = n + 1 end
+    end
+    slog("Лавок найдено:", #BoothList, "| лотов:", n)
+end
+
+slog("Слушаю лавки " .. STAY_SECONDS .. " сек до смены сервера...")
 
 while true do
-    task.wait(30)
+    task.wait(STAY_SECONDS)
+    while Busy do task.wait(0.2) end
     local ok, raw = pcall(function()
         return game:HttpGet("https://games.roblox.com/v1/games/15502339080/servers/Public?sortOrder=Asc&limit=100")
     end)
@@ -292,7 +550,7 @@ while true do
                 end
             end
             if #Servers > 0 then
-                print("[SNIPER " .. SCRIPT_VERSION .. "] Прыгаю на новый сервер...")
+                slog("Прыгаю на новый сервер...")
                 TeleportService:TeleportToPlaceInstance(15502339080, Servers[math.random(#Servers)])
             end
         end
