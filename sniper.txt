@@ -61,7 +61,7 @@ local Config = {
     }
 }
 
-print("[SNIPER] Запуск скрипта...")
+print("[SNIPER-VEL] Запуск...")
 
 if not game:IsLoaded() then
     game.Loaded:Wait()
@@ -74,7 +74,7 @@ until game.Players.LocalPlayer:GetAttribute("__LOADED")
 local TeleportService = game:GetService("TeleportService")
 
 if game.PlaceId ~= 15502339080 then
-    print("[SNIPER] Не в Trading Plaza, телепорт...")
+    print("[SNIPER-VEL] Не в Trading Plaza, телепорт...")
     TeleportService:Teleport(15502339080, game.Players.LocalPlayer)
     return
 end
@@ -84,98 +84,19 @@ local HttpRequest = (syn and syn.request) or http_request or request or (http an
 local getUpvals = (type(getupvalues) == "function" and getupvalues)
     or (debug and type(debug.getupvalues) == "function" and debug.getupvalues)
     or (type(getupvalue) == "function" and getupvalue)
-local getGc = getgc or (debug and type(debug.getgc) == "function" and debug.getgc)
 
-local ClientLib = game:GetService("ReplicatedStorage"):WaitForChild("Library"):WaitForChild("Client")
-local BoothsFolder = workspace:WaitForChild("__THINGS"):WaitForChild("Booths")
-
-local ActiveOwners = {}
-for _, boothModel in ipairs(BoothsFolder:GetChildren()) do
-    local ownerId = boothModel:GetAttribute("Owner")
-    if ownerId ~= nil then
-        ActiveOwners[tostring(ownerId)] = boothModel
-    end
-end
-
-local function safeRawGet(tbl, key)
-    if type(tbl) ~= "table" then return nil end
-    local ok, val = pcall(rawget, tbl, key)
-    return ok and val or nil
-end
-
-local function isSafePlainTable(tbl)
-    if type(tbl) ~= "table" then return false end
-    local ok, mt = pcall(getmetatable, tbl)
-    if ok and type(mt) == "table" then
-        local idx = safeRawGet(mt, "__index")
-        if type(idx) == "function" then
-            -- Отсекаем кастомные прототипные таблицы вроде DropTable
-            return false
-        end
-    end
-    return true
-end
-
+local BoothCmds = require(game.ReplicatedStorage.Library.Client:WaitForChild("BoothCmds"))
 local Booths = {}
-local seenBoothOwners = {}
-
-local function collectBoothEntriesFromMap(mapTbl)
-    if not isSafePlainTable(mapTbl) then return end
-    local ok = pcall(function()
-        for _, v in pairs(mapTbl) do
-            if isSafePlainTable(v) then
-                local playerObj = safeRawGet(v, "Player")
-                local listingsObj = safeRawGet(v, "Listings")
-                if isSafePlainTable(playerObj) and isSafePlainTable(listingsObj) then
-                    local uid = safeRawGet(playerObj, "UserId")
-                    if uid ~= nil then
-                        local key = tostring(uid)
-                        if not seenBoothOwners[key] then
-                            seenBoothOwners[key] = true
-                            table.insert(Booths, v)
-                        end
-                    end
-                end
-            end
-        end
-    end)
-    if not ok then return end
-end
-
--- 1. Пробуем BoothCmds
-local okBooth, BoothCmds = pcall(function()
-    return require(ClientLib:WaitForChild("BoothCmds"))
-end)
-if okBooth and type(BoothCmds) == "table" and getUpvals then
-    local fn = safeRawGet(BoothCmds, "getState")
-    if type(fn) == "function" then
-        local okUp, ups = pcall(getUpvals, fn)
-        if okUp and type(ups) == "table" then
-            for _, up in pairs(ups) do
-                collectBoothEntriesFromMap(up)
-            end
-        end
+if type(BoothCmds.getState) == "function" and getUpvals then
+    local ok, ups = pcall(getUpvals, BoothCmds.getState)
+    if ok and type(ups) == "table" then
+        Booths = ups
     end
 end
 
--- 2. Если пусто, безопасно сканируем таблицы из getgc()
-if #Booths == 0 and type(getGc) == "function" then
-    local okGc, gcList = pcall(getGc, true)
-    if okGc and type(gcList) == "table" then
-        for i = 1, #gcList do
-            local obj = gcList[i]
-            if isSafePlainTable(obj) then
-                collectBoothEntriesFromMap(obj)
-            end
-        end
-    end
-end
-
-print("[SNIPER] Лавок в workspace:", #BoothsFolder:GetChildren(), "| Найдено лавок с данными:", #Booths)
-
-local Currency = require(ClientLib:WaitForChild("CurrencyCmds"))
+local Currency = require(game.ReplicatedStorage.Library.Client.CurrencyCmds)
 local DiamondCount = Currency.Get("Diamonds")
-print("[SNIPER] Текущий баланс гемов:", DiamondCount)
+print("[SNIPER-VEL] Баланс гемов:", DiamondCount)
 
 local PurchaseThing = game.ReplicatedStorage.Network.Booths_RequestPurchase
 
@@ -244,8 +165,10 @@ local function Purchase(UserId, ListingUid, Quantity, ItemData, ItemPrice, Icon)
         return PurchaseThing:InvokeServer(unpack(args))
     end)
     
+    print("[SNIPER-VEL] Ответ PurchaseThing:", DisplayName, "Success=", tostring(Success), "Result=", tostring(Result))
+
     if Success and Result then
-        print("[SNIPER] КУПЛЕНО:", DisplayName, "x" .. Quantity, "за", Suffix(ItemPrice * Quantity))
+        print("[SNIPER-VEL] КУПЛЕНО:", DisplayName, "x" .. Quantity, "за", Suffix(ItemPrice * Quantity))
         SendWebhook(DisplayName, Quantity, ItemPrice, Rap, Icon)
         return true
     else
@@ -291,13 +214,7 @@ local function PercentOffRap(i, v)
 end
 
 local function TeleportToBooth(UserId)
-    local boothModel = ActiveOwners[tostring(UserId)]
-    if boothModel and boothModel.Parent then
-        local BoothCFrame = boothModel:GetPivot()
-        Hrp.CFrame = CFrame.new(BoothCFrame.Position + BoothCFrame.LookVector * 5 + Vector3.new(0, 3, 0), BoothCFrame.Position)
-        return true
-    end
-    for _, v in pairs(BoothsFolder:GetChildren()) do
+    for _, v in pairs(workspace.__THINGS.Booths:GetChildren()) do
         if tostring(v:GetAttribute("Owner")) == tostring(UserId) then
             local BoothCFrame = v:GetPivot()
             Hrp.CFrame = CFrame.new(BoothCFrame.Position + BoothCFrame.LookVector * 5 + Vector3.new(0, 3, 0), BoothCFrame.Position)
@@ -306,56 +223,61 @@ local function TeleportToBooth(UserId)
     end
 end
 
-print("[SNIPER] Начинаю сканирование лавок...")
+print("[SNIPER-VEL] Сканирование лавок...")
 
-for _, BoothData in ipairs(Booths) do
-    local playerObj = safeRawGet(BoothData, "Player")
-    local listingsObj = safeRawGet(BoothData, "Listings")
-    if isSafePlainTable(playerObj) and isSafePlainTable(listingsObj) then
-        for Uid, v in pairs(listingsObj) do
-            local ok, err = pcall(function()
-                if not isSafePlainTable(v) then return end
-                local itemObj = safeRawGet(v, "Item")
-                local diamondCost = safeRawGet(v, "DiamondCost")
-                if not itemObj or not diamondCost then return end
+for _, Players in pairs(Booths) do
+    if type(Players) == "table" then
+        for _, BoothData in pairs(Players) do
+            if type(BoothData) == "table" and BoothData.Listings and BoothData.Player then
+                for Uid, v in pairs(BoothData.Listings) do
+                    local ok, err = pcall(function()
+                        local DisplayName = v.Item:GetName()
+                        if IsBlacklisted(DisplayName) then return end
 
-                local DisplayName = itemObj:GetName()
-                if IsBlacklisted(DisplayName) then return end
+                        local Class = v.Item.Class.Name
+                        local Amount = v.Item._data._am or 1
+                        local UserId = BoothData.Player.UserId
+                        local Icon = v.Item:GetIcon()
 
-                local Class = itemObj.Class.Name
-                local Amount = (itemObj._data and itemObj._data._am) or 1
-                local UserId = playerObj.UserId
-                local Icon = itemObj:GetIcon()
-
-                if Config[Class] then
-                    local configEntry = ConfigHelper(Config[Class], DisplayName, v)
-                    if configEntry and CheckVariants(configEntry, v) and MaxPrice(configEntry, v) and PercentOffRap(configEntry, v) then
-                        local Quantity = math.min(Amount, math.floor(DiamondCount / diamondCost))
-                        if Quantity > 0 then
-                            if TeleportToBooth(UserId) then
-                                task.wait(0.3)
-                                if v.ReadyTimestamp and workspace:GetServerTimeNow() < v.ReadyTimestamp then
-                                    task.wait(v.ReadyTimestamp - workspace:GetServerTimeNow())
+                        if Config[Class] then
+                            local configEntry = ConfigHelper(Config[Class], DisplayName, v)
+                            if configEntry then
+                                local okVar = CheckVariants(configEntry, v)
+                                local okPrice = MaxPrice(configEntry, v)
+                                local okRap = PercentOffRap(configEntry, v)
+                                if okVar and okPrice and okRap then
+                                    local Quantity = math.min(Amount, math.floor(DiamondCount / v.DiamondCost))
+                                    if Quantity > 0 then
+                                        print("[SNIPER-VEL] Кандидат:", DisplayName, "x" .. Quantity, "Цена:", v.DiamondCost, "RAP:", v.Item:GetRAP())
+                                        if TeleportToBooth(UserId) then
+                                            task.wait(0.3)
+                                            if v.ReadyTimestamp and workspace:GetServerTimeNow() < v.ReadyTimestamp then
+                                                task.wait(v.ReadyTimestamp - workspace:GetServerTimeNow())
+                                            end
+                                            local Success = Purchase(UserId, Uid, Quantity, v.Item, v.DiamondCost, Icon)
+                                            if Success then
+                                                DiamondCount = DiamondCount - (v.DiamondCost * Quantity)
+                                            end
+                                            task.wait(1)
+                                        else
+                                            warn("[SNIPER-VEL] Не нашёл модель лавки для UserId:", UserId)
+                                        end
+                                    end
                                 end
-                                local Success = Purchase(UserId, Uid, Quantity, itemObj, diamondCost, Icon)
-                                if Success then
-                                    DiamondCount = DiamondCount - (diamondCost * Quantity)
-                                end
-                                task.wait(1)
                             end
                         end
+                    end)
+                    if not ok then
+                        warn("[SNIPER-VEL] Ошибка лота:", err)
                     end
+                    task.wait(0.05)
                 end
-            end)
-            if not ok then
-                warn("[SNIPER] Ошибка обработки лота:", err)
             end
-            task.wait(0.05)
         end
     end
 end
 
-print("[SNIPER] Сканирование завершено. Жду 30 сек до смены сервера...")
+print("[SNIPER-VEL] Сканирование завершено. Жду 30 сек до смены сервера...")
 
 while true do
     task.wait(30)
@@ -372,7 +294,7 @@ while true do
                 end
             end
             if #Servers > 0 then
-                print("[SNIPER] Прыгаю на новый сервер...")
+                print("[SNIPER-VEL] Прыгаю на новый сервер...")
                 TeleportService:TeleportToPlaceInstance(15502339080, Servers[math.random(#Servers)])
             end
         end
