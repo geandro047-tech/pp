@@ -1,8 +1,8 @@
-local SCRIPT_VERSION = "v2.5"
-local DEBUG = true
-local STAY_SECONDS = 30
+local SCRIPT_VERSION = "v2.6"
+local DEBUG = false         -- false: чистые логи для долгой работы; true: подробный вывод событий
+local STAY_SECONDS = 30     -- сколько секунд ждать перед сменой сервера
 
-print("[SNIPER " .. SCRIPT_VERSION .. "] Запуск v2.5...")
+print("[SNIPER " .. SCRIPT_VERSION .. "] Запуск v2.6...")
 
 getgenv().SNIPER_RUNNING = true
 getgenv().SNIPER_JOBID = game.JobId
@@ -501,6 +501,62 @@ local function Dump(v, depth, maxKeys)
     return "{" .. table.concat(parts, ", ") .. "}"
 end
 
+local function FetchUrl(url)
+    if HttpRequest then
+        local ok, resp = pcall(function()
+            return HttpRequest({ Url = url, Method = "GET" })
+        end)
+        if ok and type(resp) == "table" and type(resp.Body) == "string" and #resp.Body > 0 then
+            return resp.Body
+        end
+    end
+    local ok, body = pcall(function()
+        return game:HttpGet(url)
+    end)
+    if ok and type(body) == "string" and #body > 0 then
+        return body
+    end
+    return nil
+end
+
+local function HopServer()
+    local Servers = {}
+    local urls = {
+        "https://games.roblox.com/v1/games/15502339080/servers/Public?sortOrder=Asc&limit=100",
+        "https://games.roblox.com/v1/games/15502339080/servers/Public?sortOrder=Desc&limit=100"
+    }
+    for _, url in ipairs(urls) do
+        local raw = FetchUrl(url)
+        if raw then
+            local decodedOk, data = pcall(function() return HttpService:JSONDecode(raw) end)
+            if decodedOk and type(data) == "table" and type(data.data) == "table" then
+                for _, v in ipairs(data.data) do
+                    if type(v.id) == "string" and v.id ~= game.JobId and (not v.playing or v.playing < (v.maxPlayers or 999)) then
+                        table.insert(Servers, v.id)
+                    end
+                end
+                if #Servers > 0 then break end
+            end
+        end
+    end
+
+    getgenv().SNIPER_RUNNING = nil
+    getgenv().SNIPER_JOBID = nil
+
+    if #Servers > 0 then
+        local targetId = Servers[math.random(#Servers)]
+        slog("Прыгаю на сервер:", targetId)
+        pcall(function()
+            TeleportService:TeleportToPlaceInstance(15502339080, targetId, LocalPlayer)
+        end)
+    else
+        slog("Список серверов пуст/заблокирован — пробую стандартный телепорт...")
+        pcall(function()
+            TeleportService:Teleport(15502339080, LocalPlayer)
+        end)
+    end
+end
+
 local Dirty, DirtyAt = true, 0
 local DebugShown = 0
 
@@ -536,7 +592,7 @@ task.spawn(function()
 end)
 
 local waited = 0
-while not FirstScanDone and waited < 15 do
+while not FirstScanDone and waited < 10 do
     task.wait(0.5)
     waited = waited + 0.5
 end
@@ -554,22 +610,6 @@ slog("Слушаю лавки " .. STAY_SECONDS .. " сек до смены се
 while true do
     task.wait(STAY_SECONDS)
     while Busy do task.wait(0.2) end
-    local ok, raw = pcall(function()
-        return game:HttpGet("https://games.roblox.com/v1/games/15502339080/servers/Public?sortOrder=Asc&limit=100")
-    end)
-    if ok and raw then
-        local decodedOk, data = pcall(function() return HttpService:JSONDecode(raw) end)
-        if decodedOk and data and data.data then
-            local Servers = {}
-            for _, v in ipairs(data.data) do
-                if v.playing and v.playing >= 10 and v.id ~= game.JobId then
-                    table.insert(Servers, v.id)
-                end
-            end
-            if #Servers > 0 then
-                slog("Прыгаю на новый сервер...")
-                TeleportService:TeleportToPlaceInstance(15502339080, Servers[math.random(#Servers)])
-            end
-        end
-    end
+    HopServer()
+    task.wait(5)
 end
