@@ -1,10 +1,15 @@
+if getgenv().SNIPER_RUNNING then
+    return
+end
+getgenv().SNIPER_RUNNING = true
+
 local Webhook = "Webhook Here"
 
 local Config = {
     ["Pet"] = {
-        {"All Huges", MaxPrice = "100m", PercentOffRap = "40%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
-        {"All Titanics", MaxPrice = "100m", PercentOffRap = "45%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
-        {"All Gargantuans", MaxPrice = "100m", PercentOffRap = "45%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
+        {"All Huges", MaxPrice = "100m", PercentOffRap = "20%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
+        {"All Titanics", MaxPrice = "500m", PercentOffRap = "20%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
+        {"All Gargantuans", MaxPrice = "500m", PercentOffRap = "20%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
         {"All Non Big Exclusives", MaxPrice = "50m", PercentOffRap = "70%", AllowGolden = true, AllowRainbow = true, AllowShiny = true}
     },
     ["Enchant"] = {
@@ -21,11 +26,12 @@ local Config = {
         "Huge Machine Angelus Egg", "Huge Machine Blurred Dominus Egg", "Huge Machine Butterfly Egg", "Huge Machine Kraken Egg", "Magma Unit Egg", "Valentine's Present", MaxPrice = "50m", PercentOffRap = "40%"}
     },
     ["Lootbox"] = {
-        {"Hype Egg", "Hype Egg#2", "Adventurer's Lootbox", "Global Event Gift", "Halloween Lucky Block Gift", "Titanic Easter Gift", "Time Trial Gift", "2023 Titanic Christmas Present", "2024 Anniversary Gift", "2024 Gargantuan Christmas Present",
+        {"Hype Egg", "Hype Egg#2", "Hype Egg #3", "2026 New Year's Gift", "Adventurer's Lootbox", "Global Event Gift", "Halloween Lucky Block Gift", "Titanic Easter Gift", "Time Trial Gift", "2023 Titanic Christmas Present", "2024 Anniversary Gift", "2024 Gargantuan Christmas Present",
         "2024 New Year's Gift", "2025 New Year's Gift", "Adoption Gift", "Autumn Gift", "Basketball Gift", "Buff Gym Gift", "Candy Corn Gift", "Clan Gift", "Clan Gift #2", "Color Gift", "Cosmic Basketball Gift", "Dino Gift", "Doodle Gift",
         "Elemental Gift", "Evil Gift", "Ghostface Gift", "Glitched Gift", "Good Gift", "Good vs. Evil Gift", "Graffiti Gift", "Gym Gift", "Hellfire Gift", "Huge Easter Gift", "Jolly Gift", "Love Gift", "Lucky Gift", "Magma Tower Defense Gift",
         "Matrix Tower Defense Gift", "Meteor Gift", "Pet Games Gift", "Pumpkin Gift", "Rave Gift", "School Gift", "Slime Gift", "Snowflake Gift", "Spider Gift", "Summer Gift", "Sun Angelus Gift", "Tower Defense Gift", "Tropical Gift",
-        "Turkey Gift", "Wooden Gift", MaxPrice = "50m", PercentOffRap = "50%"}
+        "Turkey Gift", "Wooden Gift", MaxPrice = "50m", PercentOffRap = "50%"},
+        {"All Exclusives", MaxPrice = "50m", PercentOffRap = "50%"}
     },
     ["Ultimate"] = {
         {"All Exclusives", MaxPrice = "50m", PercentOffRap = "40%"}
@@ -53,14 +59,12 @@ end
 local HttpService = game:GetService("HttpService")
 local HttpRequest = (syn and syn.request) or http_request or request
 
--- Получаем модуль BoothCmds через require вместо getsenv
 local BoothCmds = require(game.ReplicatedStorage.Library.Client:WaitForChild("BoothCmds"))
 local Booths = {}
 
 if type(BoothCmds.getState) == "function" then
     Booths = getupvalues(BoothCmds.getState)
 else
-    -- Запасной перебор функций модуля, если getState переименован
     for name, fn in pairs(BoothCmds) do
         if type(fn) == "function" then
             local ok, ups = pcall(getupvalues, fn)
@@ -164,8 +168,8 @@ local function ConfigHelper(i, v, Helper)
             elseif v3 == "All Huges" and Helper.Item:IsHuge() then return v2
             elseif v3 == "All Titanics" and Helper.Item:IsTitanic() then return v2
             elseif v3 == "All Gargantuans" and Helper.Item:IsGargantuan() then return v2
-            elseif v3 == "All Exclusives" and Helper.Item:GetRarity()._id == "Exclusive" then return v2
-            elseif v3 == "All Non Big Exclusives" and Helper.Item:GetRarity()._id == "Exclusive" and not Helper.Item:IsHuge() and not Helper.Item:IsTitanic() and not Helper.Item:IsGargantuan() then return v2
+            elseif v3 == "All Exclusives" and Helper.Item:GetRarity() and Helper.Item:GetRarity()._id == "Exclusive" then return v2
+            elseif v3 == "All Non Big Exclusives" and Helper.Item:GetRarity() and Helper.Item:GetRarity()._id == "Exclusive" and not Helper.Item:IsHuge() and not Helper.Item:IsTitanic() and not Helper.Item:IsGargantuan() then return v2
             end
         end
     end
