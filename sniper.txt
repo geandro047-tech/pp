@@ -1,297 +1,34 @@
-getgenv().SNIPER_RUNNING = nil
-if getgenv().SNIPER_RUNNING then
-    return
-end
-getgenv().SNIPER_RUNNING = true
-
-local Webhook = "Webhook Here"
-
--- Чёрный список: вписывай точные названия предметов через запятую
-local Blacklist = {
-    -- "Пример названия предмета",
-}
-
-local function IsBlacklisted(name)
-    for _, badName in ipairs(Blacklist) do
-        if badName == name then
-            return true
-        end
-    end
-    return false
-end
-
-local Config = {
-    ["Pet"] = {
-        {"All Huges", MaxPrice = "100m", PercentOffRap = "20%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
-        {"All Titanics", MaxPrice = "500m", PercentOffRap = "20%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
-        {"All Gargantuans", MaxPrice = "500m", PercentOffRap = "20%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
-        {"All Non Big Exclusives", MaxPrice = "50m", PercentOffRap = "70%", AllowGolden = true, AllowRainbow = true, AllowShiny = true}
-    },
-    ["Enchant"] = {
-        {"All Exclusives", MaxPrice = "50m", PercentOffRap = "45%"}
-    },
-    ["Egg"] = {
-        {"Active Huge Egg", "Buff Gym Egg", "Cosmic Basketball Egg", "Dark Unit Egg", "Event Cool Egg", "Exclusive Anime Egg", "Exclusive Atlantean Egg", "Exclusive Aura Egg", "Exclusive Balloon Egg", "Exclusive Beast Egg",
-        "Exclusive Bejeweled Egg", "Exclusive Black Hole Egg", "Exclusive Blazing Egg", "Exclusive Brainrot Egg", "Exclusive Capybara Egg", "Exclusive Cartoon Egg", "Exclusive Chad Egg", "Exclusive Classic Egg",
-        "Exclusive Cosmic Egg", "Exclusive Crystal Egg", "Exclusive Dominus Egg", "Exclusive Dot Matrix Egg", "Exclusive Dragon Egg", "Exclusive Elemental Egg", "Exclusive Emoji Egg", "Exclusive Flex Egg", "Exclusive Fruit Egg",
-        "Exclusive Googly Egg", "Exclusive Hologram Egg", "Exclusive Horror Egg", "Exclusive Hypnotic Egg", "Exclusive Jelly Egg", "Exclusive Jolly Egg", "Exclusive Jurassic Egg", "Exclusive Kaiju Egg", "Exclusive Luchador Egg",
-        "Exclusive Matryoshka Egg", "Exclusive Meme Egg", "Exclusive Midnight Egg", "Exclusive Neon Egg", "Exclusive Neon Twilight Egg", "Exclusive Nightmare Egg", "Exclusive Original Egg", "Exclusive Patchwork Egg", "Exclusive Sad Egg",
-        "Exclusive Sketch Egg", "Exclusive Snow Globe Egg", "Exclusive Snowflake Egg", "Exclusive Soul Egg", "Exclusive Spirit Egg", "Exclusive SpongeBob Egg", "Exclusive Stargazing Egg", "Exclusive Super Coral Egg", "Exclusive Super Jelly Egg",
-        "Exclusive Superhero Egg", "Exclusive Totem Egg", "Exclusive Treasure Egg", "Exclusive Valentine's Egg", "Exclusive Valkyrie Egg", "Exclusive Xmas Egg", "Exclusive Yin-Yang Egg", "Gargantuan Machine Grim Reaper Egg", "Grinch Egg", "Gym Egg",
-        "Huge Machine Angelus Egg", "Huge Machine Blurred Dominus Egg", "Huge Machine Butterfly Egg", "Huge Machine Kraken Egg", "Magma Unit Egg", "Valentine's Present", MaxPrice = "50m", PercentOffRap = "40%"}
-    },
-    ["Lootbox"] = {
-        {"Hype Egg", "Hype Egg#2", "Hype Egg #3", "2026 New Year's Gift", "Adventurer's Lootbox", "Global Event Gift", "Halloween Lucky Block Gift", "Titanic Easter Gift", "Time Trial Gift", "2023 Titanic Christmas Present", "2024 Anniversary Gift", "2024 Gargantuan Christmas Present",
-        "2024 New Year's Gift", "2025 New Year's Gift", "Adoption Gift", "Autumn Gift", "Basketball Gift", "Buff Gym Gift", "Candy Corn Gift", "Clan Gift", "Clan Gift #2", "Color Gift", "Cosmic Basketball Gift", "Dino Gift", "Doodle Gift",
-        "Elemental Gift", "Evil Gift", "Ghostface Gift", "Glitched Gift", "Good Gift", "Good vs. Evil Gift", "Graffiti Gift", "Gym Gift", "Hellfire Gift", "Huge Easter Gift", "Jolly Gift", "Love Gift", "Lucky Gift", "Magma Tower Defense Gift",
-        "Matrix Tower Defense Gift", "Meteor Gift", "Pet Games Gift", "Pumpkin Gift", "Rave Gift", "School Gift", "Slime Gift", "Snowflake Gift", "Spider Gift", "Summer Gift", "Sun Angelus Gift", "Tower Defense Gift", "Tropical Gift",
-        "Turkey Gift", "Wooden Gift", MaxPrice = "50m", PercentOffRap = "50%"},
-        {"All Exclusives", MaxPrice = "50m", PercentOffRap = "50%"}
-    },
-    ["Ultimate"] = {
-        {"All Exclusives", MaxPrice = "50m", PercentOffRap = "40%"}
-    },
-    ["Misc"] = {
-        {"Exclusive Ticket", MaxPrice = "18m", PercentOffRap = "15%"},
-        {"MVP Key", MaxPrice = "1.2m", PercentOffRap = "10%"},
-        {"All Exclusives", MaxPrice = "20m", PercentOffRap = "20%"}
-    },
-    ["Potion"] = {
-        {"All", MaxPrice = "1m", PercentOffRap = "20%"}
-    }
-}
-
-print("[SNIPER] Запуск итогового скрипта...")
-
-if not game:IsLoaded() then
-    game.Loaded:Wait()
-end
-
-repeat
-    task.wait()
-until game.Players.LocalPlayer:GetAttribute("__LOADED")
-
-local TeleportService = game:GetService("TeleportService")
-
-if game.PlaceId ~= 15502339080 then
-    print("[SNIPER] Не в Trading Plaza, телепорт...")
-    TeleportService:Teleport(15502339080, game.Players.LocalPlayer)
-    return
-end
-
-local HttpService = game:GetService("HttpService")
-local HttpRequest = (syn and syn.request) or http_request or request or (http and http.request)
-local getUpvals = (type(getupvalues) == "function" and getupvalues)
-    or (debug and type(debug.getupvalues) == "function" and debug.getupvalues)
-    or (type(getupvalue) == "function" and getupvalue)
-
-local BoothCmds = require(game.ReplicatedStorage.Library.Client:WaitForChild("BoothCmds"))
-local Booths = {}
-if type(BoothCmds.getState) == "function" and getUpvals then
-    local ok, ups = pcall(getUpvals, BoothCmds.getState)
-    if ok and type(ups) == "table" then
-        Booths = ups
+local BoothsFolder = workspace:WaitForChild("__THINGS"):WaitForChild("Booths")
+local targetOwners = {}
+for _, m in ipairs(BoothsFolder:GetChildren()) do
+    local oid = m:GetAttribute("Owner")
+    if oid then
+        targetOwners[tostring(oid)] = true
     end
 end
 
-local Currency = require(game.ReplicatedStorage.Library.Client.CurrencyCmds)
-local DiamondCount = Currency.Get("Diamonds")
-print("[SNIPER] Баланс гемов:", DiamondCount, "| Таблиц в Booths:", #Booths)
+local getGc = getgc or (debug and debug.getgc)
+local printed = 0
 
-local PurchaseThing = game.ReplicatedStorage.Network.Booths_RequestPurchase
-
-local LocalPlayer = game.Players.LocalPlayer
-local Character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-local Hrp = Character:WaitForChild("HumanoidRootPart")
-
-local function Suffix(Info)
-    if Info >= 1e12 then local v = Info/1e12 return v % 1 == 0 and ("%.0ft"):format(v) or ("%.2ft"):format(v):gsub("%.0*t", "t"):gsub("0*t", "t")
-    elseif Info >= 1e9 then local v = Info/1e9 return v % 1 == 0 and ("%.0fb"):format(v) or ("%.2fb"):format(v):gsub("%.0*b", "b"):gsub("0*b", "b")
-    elseif Info >= 1e6 then local v = Info/1e6 return v % 1 == 0 and ("%.0fm"):format(v) or ("%.1fm"):format(v):gsub("%.0*m", "m"):gsub("0*m", "m")
-    elseif Info >= 1e3 then local v = Info/1e3 return v % 1 == 0 and ("%.0fk"):format(v) or ("%.1fk"):format(v):gsub("%.0*k", "k"):gsub("0*k", "k")
-    else return tostring(Info) end
-end
-
-local function SendWebhook(DisplayName, Quantity, Spent, Rap, Icon)
-    if not HttpRequest or Webhook == "Webhook Here" or Webhook == "" then return end
-    local SpentInfo = Quantity > 1 and string.format("**Spent** `%s ( %s Each )`", Suffix(Spent * Quantity), Suffix(Spent)) or string.format("**Spent** `%s`", Suffix(Spent))
-    local RapInfo = string.format("**RAP** `%s`", Suffix(Rap))
-    local Profit = Suffix((Rap * Quantity) - (Spent * Quantity))
-    
-    pcall(function()
-        HttpRequest({
-            Url = Webhook,
-            Method = "POST",
-            Headers = {["Content-Type"] = "application/json"},
-            Body = HttpService:JSONEncode({
-                username = "Turt Hub",
-                embeds = {{
-                    title = "**Sniped An Item**",
-                    description = string.format("**Received** `%s x%d`\n%s\n%s\n**Profit** `%s`",
-                    DisplayName, Quantity, SpentInfo, RapInfo, Profit),
-                    color = math.random(0, 0xFFFFFF),
-                    thumbnail = {url = HttpService:JSONDecode(game:HttpGet("https://thumbnails.roblox.com/v1/assets?assetIds=" .. tostring(Icon):gsub("rbxassetid://", "") .. "&size=250x250&format=Png")).data[1].imageUrl},
-                    footer = {text = "Ps99 Booth Sniper | Made By Turt"}
-                }}
-            })
-        })
-    end)
-end
-
-local function Purchase(UserId, ListingUid, Quantity, ItemData, ItemPrice, Icon)
-    local Rap = ItemData:GetRAP() or 0
-    local DisplayName = ItemData:GetName() or "?"
-
-    local args = {
-        UserId,
-        { [ListingUid] = Quantity },
-        {
-            Caller = {
-                LineNumber = 527,
-                ScriptClass = "ModuleScript",
-                Variadic = false,
-                Traceback = "ReplicatedStorage.Library.Client.BoothCmds:527 function PromptPurchase2\nReplicatedStorage.Library.Client.BoothCmds:654 function promptOtherPlayerBooth2\nReplicatedStorage.Library.Client.BoothCmds:157",
-                ScriptPath = "ReplicatedStorage.Library.Client.BoothCmds",
-                FunctionName = "PromptPurchase2",
-                Handle = "function: 0x0000000000000000",
-                ScriptType = "Instance",
-                ParameterCount = 2,
-                SourceIdentifier = "ReplicatedStorage.Library.Client.BoothCmds"
-            }
-        }
-    }
-    
-    local Success, Result = pcall(function()
-        return PurchaseThing:InvokeServer(unpack(args))
-    end)
-    
-    print("[SNIPER] Ответ PurchaseThing:", DisplayName, "Success=", tostring(Success), "Result=", tostring(Result))
-
-    if Success and Result then
-        print("[SNIPER] КУПЛЕНО:", DisplayName, "x" .. Quantity, "за", Suffix(ItemPrice * Quantity))
-        SendWebhook(DisplayName, Quantity, ItemPrice, Rap, Icon)
-        return true
-    else
-        return false
-    end
-end
-
-local function ConfigHelper(i, v, Helper)
-    for _, v2 in ipairs(i) do
-        for _, v3 in ipairs(v2) do
-            if v3 == v or v3 == "All" then return v2
-            elseif v3 == "All Huges" and Helper.Item.IsHuge and Helper.Item:IsHuge() then return v2
-            elseif v3 == "All Titanics" and Helper.Item.IsTitanic and Helper.Item:IsTitanic() then return v2
-            elseif v3 == "All Gargantuans" and Helper.Item.IsGargantuan and Helper.Item:IsGargantuan() then return v2
-            elseif v3 == "All Exclusives" and Helper.Item.GetRarity and Helper.Item:GetRarity() and Helper.Item:GetRarity()._id == "Exclusive" then return v2
-            elseif v3 == "All Non Big Exclusives" and Helper.Item.GetRarity and Helper.Item:GetRarity() and Helper.Item:GetRarity()._id == "Exclusive" and not (Helper.Item.IsHuge and Helper.Item:IsHuge()) and not (Helper.Item.IsTitanic and Helper.Item:IsTitanic()) and not (Helper.Item.IsGargantuan and Helper.Item:IsGargantuan()) then return v2
-            end
-        end
-    end
-end
-
-local function CheckVariants(i, v)
-    if not i.AllowGolden and v.Item.IsGolden and v.Item:IsGolden() then return false end
-    if not i.AllowRainbow and v.Item.IsRainbow and v.Item:IsRainbow() then return false end
-    if not i.AllowShiny and v.Item.IsShiny and v.Item:IsShiny() then return false end
-    return true
-end
-
-local function MaxPrice(i, v)
-    local Suffixes = {k = 1e3, m = 1e6, b = 1e9, t = 1e12}
-    local Number, Suffix = tostring(i.MaxPrice):match("^(%d+%.?%d*)([kmbtKMBT]?)$")
-    if not Number then return false end
-    if v.DiamondCost > (tonumber(Number) * (Suffixes[Suffix and Suffix:lower() or ""] or 1)) then return false end
-    return true
-end
-
-local function PercentOffRap(i, v)
-    if i.PercentOffRap then
-        local Rap = v.Item:GetRAP() or 0
-        if ((Rap - v.DiamondCost) / (Rap == 0 and 1 or Rap)) * 100 < tonumber((tostring(i.PercentOffRap):gsub("%%", ""))) then return false end
-    end
-    return true
-end
-
-local function TeleportToBooth(UserId)
-    for _, v in pairs(workspace.__THINGS.Booths:GetChildren()) do
-        if tostring(v:GetAttribute("Owner")) == tostring(UserId) then
-            local BoothCFrame = v:GetPivot()
-            Hrp.CFrame = CFrame.new(BoothCFrame.Position + BoothCFrame.LookVector * 5 + Vector3.new(0, 3, 0), BoothCFrame.Position)
-            return true
-        end
-    end
-end
-
-print("[SNIPER] Сканирование лавок...")
-
-for _, Players in pairs(Booths) do
-    if type(Players) == "table" then
-        for _, BoothData in pairs(Players) do
-            if type(BoothData) == "table" and BoothData.Listings and BoothData.Player then
-                for Uid, v in pairs(BoothData.Listings) do
-                    local ok, err = pcall(function()
-                        local DisplayName = v.Item:GetName()
-                        if IsBlacklisted(DisplayName) then return end
-
-                        local Class = v.Item.Class.Name
-                        local Amount = v.Item._data._am or 1
-                        local UserId = BoothData.Player.UserId
-                        local Icon = v.Item:GetIcon()
-
-                        if Config[Class] then
-                            local configEntry = ConfigHelper(Config[Class], DisplayName, v)
-                            if configEntry and CheckVariants(configEntry, v) and MaxPrice(configEntry, v) and PercentOffRap(configEntry, v) then
-                                local Quantity = math.min(Amount, math.floor(DiamondCount / v.DiamondCost))
-                                if Quantity > 0 then
-                                    print("[SNIPER] Кандидат:", DisplayName, "x" .. Quantity, "Цена:", v.DiamondCost, "RAP:", v.Item:GetRAP())
-                                    if TeleportToBooth(UserId) then
-                                        task.wait(0.3)
-                                        if v.ReadyTimestamp and workspace:GetServerTimeNow() < v.ReadyTimestamp then
-                                            task.wait(v.ReadyTimestamp - workspace:GetServerTimeNow())
-                                        end
-                                        local Success = Purchase(UserId, Uid, Quantity, v.Item, v.DiamondCost, Icon)
-                                        if Success then
-                                            DiamondCount = DiamondCount - (v.DiamondCost * Quantity)
-                                        end
-                                        task.wait(1)
-                                    else
-                                        warn("[SNIPER] Не нашёл модель лавки для UserId:", UserId)
-                                    end
-                                end
-                            end
+for _, obj in ipairs(getGc(true)) do
+    if type(obj) == "table" and printed < 3 then
+        local ok = pcall(function()
+            for k, v in pairs(obj) do
+                if type(v) == "table" then
+                    local u = rawget(v, "UserId") or (type(rawget(v, "Player")) == "table" and rawget(rawget(v, "Player"), "UserId"))
+                    if u and targetOwners[tostring(u)] then
+                        printed += 1
+                        print("[DUMP] Нашёл запись владельца:", u, "ключ:", tostring(k))
+                        for ek, ev in pairs(v) do
+                            print("   поле:", tostring(ek), "->", type(ev))
                         end
-                    end)
-                    if not ok then
-                        warn("[SNIPER] Ошибка лота:", err)
+                        break
                     end
-                    task.wait(0.05)
                 end
             end
-        end
+        end)
+        if not ok then end
     end
 end
 
-print("[SNIPER] Сканирование завершено. Жду 30 сек до смены сервера...")
-
-while true do
-    task.wait(30)
-    local ok, raw = pcall(function()
-        return game:HttpGet("https://games.roblox.com/v1/games/15502339080/servers/Public?sortOrder=Asc&limit=100")
-    end)
-    if ok and raw then
-        local decodedOk, data = pcall(function() return HttpService:JSONDecode(raw) end)
-        if decodedOk and data and data.data then
-            local Servers = {}
-            for _, v in ipairs(data.data) do
-                if v.playing and v.playing >= 10 and v.id ~= game.JobId then
-                    table.insert(Servers, v.id)
-                end
-            end
-            if #Servers > 0 then
-                print("[SNIPER] Прыгаю на новый сервер...")
-                TeleportService:TeleportToPlaceInstance(15502339080, Servers[math.random(#Servers)])
-            end
-        end
-    end
-end
+print("[DUMP] Выведено записей:", printed)
