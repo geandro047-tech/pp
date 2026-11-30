@@ -1,8 +1,9 @@
-local SCRIPT_VERSION = "v2.2"
+local SCRIPT_VERSION = "v2.3"
 local DEBUG = true
 local STAY_SECONDS = 30
 
-print("[SNIPER " .. SCRIPT_VERSION .. "] Старт v2.2")
+print("[SNIPER " .. SCRIPT_VERSION .. "] Старт v2.3 — окно получено")
+warn("[SNIPER " .. SCRIPT_VERSION .. "] Проверка вывода в консоль F9")
 
 getgenv().SNIPER_RUNNING = true
 getgenv().SNIPER_JOBID = game.JobId
