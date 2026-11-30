@@ -88,7 +88,6 @@ local getUpvals = (type(getupvalues) == "function" and getupvalues)
 local ClientLib = game:GetService("ReplicatedStorage"):WaitForChild("Library"):WaitForChild("Client")
 local BoothsFolder = workspace:WaitForChild("__THINGS"):WaitForChild("Booths")
 
--- Собираем список владельцев активных лавок из workspace.__THINGS.Booths
 local ActiveOwners = {}
 for _, boothModel in ipairs(BoothsFolder:GetChildren()) do
     local ownerId = boothModel:GetAttribute("Owner")
@@ -97,61 +96,88 @@ for _, boothModel in ipairs(BoothsFolder:GetChildren()) do
     end
 end
 
--- Ищем таблицы лавок в модулях клиента с защитой от падений
 local Booths = {}
-local candidateModuleNames = {
-    "BoothCmds", "BoothsCmds", "Booths", "Booth", "BoothNetworkCmds", "TradingBooths"
-}
+local foundSources = {}
 
-local function tryCollectFromTable(tbl, depth, visited)
-    if type(tbl) ~= "table" or depth > 3 or visited[tbl] then return end
-    visited[tbl] = true
+local function safeRawGet(tbl, key)
+    local ok, val = pcall(rawget, tbl, key)
+    return ok and val or nil
+end
 
-    local hasBoothMap = false
-    for k, v in pairs(tbl) do
-        if type(v) == "table" then
-            local okPlayer, playerObj = pcall(function() return rawget(v, "Player") end)
-            local okListings, listingsObj = pcall(function() return rawget(v, "Listings") end)
-            if okPlayer and okListings and type(playerObj) == "table" and type(listingsObj) == "table" then
-                hasBoothMap = true
-                break
+local function looksLikeBoothEntry(v)
+    if type(v) ~= "table" then return false end
+    local playerObj = safeRawGet(v, "Player")
+    local listingsObj = safeRawGet(v, "Listings")
+    return type(playerObj) == "table" and type(listingsObj) == "table"
+end
+
+local function hasBoothMap(tbl)
+    if type(tbl) ~= "table" then return false end
+    local ok, found = pcall(function()
+        for _, v in pairs(tbl) do
+            if looksLikeBoothEntry(v) then
+                return true
             end
         end
-    end
+        return false
+    end)
+    return ok and found
+end
 
-    if hasBoothMap then
-        table.insert(Booths, tbl)
-        return
-    end
+local function scanValue(val, label, depth, visited)
+    if depth > 4 then return end
+    if type(val) == "table" then
+        if visited[val] then return end
+        visited[val] = true
 
-    for _, v in pairs(tbl) do
-        if type(v) == "table" then
-            tryCollectFromTable(v, depth + 1, visited)
-        elseif type(v) == "function" and getUpvals and depth <= 2 then
-            local okUp, ups = pcall(getUpvals, v)
-            if okUp and type(ups) == "table" then
-                for _, up in pairs(ups) do
-                    if type(up) == "table" then
-                        tryCollectFromTable(up, depth + 2, visited)
-                    end
+        if hasBoothMap(val) then
+            table.insert(Booths, val)
+            table.insert(foundSources, label)
+            return
+        end
+
+        local okPairs = pcall(function()
+            for k, v in pairs(val) do
+                if type(v) == "table" or type(v) == "function" then
+                    scanValue(v, label .. "." .. tostring(k), depth + 1, visited)
+                end
+            end
+        end)
+        if not okPairs then return end
+
+        local mt = getmetatable(val)
+        if type(mt) == "table" then
+            scanValue(mt, label .. ".__mt", depth + 1, visited)
+        end
+    elseif type(val) == "function" and getUpvals and depth <= 3 then
+        local okUp, ups = pcall(getUpvals, val)
+        if okUp and type(ups) == "table" then
+            for idx, up in pairs(ups) do
+                if type(up) == "table" then
+                    scanValue(up, label .. ":up[" .. tostring(idx) .. "]", depth + 1, visited)
                 end
             end
         end
     end
 end
 
-local visitedTables = {}
-for _, modName in ipairs(candidateModuleNames) do
-    local modInst = ClientLib:FindFirstChild(modName)
-    if modInst and modInst:IsA("ModuleScript") then
-        local okReq, modTbl = pcall(require, modInst)
-        if okReq and type(modTbl) == "table" then
-            tryCollectFromTable(modTbl, 1, visitedTables)
+local visited = {}
+for _, child in ipairs(ClientLib:GetChildren()) do
+    if child:IsA("ModuleScript") then
+        local lowerName = child.Name:lower()
+        if lowerName:find("booth") or lowerName:find("trade") or lowerName:find("plaza") then
+            local okReq, modTbl = pcall(require, child)
+            if okReq then
+                scanValue(modTbl, child.Name, 1, visited)
+            end
         end
     end
 end
 
 print("[SNIPER] Лавок в workspace:", #BoothsFolder:GetChildren(), "| Найдено таблиц данных:", #Booths)
+if #foundSources > 0 then
+    print("[SNIPER] Источники таблиц:", table.concat(foundSources, ", "))
+end
 
 local Currency = require(ClientLib:WaitForChild("CurrencyCmds"))
 local DiamondCount = Currency.Get("Diamonds")
@@ -292,10 +318,9 @@ for _, Players in ipairs(Booths) do
     if type(Players) == "table" then
         for _, BoothData in pairs(Players) do
             if type(BoothData) == "table" then
-                local okData, playerObj, listingsObj = pcall(function()
-                    return rawget(BoothData, "Player"), rawget(BoothData, "Listings")
-                end)
-                if okData and type(playerObj) == "table" and type(listingsObj) == "table" then
+                local playerObj = safeRawGet(BoothData, "Player")
+                local listingsObj = safeRawGet(BoothData, "Listings")
+                if type(playerObj) == "table" and type(listingsObj) == "table" then
                     for Uid, v in pairs(listingsObj) do
                         local ok, err = pcall(function()
                             local DisplayName = v.Item:GetName()
