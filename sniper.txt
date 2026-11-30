@@ -1,4 +1,4 @@
-local SCRIPT_VERSION = "v1.4"
+local SCRIPT_VERSION = "v1.5"
 getgenv().SNIPER_VERSION = SCRIPT_VERSION
 getgenv().SNIPER_RUNNING = true
 
@@ -95,6 +95,20 @@ local getUpvals = (type(getupvalues) == "function" and getupvalues)
 local BoothCmds = require(game.ReplicatedStorage.Library.Client:WaitForChild("BoothCmds"))
 local LocalPlayer = game.Players.LocalPlayer
 
+local Suffixes = {k = 1e3, m = 1e6, b = 1e9, t = 1e12}
+local CategoryMaxPrice = {}
+for className, entries in pairs(Config) do
+    local best = 0
+    for _, entry in ipairs(entries) do
+        local num, suf = tostring(entry.MaxPrice or ""):match("^(%d+%.?%d*)([kmbtKMBT]?)$")
+        if num then
+            local val = tonumber(num) * (Suffixes[suf and suf:lower() or ""] or 1)
+            if val > best then best = val end
+        end
+    end
+    CategoryMaxPrice[className] = best
+end
+
 local function IsBoothData(t)
     if type(t) ~= "table" then return false end
     local ok, res = pcall(function()
@@ -103,7 +117,7 @@ local function IsBoothData(t)
     return ok and res == true
 end
 
-local function GatherSources(useGC)
+local function GatherSources()
     local sources, seen = {}, {}
 
     local function addTable(t)
@@ -114,7 +128,7 @@ local function GatherSources(useGC)
     end
 
     local function walk(fn, depth)
-        if depth > 3 or type(fn) ~= "function" or seen[fn] or not getUpvals then return end
+        if depth > 2 or type(fn) ~= "function" or seen[fn] or not getUpvals then return end
         seen[fn] = true
         local ok, ups = pcall(getUpvals, fn)
         if not ok or type(ups) ~= "table" then return end
@@ -132,17 +146,6 @@ local function GatherSources(useGC)
             walk(v, 1)
         elseif type(v) == "table" then
             addTable(v)
-        end
-    end
-
-    if useGC and type(getgc) == "function" then
-        local ok, gc = pcall(getgc, true)
-        if ok and type(gc) == "table" then
-            for _, obj in ipairs(gc) do
-                if type(obj) == "table" and IsBoothData(obj) then
-                    addTable(obj)
-                end
-            end
         end
     end
 
@@ -187,35 +190,22 @@ local function CountListings(booths)
     return n
 end
 
-slog("Ищу лавки... (getupvalues:", tostring(getUpvals ~= nil) .. ", getgc:", tostring(type(getgc) == "function") .. ")")
-
-local Sources = GatherSources(false)
+local Sources = GatherSources()
 local BoothList = {}
 
-for attempt = 1, 20 do
+for _ = 1, 10 do
     BoothList = ExtractBooths(Sources)
     if #BoothList > 0 and CountListings(BoothList) > 0 then break end
-    if attempt == 6 then
-        Sources = GatherSources(true)
-    end
-    task.wait(1)
+    task.wait(0.5)
 end
 
-if #BoothList == 0 then
-    swarn("Лавки НЕ найдены. Содержимое BoothCmds для диагностики:")
-    for name, val in pairs(BoothCmds) do
-        print("   ", name, typeof(val))
-    end
-else
-    slog("Лавок найдено:", #BoothList, "| лотов всего:", CountListings(BoothList))
-end
+slog("Лавок найдено:", #BoothList, "| лотов всего:", CountListings(BoothList))
 
 local Currency = require(game.ReplicatedStorage.Library.Client.CurrencyCmds)
 local DiamondCount = Currency.Get("Diamonds")
 slog("Баланс гемов:", DiamondCount)
 
 local PurchaseThing = game.ReplicatedStorage.Network.Booths_RequestPurchase
-
 local Character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
 local Hrp = Character:WaitForChild("HumanoidRootPart")
 
@@ -313,7 +303,6 @@ local function CheckVariants(i, v)
 end
 
 local function MaxPrice(i, v)
-    local Suffixes = {k = 1e3, m = 1e6, b = 1e9, t = 1e12}
     local Number, Suffix = tostring(i.MaxPrice):match("^(%d+%.?%d*)([kmbtKMBT]?)$")
     if not Number then return false end
     if v.DiamondCost > (tonumber(Number) * (Suffixes[Suffix and Suffix:lower() or ""] or 1)) then return false end
@@ -338,59 +327,59 @@ local function TeleportToBooth(UserId)
     end
 end
 
-slog("Сканирование лавок...")
+local t0 = os.clock()
+slog("Быстрое сканирование лавок...")
 
 for _, BoothData in ipairs(BoothList) do
     local okOwner, UserId = pcall(function() return BoothData.Player.UserId end)
     if okOwner and UserId and UserId ~= LocalPlayer.UserId then
-        local Listings = {}
-        pcall(function()
-            for Uid, v in pairs(BoothData.Listings) do
-                Listings[Uid] = v
-            end
-        end)
+        local okList, listings = pcall(function() return BoothData.Listings end)
+        if okList and type(listings) == "table" then
+            for Uid, v in pairs(listings) do
+                local cost = type(v) == "table" and v.DiamondCost
+                local item = type(v) == "table" and v.Item
+                local className = item and item.Class and item.Class.Name
+                local maxCat = className and CategoryMaxPrice[className]
 
-        for Uid, v in pairs(Listings) do
-            local ok, err = pcall(function()
-                local DisplayName = v.Item:GetName()
-                if IsBlacklisted(DisplayName) then return end
+                -- Быстрый фильтр: отсекаем чужие классы и дорогие лоты до вызова тяжёлых методов
+                if maxCat and type(cost) == "number" and cost > 0 and cost <= DiamondCount and cost <= maxCat then
+                    local ok, err = pcall(function()
+                        local DisplayName = item:GetName()
+                        if IsBlacklisted(DisplayName) then return end
 
-                local Class = v.Item.Class.Name
-                local Amount = v.Item._data._am or 1
-                local Icon = v.Item:GetIcon()
-
-                if Config[Class] then
-                    local configEntry = ConfigHelper(Config[Class], DisplayName, v)
-                    if configEntry and CheckVariants(configEntry, v) and MaxPrice(configEntry, v) and PercentOffRap(configEntry, v) then
-                        local Quantity = math.min(Amount, math.floor(DiamondCount / v.DiamondCost))
-                        if Quantity > 0 then
-                            slog("Кандидат:", DisplayName, "x" .. Quantity, "Цена:", v.DiamondCost, "RAP:", v.Item:GetRAP())
-                            if TeleportToBooth(UserId) then
-                                task.wait(0.3)
-                                if v.ReadyTimestamp and workspace:GetServerTimeNow() < v.ReadyTimestamp then
-                                    task.wait(v.ReadyTimestamp - workspace:GetServerTimeNow())
+                        local configEntry = ConfigHelper(Config[className], DisplayName, v)
+                        if configEntry and CheckVariants(configEntry, v) and MaxPrice(configEntry, v) and PercentOffRap(configEntry, v) then
+                            local Amount = (item._data and item._data._am) or 1
+                            local Quantity = math.min(Amount, math.floor(DiamondCount / cost))
+                            if Quantity > 0 then
+                                local Icon = item:GetIcon()
+                                slog("Кандидат:", DisplayName, "x" .. Quantity, "Цена:", cost, "RAP:", item:GetRAP())
+                                if TeleportToBooth(UserId) then
+                                    task.wait(0.2)
+                                    if v.ReadyTimestamp and workspace:GetServerTimeNow() < v.ReadyTimestamp then
+                                        task.wait(v.ReadyTimestamp - workspace:GetServerTimeNow())
+                                    end
+                                    local Success = Purchase(UserId, Uid, Quantity, item, cost, Icon)
+                                    if Success then
+                                        DiamondCount = DiamondCount - (cost * Quantity)
+                                    end
+                                    task.wait(0.5)
+                                else
+                                    swarn("Не нашёл модель лавки для UserId:", UserId)
                                 end
-                                local Success = Purchase(UserId, Uid, Quantity, v.Item, v.DiamondCost, Icon)
-                                if Success then
-                                    DiamondCount = DiamondCount - (v.DiamondCost * Quantity)
-                                end
-                                task.wait(1)
-                            else
-                                swarn("Не нашёл модель лавки для UserId:", UserId)
                             end
                         end
+                    end)
+                    if not ok then
+                        swarn("Ошибка лота:", err)
                     end
                 end
-            end)
-            if not ok then
-                swarn("Ошибка лота:", err)
             end
-            task.wait(0.05)
         end
     end
 end
 
-slog("Сканирование завершено. Жду 30 сек до смены сервера...")
+slog(string.format("Сканирование завершено за %.2f сек. Жду 30 сек до смены сервера...", os.clock() - t0))
 
 while true do
     task.wait(30)
