@@ -1,14 +1,35 @@
-local SCRIPT_VERSION = "v2.6"
+local SCRIPT_VERSION = "v2.8"
 local DEBUG = false         -- false: чистые логи для долгой работы; true: подробный вывод событий
 local STAY_SECONDS = 30     -- сколько секунд ждать перед сменой сервера
 
-print("[SNIPER " .. SCRIPT_VERSION .. "] Запуск v2.6...")
+-- Укажи числовой UserId аккаунта для автозапуска только на нём (например: 123456789).
+-- Если поставить nil — будет работать на любом аккаунте, где запущен скрипт.
+local TARGET_USER_ID = nil
+
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
+
+if TARGET_USER_ID and LocalPlayer.UserId ~= tonumber(TARGET_USER_ID) then
+    return
+end
+
+local function slog(...)
+    local msg = "[SNIPER " .. SCRIPT_VERSION .. "] " .. table.concat({...}, " ")
+    pcall(print, msg)
+end
+
+local function swarn(...)
+    local msg = "[SNIPER " .. SCRIPT_VERSION .. "] " .. table.concat({...}, " ")
+    pcall(warn, msg)
+end
+
+slog("Запуск v2.8 для UserId:", LocalPlayer.UserId)
 
 getgenv().SNIPER_RUNNING = true
 getgenv().SNIPER_JOBID = game.JobId
 getgenv().SNIPER_VERSION = SCRIPT_VERSION
 
-local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf"
+local Webhook = "Webhook Here"
 
 -- Чёрный список: вписывай точные названия предметов через запятую
 local Blacklist = {
@@ -58,40 +79,68 @@ local Config = {
     ["Misc"] = {
         {"Exclusive Ticket", MaxPrice = "18m", PercentOffRap = "15%"},
         {"MVP Key", MaxPrice = "1.2m", PercentOffRap = "10%"},
-        {"All Exclusives", MaxPrice = "20m", PercentOffRap = "20%"}
+        {"All Exclusives", MaxPrice = "20m", PercentOffRap = "20%"},
+        {"All", MaxPrice = "5m", PercentOffRap = "10%"}
     },
     ["Potion"] = {
-        {"All", MaxPrice = "1m", PercentOffRap = "20%"}
+        {"All", MaxPrice = "2m", PercentOffRap = "10%"}
     }
 }
 
-local function slog(...)
-    print("[SNIPER " .. SCRIPT_VERSION .. "]", ...)
-end
+-- Синонимы классов/категорий в игре -> ключ в Config
+local ClassAliases = {
+    ["Pet"] = "Pet",
+    ["Pets"] = "Pet",
+    ["Enchant"] = "Enchant",
+    ["Enchants"] = "Enchant",
+    ["Egg"] = "Egg",
+    ["Eggs"] = "Egg",
+    ["Lootbox"] = "Lootbox",
+    ["Lootboxes"] = "Lootbox",
+    ["Gift"] = "Lootbox",
+    ["Gifts"] = "Lootbox",
+    ["Ultimate"] = "Ultimate",
+    ["Ultimates"] = "Ultimate",
+    ["Misc"] = "Misc",
+    ["Consumable"] = "Misc",
+    ["Consumables"] = "Misc",
+    ["Key"] = "Misc",
+    ["Keys"] = "Misc",
+    ["Potion"] = "Potion",
+    ["Potions"] = "Potion"
+}
 
-local function swarn(...)
-    warn("[SNIPER " .. SCRIPT_VERSION .. "]", ...)
+local function NormalizeClass(rawClass)
+    if type(rawClass) == "table" then
+        rawClass = rawClass.Name or rawClass._id or rawClass.id
+    end
+    if type(rawClass) ~= "string" then return nil end
+    return ClassAliases[rawClass] or rawClass
 end
 
 if not game:IsLoaded() then
     game.Loaded:Wait()
 end
 
-local Players = game:GetService("Players")
-local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
-
-local loadWait = 0
-while not LocalPlayer:GetAttribute("__LOADED") and loadWait < 10 do
-    task.wait(0.25)
-    loadWait = loadWait + 0.25
-end
-
 local TeleportService = game:GetService("TeleportService")
 
 if game.PlaceId ~= 15502339080 then
-    slog("Не в Trading Plaza, телепорт...")
-    TeleportService:Teleport(15502339080, LocalPlayer)
+    slog("Не в Trading Plaza (PlaceId:", tostring(game.PlaceId) .. "), телепортирую...")
+    task.spawn(function()
+        while game.PlaceId ~= 15502339080 do
+            pcall(function()
+                TeleportService:Teleport(15502339080, LocalPlayer)
+            end)
+            task.wait(4)
+        end
+    end)
     return
+end
+
+local loadWait = 0
+while not LocalPlayer:GetAttribute("__LOADED") and loadWait < 12 do
+    task.wait(0.25)
+    loadWait = loadWait + 0.25
 end
 
 local HttpService = game:GetService("HttpService")
@@ -175,16 +224,30 @@ local function ResolveItemObj(rawListing)
     end
     local data = type(rawListing) == "table" and (rawget(rawListing, "ItemData") or rawget(rawListing, "itemData") or rawget(rawListing, "_data") or rawListing) or nil
     if type(data) == "table" and ItemsLib then
-        local className = rawget(data, "Category") or rawget(data, "Class") or (type(rawget(data, "_data")) == "table" and rawget(rawget(data, "_data"), "Category")) or nil
+        local rawCat = rawget(data, "Category") or rawget(data, "Class") or (type(rawget(data, "_data")) == "table" and (rawget(rawget(data, "_data"), "Category") or rawget(rawget(data, "_data"), "Class"))) or nil
+        local normCat = NormalizeClass(rawCat)
         local id = rawget(data, "id") or (type(rawget(data, "_data")) == "table" and rawget(rawget(data, "_data"), "id")) or nil
-        if className and id and type(ItemsLib) == "table" then
-            local ok, built = pcall(function()
-                if ItemsLib[className] and type(ItemsLib[className]) == "function" then
-                    return ItemsLib[className](id, rawget(data, "_data") or data)
+        if id and type(ItemsLib) == "table" then
+            local candidates = {}
+            if type(rawCat) == "string" then table.insert(candidates, rawCat) end
+            if normCat and normCat ~= rawCat then table.insert(candidates, normCat) end
+            if normCat == "Misc" then
+                table.insert(candidates, "Consumable")
+                table.insert(candidates, "Misc")
+            elseif normCat == "Potion" then
+                table.insert(candidates, "Potion")
+            elseif normCat == "Lootbox" then
+                table.insert(candidates, "Lootbox")
+            end
+            for _, cName in ipairs(candidates) do
+                local ok, built = pcall(function()
+                    if ItemsLib[cName] and type(ItemsLib[cName]) == "function" then
+                        return ItemsLib[cName](id, rawget(data, "_data") or data)
+                    end
+                end)
+                if ok and type(built) == "table" then
+                    return built, data
                 end
-            end)
-            if ok and type(built) == "table" then
-                return built
             end
         end
     end
@@ -241,6 +304,7 @@ local function Purchase(UserId, ListingUid, Quantity, DisplayName, Rap, ItemPric
 end
 
 local function ConfigHelper(i, name, itemObj, className)
+    if type(i) ~= "table" then return nil end
     for _, v2 in ipairs(i) do
         for _, v3 in ipairs(v2) do
             if v3 == name or v3 == "All" then return v2
@@ -270,8 +334,15 @@ local function MaxPrice(i, cost)
 end
 
 local function PercentOffRap(i, cost, rap)
-    if i.PercentOffRap then
-        if ((rap - cost) / (rap == 0 and 1 or rap)) * 100 < tonumber((tostring(i.PercentOffRap):gsub("%%", ""))) then return false end
+    if not i.PercentOffRap then return true end
+    local minPct = tonumber((tostring(i.PercentOffRap):gsub("%%", ""))) or 0
+    -- Для дешёвой мелочи (до 100k), если RAP не найден/равен 0, не режем по RAP
+    if (not rap or rap <= 0) and cost <= 100000 then
+        return true
+    end
+    local safeRap = rap or 0
+    if ((safeRap - cost) / (safeRap == 0 and 1 or safeRap)) * 100 < minPct then
+        return false
     end
     return true
 end
@@ -405,10 +476,14 @@ local function HandleListing(UserId, Uid, v)
     local itemObj, rawData = ResolveItemObj(v)
     local data = rawData or (type(itemObj) == "table" and rawget(itemObj, "_data")) or {}
 
-    local className = (type(itemObj) == "table" and itemObj.Class and itemObj.Class.Name)
+    local rawClass = (type(itemObj) == "table" and itemObj.Class)
         or (type(rawget(v, "ItemData")) == "table" and (rawget(rawget(v, "ItemData"), "Category") or rawget(rawget(v, "ItemData"), "Class")))
         or (type(data) == "table" and (rawget(data, "Category") or rawget(data, "Class")))
         or nil
+    local className = NormalizeClass(rawClass)
+    if not className and cost <= 100000 then
+        className = "Misc"
+    end
 
     local maxCat = className and CategoryMaxPrice[className]
     if not maxCat or cost > DiamondCount or cost > maxCat then return end
