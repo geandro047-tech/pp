@@ -1,11 +1,10 @@
-local SCRIPT_VERSION = "v2.0"
+local SCRIPT_VERSION = "v2.1"
 local DEBUG = true          -- true: печатать структуру первых событий Booths_Broadcast и диагностику
 local STAY_SECONDS = 30     -- сколько сидеть на сервере после первого сканирования
 
--- Защита от дублей: только в пределах одного сервера (после хопа скрипт запускается снова)
-if getgenv().SNIPER_RUNNING and getgenv().SNIPER_JOBID == game.JobId then
-    return
-end
+print("[SNIPER " .. SCRIPT_VERSION .. "] Старт выполнения кода...")
+
+-- Сбрасываем старый блок, чтобы повторный инжект на том же сервере всегда работал
 getgenv().SNIPER_RUNNING = true
 getgenv().SNIPER_JOBID = game.JobId
 getgenv().SNIPER_VERSION = SCRIPT_VERSION
@@ -75,35 +74,48 @@ local function swarn(...)
     warn("[SNIPER " .. SCRIPT_VERSION .. "]", ...)
 end
 
-slog("Запуск скрипта...")
-
 if not game:IsLoaded() then
+    slog("Жду game.Loaded...")
     game.Loaded:Wait()
 end
 
-repeat
-    task.wait()
-until game.Players.LocalPlayer:GetAttribute("__LOADED")
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
+
+local loadWait = 0
+while not LocalPlayer:GetAttribute("__LOADED") and loadWait < 10 do
+    task.wait(0.25)
+    loadWait = loadWait + 0.25
+end
+slog("Атрибут __LOADED:", tostring(LocalPlayer:GetAttribute("__LOADED")))
 
 local TeleportService = game:GetService("TeleportService")
 
 if game.PlaceId ~= 15502339080 then
-    slog("Не в Trading Plaza, телепорт...")
-    TeleportService:Teleport(15502339080, game.Players.LocalPlayer)
+    slog("Не в Trading Plaza (PlaceId:", game.PlaceId .. "), телепорт...")
+    TeleportService:Teleport(15502339080, LocalPlayer)
     return
 end
 
 local HttpService = game:GetService("HttpService")
-local Players = game:GetService("Players")
 local HttpRequest = (syn and syn.request) or http_request or request or (http and http.request)
 
 local getUpvals = (type(getupvalues) == "function" and getupvalues)
     or (debug and type(debug.getupvalues) == "function" and debug.getupvalues)
     or nil
 
-local BoothCmds = require(game.ReplicatedStorage.Library.Client:WaitForChild("BoothCmds"))
-local LocalPlayer = Players.LocalPlayer
-local Network = game.ReplicatedStorage:WaitForChild("Network")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Library = ReplicatedStorage:WaitForChild("Library", 10)
+local ClientLib = Library and Library:WaitForChild("Client", 10)
+local BoothCmds = ClientLib and require(ClientLib:WaitForChild("BoothCmds", 10))
+local Currency = ClientLib and require(ClientLib:WaitForChild("CurrencyCmds", 10))
+local Network = ReplicatedStorage:WaitForChild("Network", 10)
+local PurchaseThing = Network and Network:WaitForChild("Booths_RequestPurchase", 10)
+
+if not BoothCmds or not Currency or not Network or not PurchaseThing then
+    swarn("Не удалось дождаться модулей/ремоутов: BoothCmds=", tostring(BoothCmds ~= nil), "Currency=", tostring(Currency ~= nil), "Network=", tostring(Network ~= nil), "Purchase=", tostring(PurchaseThing ~= nil))
+    return
+end
 
 local Suffixes = {k = 1e3, m = 1e6, b = 1e9, t = 1e12}
 local CategoryMaxPrice = {}
@@ -119,11 +131,8 @@ for className, entries in pairs(Config) do
     CategoryMaxPrice[className] = best
 end
 
-local Currency = require(game.ReplicatedStorage.Library.Client.CurrencyCmds)
 local DiamondCount = Currency.Get("Diamonds")
 slog("Баланс гемов:", DiamondCount)
-
-local PurchaseThing = Network:WaitForChild("Booths_RequestPurchase")
 
 local function Suffix(Info)
     if Info >= 1e12 then local v = Info/1e12 return v % 1 == 0 and ("%.0ft"):format(v) or ("%.2ft"):format(v):gsub("%.0*t", "t"):gsub("0*t", "t")
@@ -237,7 +246,10 @@ local function TeleportToBooth(UserId)
     local Char = LocalPlayer.Character
     local Hrp = Char and Char:FindFirstChild("HumanoidRootPart")
     if not Hrp then return false end
-    for _, v in pairs(workspace.__THINGS.Booths:GetChildren()) do
+    local things = workspace:FindFirstChild("__THINGS")
+    local folder = things and things:FindFirstChild("Booths")
+    if not folder then return false end
+    for _, v in pairs(folder:GetChildren()) do
         if tostring(v:GetAttribute("Owner")) == tostring(UserId) then
             local BoothCFrame = v:GetPivot()
             Hrp.CFrame = CFrame.new(BoothCFrame.Position + BoothCFrame.LookVector * 5 + Vector3.new(0, 3, 0), BoothCFrame.Position)
@@ -247,15 +259,6 @@ local function TeleportToBooth(UserId)
     return false
 end
 
-------------------------------------------------------------------
--- ПОИСК ЛАВОК (строгий, без «мусорных» таблиц)
--- Лавка = таблица с сырыми полями Listings (table) и Player, при этом:
---   * владелец (Player.UserId) совпадает с атрибутом Owner одной из моделей
---     workspace.__THINGS.Booths;
---   * Player — живой игрок текущего сервера (отсекает таблицы старых серверов);
---   * это не наша собственная лавка.
--- Везде rawget: не вызываем __index кастомных таблиц/прототипов игры.
-------------------------------------------------------------------
 local function IsBoothData(t)
     return type(t) == "table" and type(rawget(t, "Listings")) == "table" and rawget(t, "Player") ~= nil
 end
@@ -350,10 +353,7 @@ local function CollectBooths(useGC)
     return list
 end
 
-------------------------------------------------------------------
--- ОБРАБОТКА ЛОТОВ
-------------------------------------------------------------------
-local Seen = {}      -- уже проверенные лоты: "UserId:Uid"
+local Seen = {}
 local Busy = false
 local BoothList = {}
 local LastGC = 0
@@ -365,7 +365,6 @@ local function HandleListing(UserId, Uid, v)
 
     local className = item.Class and item.Class.Name
     local maxCat = className and CategoryMaxPrice[className]
-    -- быстрый фильтр до тяжёлых методов
     if not maxCat or cost > DiamondCount or cost > maxCat then return end
 
     local DisplayName = item:GetName()
@@ -406,7 +405,6 @@ local function ScanAll()
 
     pcall(function()
         BoothList = CollectBooths(false)
-        -- запасной путь через GC — только если по апвэльюсам пусто, и не чаще раза в 3 сек
         if #BoothList == 0 and os.clock() - LastGC > 3 then
             LastGC = os.clock()
             BoothList = CollectBooths(true)
@@ -416,7 +414,6 @@ local function ScanAll()
             local UserId = OwnerOf(BoothData)
             local listings = rawget(BoothData, "Listings")
             if UserId and type(listings) == "table" then
-                -- снимок, чтобы игра могла менять таблицу во время обхода
                 local snapshot = {}
                 for Uid, v in next, listings do
                     snapshot[#snapshot + 1] = {Uid, v}
@@ -438,9 +435,6 @@ local function ScanAll()
     Busy = false
 end
 
-------------------------------------------------------------------
--- ДИАГНОСТИКА (печатается один раз, если лавки не найдены)
-------------------------------------------------------------------
 local function Dump(v, depth, maxKeys)
     if type(v) ~= "table" then return typeof(v) .. ":" .. tostring(v) end
     if depth <= 0 then return "{...}" end
@@ -489,11 +483,6 @@ local function Diagnostics()
     end
 end
 
-------------------------------------------------------------------
--- ЖИВАЯ ПОДПИСКА НА Booths_Broadcast + ФОНОВЫЙ СКАНЕР
--- Событие — только триггер: после него через ~0.1 сек перечитываем
--- актуальные таблицы лавок, поэтому формат данных события не важен.
-------------------------------------------------------------------
 local Dirty, DirtyAt = true, 0
 local DebugShown = 0
 
@@ -530,7 +519,6 @@ task.spawn(function()
     end
 end)
 
--- ждём первых найденных лавок (до 25 сек), затем одна диагностика, если пусто
 local waited = 0
 while not FirstScanDone and waited < 25 do
     task.wait(0.5)
