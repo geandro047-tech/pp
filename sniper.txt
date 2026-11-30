@@ -67,11 +67,7 @@ local getUpvals = (type(getupvalues) == "function" and getupvalues)
     or (debug and type(debug.getupvalues) == "function" and debug.getupvalues)
     or (type(getupvalue) == "function" and getupvalue)
 
-if not getUpvals then
-    warn("[SNIPER] ОШИБКА: функция getupvalues недоступна в этом инжекторе")
-    getgenv().SNIPER_RUNNING = nil
-    return
-end
+local getGc = getgc or (debug and type(debug.getgc) == "function" and debug.getgc)
 
 if not game:IsLoaded() then
     game.Loaded:Wait()
@@ -95,22 +91,26 @@ if not HttpRequest then
     warn("[SNIPER] ВНИМАНИЕ: HTTP-функция запроса не найдена, вебхук работать не будет")
 end
 
-local BoothCmds = require(game.ReplicatedStorage.Library.Client:WaitForChild("BoothCmds"))
 local Booths = {}
+local okBooth, BoothCmds = pcall(function()
+    return require(game.ReplicatedStorage.Library.Client:WaitForChild("BoothCmds"))
+end)
 
-if type(BoothCmds.getState) == "function" then
-    local ok, ups = pcall(getUpvals, BoothCmds.getState)
-    if ok and type(ups) == "table" then
-        Booths = ups
-    end
-else
-    for _, fn in pairs(BoothCmds) do
-        if type(fn) == "function" then
-            local ok, ups = pcall(getUpvals, fn)
-            if ok and type(ups) == "table" and #ups > 0 then
-                for _, up in pairs(ups) do
-                    if type(up) == "table" then
-                        table.insert(Booths, up)
+if okBooth and type(BoothCmds) == "table" and getUpvals then
+    if type(BoothCmds.getState) == "function" then
+        local ok, ups = pcall(getUpvals, BoothCmds.getState)
+        if ok and type(ups) == "table" then
+            Booths = ups
+        end
+    else
+        for _, fn in pairs(BoothCmds) do
+            if type(fn) == "function" then
+                local ok, ups = pcall(getUpvals, fn)
+                if ok and type(ups) == "table" and #ups > 0 then
+                    for _, up in pairs(ups) do
+                        if type(up) == "table" then
+                            table.insert(Booths, up)
+                        end
                     end
                 end
             end
@@ -118,7 +118,45 @@ else
     end
 end
 
-print("[SNIPER] Шаг 2: BoothCmds загружен, таблиц найдено:", #Booths)
+local function CountBoothEntries(sources)
+    local total = 0
+    for _, Players in pairs(sources) do
+        if type(Players) == "table" then
+            for _, BoothData in pairs(Players) do
+                if type(BoothData) == "table" and BoothData.Listings and BoothData.Player then
+                    total += 1
+                end
+            end
+        end
+    end
+    return total
+end
+
+local boothCount = CountBoothEntries(Booths)
+
+if boothCount == 0 and type(getGc) == "function" then
+    print("[SNIPER] Booths пуст, пробую найти лавки через getgc()...")
+    local gcBoothMap = {}
+    for _, obj in ipairs(getGc(true)) do
+        if type(obj) == "table" then
+            for _, v in pairs(obj) do
+                if type(v) == "table" and v.Player and v.Listings and v.Player.UserId then
+                    gcBoothMap[tostring(v.Player.UserId)] = v
+                end
+            end
+        end
+    end
+    local deduped = {}
+    for _, v in pairs(gcBoothMap) do
+        table.insert(deduped, v)
+    end
+    if #deduped > 0 then
+        Booths = { deduped }
+        boothCount = #deduped
+    end
+end
+
+print("[SNIPER] Шаг 2: лавок найдено:", boothCount)
 
 local Currency = require(game.ReplicatedStorage.Library.Client.CurrencyCmds)
 local DiamondCount = Currency.Get("Diamonds")
@@ -283,6 +321,9 @@ for _, Players in pairs(Booths) do
                             end
                         end
                     end)
+                    if not ok then
+                        warn("[SNIPER] Ошибка обработки лота:", err)
+                    end
                     task.wait(0.05)
                 end
             end
