@@ -2,9 +2,9 @@ local SCRIPT_VERSION = "v2.8"
 local DEBUG = false         -- false: чистые логи для долгой работы; true: подробный вывод событий
 local STAY_SECONDS = 30     -- сколько секунд ждать перед сменой сервера
 
--- Укажи числовой UserId аккаунта для автозапуска только на нём (например: 123456789).
--- Если поставить nil — будет работать на любом аккаунте, где запущен скрипт.
-local TARGET_USER_ID = nil
+-- Числовой UserId твоего аккаунта: скрипт будет работать только в этом окне,
+-- а фарм-акки с другим UserId сразу выйдут без действий.
+local TARGET_USER_ID = 12094900053
 
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
@@ -29,7 +29,7 @@ getgenv().SNIPER_RUNNING = true
 getgenv().SNIPER_JOBID = game.JobId
 getgenv().SNIPER_VERSION = SCRIPT_VERSION
 
-local Webhook = "Webhook Here"
+local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf"
 
 -- Чёрный список: вписывай точные названия предметов через запятую
 local Blacklist = {
@@ -336,7 +336,6 @@ end
 local function PercentOffRap(i, cost, rap)
     if not i.PercentOffRap then return true end
     local minPct = tonumber((tostring(i.PercentOffRap):gsub("%%", ""))) or 0
-    -- Для дешёвой мелочи (до 100k), если RAP не найден/равен 0, не режем по RAP
     if (not rap or rap <= 0) and cost <= 100000 then
         return true
     end
