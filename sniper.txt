@@ -1,17 +1,15 @@
-local SCRIPT_VERSION = "v2.1"
-local DEBUG = true          -- true: печатать структуру первых событий Booths_Broadcast и диагностику
-local STAY_SECONDS = 30     -- сколько сидеть на сервере после первого сканирования
+local SCRIPT_VERSION = "v2.2"
+local DEBUG = true
+local STAY_SECONDS = 30
 
-print("[SNIPER " .. SCRIPT_VERSION .. "] Старт выполнения кода...")
+print("[SNIPER " .. SCRIPT_VERSION .. "] Старт v2.2")
 
--- Сбрасываем старый блок, чтобы повторный инжект на том же сервере всегда работал
 getgenv().SNIPER_RUNNING = true
 getgenv().SNIPER_JOBID = game.JobId
 getgenv().SNIPER_VERSION = SCRIPT_VERSION
 
 local Webhook = "Webhook Here"
 
--- Чёрный список: вписывай точные названия предметов через запятую
 local Blacklist = {
     -- "Пример названия предмета",
 }
@@ -75,7 +73,6 @@ local function swarn(...)
 end
 
 if not game:IsLoaded() then
-    slog("Жду game.Loaded...")
     game.Loaded:Wait()
 end
 
@@ -83,16 +80,15 @@ local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
 
 local loadWait = 0
-while not LocalPlayer:GetAttribute("__LOADED") and loadWait < 10 do
+while not LocalPlayer:GetAttribute("__LOADED") and loadWait < 8 do
     task.wait(0.25)
     loadWait = loadWait + 0.25
 end
-slog("Атрибут __LOADED:", tostring(LocalPlayer:GetAttribute("__LOADED")))
 
 local TeleportService = game:GetService("TeleportService")
 
 if game.PlaceId ~= 15502339080 then
-    slog("Не в Trading Plaza (PlaceId:", game.PlaceId .. "), телепорт...")
+    slog("Не в Trading Plaza, телепорт...")
     TeleportService:Teleport(15502339080, LocalPlayer)
     return
 end
@@ -113,7 +109,7 @@ local Network = ReplicatedStorage:WaitForChild("Network", 10)
 local PurchaseThing = Network and Network:WaitForChild("Booths_RequestPurchase", 10)
 
 if not BoothCmds or not Currency or not Network or not PurchaseThing then
-    swarn("Не удалось дождаться модулей/ремоутов: BoothCmds=", tostring(BoothCmds ~= nil), "Currency=", tostring(Currency ~= nil), "Network=", tostring(Network ~= nil), "Purchase=", tostring(PurchaseThing ~= nil))
+    swarn("Не загрузились модули/ремоуты")
     return
 end
 
