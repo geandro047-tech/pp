@@ -61,13 +61,7 @@ local Config = {
     }
 }
 
-print("[SNIPER] Шаг 1: старт, проверка окружения...")
-
-local getUpvals = (type(getupvalues) == "function" and getupvalues)
-    or (debug and type(debug.getupvalues) == "function" and debug.getupvalues)
-    or (type(getupvalue) == "function" and getupvalue)
-
-local getGc = getgc or (debug and type(debug.getgc) == "function" and debug.getgc)
+print("[SNIPER] Запуск скрипта...")
 
 if not game:IsLoaded() then
     game.Loaded:Wait()
@@ -87,9 +81,9 @@ end
 
 local HttpService = game:GetService("HttpService")
 local HttpRequest = (syn and syn.request) or http_request or request or (http and http.request)
-if not HttpRequest then
-    warn("[SNIPER] ВНИМАНИЕ: HTTP-функция запроса не найдена, вебхук работать не будет")
-end
+local getUpvals = (type(getupvalues) == "function" and getupvalues)
+    or (debug and type(debug.getupvalues) == "function" and debug.getupvalues)
+    or (type(getupvalue) == "function" and getupvalue)
 
 local Booths = {}
 local okBooth, BoothCmds = pcall(function()
@@ -118,49 +112,11 @@ if okBooth and type(BoothCmds) == "table" and getUpvals then
     end
 end
 
-local function CountBoothEntries(sources)
-    local total = 0
-    for _, Players in pairs(sources) do
-        if type(Players) == "table" then
-            for _, BoothData in pairs(Players) do
-                if type(BoothData) == "table" and BoothData.Listings and BoothData.Player then
-                    total += 1
-                end
-            end
-        end
-    end
-    return total
-end
-
-local boothCount = CountBoothEntries(Booths)
-
-if boothCount == 0 and type(getGc) == "function" then
-    print("[SNIPER] Booths пуст, пробую найти лавки через getgc()...")
-    local gcBoothMap = {}
-    for _, obj in ipairs(getGc(true)) do
-        if type(obj) == "table" then
-            for _, v in pairs(obj) do
-                if type(v) == "table" and v.Player and v.Listings and v.Player.UserId then
-                    gcBoothMap[tostring(v.Player.UserId)] = v
-                end
-            end
-        end
-    end
-    local deduped = {}
-    for _, v in pairs(gcBoothMap) do
-        table.insert(deduped, v)
-    end
-    if #deduped > 0 then
-        Booths = { deduped }
-        boothCount = #deduped
-    end
-end
-
-print("[SNIPER] Шаг 2: лавок найдено:", boothCount)
+print("[SNIPER] Модуль BoothCmds загружен, таблиц найдено:", #Booths)
 
 local Currency = require(game.ReplicatedStorage.Library.Client.CurrencyCmds)
 local DiamondCount = Currency.Get("Diamonds")
-print("[SNIPER] Шаг 3: баланс гемов:", DiamondCount)
+print("[SNIPER] Текущий баланс гемов:", DiamondCount)
 
 local PurchaseThing = game.ReplicatedStorage.Network.Booths_RequestPurchase
 
@@ -285,7 +241,7 @@ local function TeleportToBooth(UserId)
     end
 end
 
-print("[SNIPER] Шаг 4: начинаю сканирование лавок...")
+print("[SNIPER] Начинаю сканирование лавок...")
 
 for _, Players in pairs(Booths) do
     if type(Players) == "table" then
@@ -331,7 +287,7 @@ for _, Players in pairs(Booths) do
     end
 end
 
-print("[SNIPER] Шаг 5: сканирование завершено. Жду 30 сек до смены сервера...")
+print("[SNIPER] Сканирование завершено. Жду 30 сек до смены сервера...")
 
 while true do
     task.wait(30)
