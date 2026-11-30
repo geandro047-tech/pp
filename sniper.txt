@@ -2,13 +2,13 @@ local Webhook = "Webhook Here"
 
 local Config = {
     ["Pet"] = {
-        {"All Huges", MaxPrice = "20m", PercentOffRap = "40%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
-        {"All Titanics", MaxPrice = "1b", PercentOffRap = "30%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
-        {"All Gargantuans", MaxPrice = "1b", PercentOffRap = "30%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
+        {"All Huges", MaxPrice = "100m", PercentOffRap = "40%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
+        {"All Titanics", MaxPrice = "100m", PercentOffRap = "45%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
+        {"All Gargantuans", MaxPrice = "100m", PercentOffRap = "45%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
         {"All Non Big Exclusives", MaxPrice = "50m", PercentOffRap = "70%", AllowGolden = true, AllowRainbow = true, AllowShiny = true}
     },
     ["Enchant"] = {
-        {"All Exclusives", MaxPrice = "1b", PercentOffRap = "45%"}
+        {"All Exclusives", MaxPrice = "50m", PercentOffRap = "45%"}
     },
     ["Egg"] = {
         {"Active Huge Egg", "Buff Gym Egg", "Cosmic Basketball Egg", "Dark Unit Egg", "Event Cool Egg", "Exclusive Anime Egg", "Exclusive Atlantean Egg", "Exclusive Aura Egg", "Exclusive Balloon Egg", "Exclusive Beast Egg",
@@ -18,19 +18,21 @@ local Config = {
         "Exclusive Matryoshka Egg", "Exclusive Meme Egg", "Exclusive Midnight Egg", "Exclusive Neon Egg", "Exclusive Neon Twilight Egg", "Exclusive Nightmare Egg", "Exclusive Original Egg", "Exclusive Patchwork Egg", "Exclusive Sad Egg",
         "Exclusive Sketch Egg", "Exclusive Snow Globe Egg", "Exclusive Snowflake Egg", "Exclusive Soul Egg", "Exclusive Spirit Egg", "Exclusive SpongeBob Egg", "Exclusive Stargazing Egg", "Exclusive Super Coral Egg", "Exclusive Super Jelly Egg",
         "Exclusive Superhero Egg", "Exclusive Totem Egg", "Exclusive Treasure Egg", "Exclusive Valentine's Egg", "Exclusive Valkyrie Egg", "Exclusive Xmas Egg", "Exclusive Yin-Yang Egg", "Gargantuan Machine Grim Reaper Egg", "Grinch Egg", "Gym Egg",
-        "Huge Machine Angelus Egg", "Huge Machine Blurred Dominus Egg", "Huge Machine Butterfly Egg", "Huge Machine Kraken Egg", "Magma Unit Egg", "Valentine's Present", MaxPrice = "1b", PercentOffRap = "40%"}
+        "Huge Machine Angelus Egg", "Huge Machine Blurred Dominus Egg", "Huge Machine Butterfly Egg", "Huge Machine Kraken Egg", "Magma Unit Egg", "Valentine's Present", MaxPrice = "50m", PercentOffRap = "40%"}
     },
     ["Lootbox"] = {
         {"Hype Egg", "Hype Egg#2", "Adventurer's Lootbox", "Global Event Gift", "Halloween Lucky Block Gift", "Titanic Easter Gift", "Time Trial Gift", "2023 Titanic Christmas Present", "2024 Anniversary Gift", "2024 Gargantuan Christmas Present",
         "2024 New Year's Gift", "2025 New Year's Gift", "Adoption Gift", "Autumn Gift", "Basketball Gift", "Buff Gym Gift", "Candy Corn Gift", "Clan Gift", "Clan Gift #2", "Color Gift", "Cosmic Basketball Gift", "Dino Gift", "Doodle Gift",
         "Elemental Gift", "Evil Gift", "Ghostface Gift", "Glitched Gift", "Good Gift", "Good vs. Evil Gift", "Graffiti Gift", "Gym Gift", "Hellfire Gift", "Huge Easter Gift", "Jolly Gift", "Love Gift", "Lucky Gift", "Magma Tower Defense Gift",
         "Matrix Tower Defense Gift", "Meteor Gift", "Pet Games Gift", "Pumpkin Gift", "Rave Gift", "School Gift", "Slime Gift", "Snowflake Gift", "Spider Gift", "Summer Gift", "Sun Angelus Gift", "Tower Defense Gift", "Tropical Gift",
-        "Turkey Gift", "Wooden Gift", MaxPrice = "1b", PercentOffRap = "50%"}
+        "Turkey Gift", "Wooden Gift", MaxPrice = "50m", PercentOffRap = "50%"}
     },
     ["Ultimate"] = {
-        {"All Exclusives", MaxPrice = "1b", PercentOffRap = "40%"}
+        {"All Exclusives", MaxPrice = "50m", PercentOffRap = "40%"}
     }
 }
+
+print("[SNIPER] Запуск скрипта...")
 
 if not game:IsLoaded() then
     game.Loaded:Wait()
@@ -43,21 +45,47 @@ until game.Players.LocalPlayer:GetAttribute("__LOADED")
 local TeleportService = game:GetService("TeleportService")
 
 if game.PlaceId ~= 15502339080 then
+    print("[SNIPER] Не в Trading Plaza, телепорт...")
     TeleportService:Teleport(15502339080, game.Players.LocalPlayer)
+    return
 end
 
 local HttpService = game:GetService("HttpService")
 local HttpRequest = (syn and syn.request) or http_request or request
 
-local Booths = getupvalues(getsenv(game.ReplicatedStorage.Library.Client:FindFirstChild("BoothCmds")).getState)
+-- Получаем модуль BoothCmds через require вместо getsenv
+local BoothCmds = require(game.ReplicatedStorage.Library.Client:WaitForChild("BoothCmds"))
+local Booths = {}
+
+if type(BoothCmds.getState) == "function" then
+    Booths = getupvalues(BoothCmds.getState)
+else
+    -- Запасной перебор функций модуля, если getState переименован
+    for name, fn in pairs(BoothCmds) do
+        if type(fn) == "function" then
+            local ok, ups = pcall(getupvalues, fn)
+            if ok and type(ups) == "table" and #ups > 0 then
+                for _, up in pairs(ups) do
+                    if type(up) == "table" then
+                        table.insert(Booths, up)
+                    end
+                end
+            end
+        end
+    end
+end
+
+print("[SNIPER] Модуль BoothCmds загружен, таблиц найдено:", #Booths)
+
 local Currency = require(game.ReplicatedStorage.Library.Client.CurrencyCmds)
 local DiamondCount = Currency.Get("Diamonds")
+print("[SNIPER] Текущий баланс гемов:", DiamondCount)
 
 local PurchaseThing = game.ReplicatedStorage.Network.Booths_RequestPurchase
 
 local LocalPlayer = game.Players.LocalPlayer
-local Character = LocalPlayer.Character
-local Hrp = Character.HumanoidRootPart
+local Character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local Hrp = Character:WaitForChild("HumanoidRootPart")
 
 local function Suffix(Info)
     if Info >= 1e12 then local v = Info/1e12 return v % 1 == 0 and ("%.0ft"):format(v) or ("%.2ft"):format(v):gsub("%.0*t", "t"):gsub("0*t", "t")
@@ -68,6 +96,7 @@ local function Suffix(Info)
 end
 
 local function SendWebhook(DisplayName, Quantity, Spent, Rap, Icon)
+    if not HttpRequest or Webhook == "Webhook Here" or Webhook == "" then return end
     local SpentInfo = Quantity > 1 and string.format("**Spent** `%s ( %s Each )`", Suffix(Spent * Quantity), Suffix(Spent)) or string.format("**Spent** `%s`", Suffix(Spent))
     local RapInfo = string.format("**RAP** `%s`", Suffix(Rap))
     local Profit = Suffix((Rap * Quantity) - (Spent * Quantity))
@@ -120,6 +149,7 @@ local function Purchase(UserId, ListingUid, Quantity, ItemData, ItemPrice, Icon)
     end)
     
     if Success and Result then
+        print("[SNIPER] КУПЛЕНО:", DisplayName, "x" .. Quantity, "за", Suffix(ItemPrice * Quantity))
         SendWebhook(DisplayName, Quantity, ItemPrice, Rap, Icon)
         return true
     else
@@ -173,49 +203,67 @@ local function TeleportToBooth(UserId)
     end
 end
 
-for _, Players in pairs(Booths) do
-    for _, Booths in pairs(Players) do
-        if Booths.Listings then
-            for Uid, v in pairs(Booths.Listings) do
-                local DisplayName = v.Item:GetName()
-                local Class = v.Item.Class.Name
-                local Amount = v.Item._data._am or 1
-                local UserId = Booths.Player.UserId
-                local Icon = v.Item:GetIcon()
+print("[SNIPER] Начинаю сканирование лавок...")
 
-                if Config[Class] then
-                    local configEntry = ConfigHelper(Config[Class], DisplayName, v)
-                    if configEntry and CheckVariants(configEntry, v) and MaxPrice(configEntry, v) and PercentOffRap(configEntry, v) then
-                        local Quantity = math.min(Amount, math.floor(DiamondCount / v.DiamondCost))
-                        if Quantity > 0 then
-                            if TeleportToBooth(UserId) then
-                                task.wait(0.3)
-                                if v.ReadyTimestamp and workspace:GetServerTimeNow() < v.ReadyTimestamp then
-                                    task.wait(v.ReadyTimestamp - workspace:GetServerTimeNow())
+for _, Players in pairs(Booths) do
+    if type(Players) == "table" then
+        for _, BoothData in pairs(Players) do
+            if type(BoothData) == "table" and BoothData.Listings and BoothData.Player then
+                for Uid, v in pairs(BoothData.Listings) do
+                    local ok, err = pcall(function()
+                        local DisplayName = v.Item:GetName()
+                        local Class = v.Item.Class.Name
+                        local Amount = v.Item._data._am or 1
+                        local UserId = BoothData.Player.UserId
+                        local Icon = v.Item:GetIcon()
+
+                        if Config[Class] then
+                            local configEntry = ConfigHelper(Config[Class], DisplayName, v)
+                            if configEntry and CheckVariants(configEntry, v) and MaxPrice(configEntry, v) and PercentOffRap(configEntry, v) then
+                                local Quantity = math.min(Amount, math.floor(DiamondCount / v.DiamondCost))
+                                if Quantity > 0 then
+                                    if TeleportToBooth(UserId) then
+                                        task.wait(0.3)
+                                        if v.ReadyTimestamp and workspace:GetServerTimeNow() < v.ReadyTimestamp then
+                                            task.wait(v.ReadyTimestamp - workspace:GetServerTimeNow())
+                                        end
+                                        local Success = Purchase(UserId, Uid, Quantity, v.Item, v.DiamondCost, Icon)
+                                        if Success then
+                                            DiamondCount = DiamondCount - (v.DiamondCost * Quantity)
+                                        end
+                                        task.wait(1)
+                                    end
                                 end
-                                local Success = Purchase(UserId, Uid, Quantity, v.Item, v.DiamondCost, Icon)
-                                if Success then
-                                    DiamondCount = DiamondCount - (v.DiamondCost * Quantity)
-                                end
-                                task.wait(1)
                             end
                         end
-                    end
+                    end)
+                    task.wait(0.05)
                 end
-                task.wait(0.1)
             end
         end
     end
 end
 
+print("[SNIPER] Сканирование завершено. Жду 30 сек до смены сервера...")
+
 while true do
-    local servers = HttpService:JSONDecode(game:HttpGet("https://games.roblox.com/v1/games/15502339080/servers/Public?sortOrder=Asc&limit=100")).data
-    local Servers = {}
-    for i, v in ipairs(servers) do
-        if v.playing >= 10 then table.insert(Servers, v.id) end
-    end
-    if #Servers > 0 then
-        TeleportService:TeleportToPlaceInstance(15502339080, Servers[math.random(#Servers)])
-    end
     task.wait(30)
+    local ok, raw = pcall(function()
+        return game:HttpGet("https://games.roblox.com/v1/games/15502339080/servers/Public?sortOrder=Asc&limit=100")
+    end)
+    if ok and raw then
+        local decodedOk, data = pcall(function() return HttpService:JSONDecode(raw) end)
+        if decodedOk and data and data.data then
+            local Servers = {}
+            for _, v in ipairs(data.data) do
+                if v.playing and v.playing >= 10 and v.id ~= game.JobId then
+                    table.insert(Servers, v.id)
+                end
+            end
+            if #Servers > 0 then
+                print("[SNIPER] Прыгаю на новый сервер...")
+                TeleportService:TeleportToPlaceInstance(15502339080, Servers[math.random(#Servers)])
+            end
+        end
+    end
 end
