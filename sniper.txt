@@ -8,7 +8,7 @@ getgenv().SNIPER_RUNNING = true
 getgenv().SNIPER_JOBID = game.JobId
 getgenv().SNIPER_VERSION = SCRIPT_VERSION
 
-local Webhook = "Webhook Here"
+local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf"
 
 -- Чёрный список: вписывай точные названия предметов через запятую
 local Blacklist = {
