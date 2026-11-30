@@ -6,7 +6,7 @@ getgenv().SNIPER_RUNNING = true
 
 local Webhook = "Webhook Here"
 
--- Поэтапный чёрный список: просто дописывай сюда названия через запятую
+-- Чёрный список: вписывай точные названия предметов через запятую
 local Blacklist = {
     -- "Пример названия предмета",
 }
@@ -61,7 +61,7 @@ local Config = {
     }
 }
 
-print("[SNIPER-VEL] Запуск...")
+print("[SNIPER] Запуск итогового скрипта...")
 
 if not game:IsLoaded() then
     game.Loaded:Wait()
@@ -74,7 +74,7 @@ until game.Players.LocalPlayer:GetAttribute("__LOADED")
 local TeleportService = game:GetService("TeleportService")
 
 if game.PlaceId ~= 15502339080 then
-    print("[SNIPER-VEL] Не в Trading Plaza, телепорт...")
+    print("[SNIPER] Не в Trading Plaza, телепорт...")
     TeleportService:Teleport(15502339080, game.Players.LocalPlayer)
     return
 end
@@ -96,7 +96,7 @@ end
 
 local Currency = require(game.ReplicatedStorage.Library.Client.CurrencyCmds)
 local DiamondCount = Currency.Get("Diamonds")
-print("[SNIPER-VEL] Баланс гемов:", DiamondCount)
+print("[SNIPER] Баланс гемов:", DiamondCount, "| Таблиц в Booths:", #Booths)
 
 local PurchaseThing = game.ReplicatedStorage.Network.Booths_RequestPurchase
 
@@ -165,10 +165,10 @@ local function Purchase(UserId, ListingUid, Quantity, ItemData, ItemPrice, Icon)
         return PurchaseThing:InvokeServer(unpack(args))
     end)
     
-    print("[SNIPER-VEL] Ответ PurchaseThing:", DisplayName, "Success=", tostring(Success), "Result=", tostring(Result))
+    print("[SNIPER] Ответ PurchaseThing:", DisplayName, "Success=", tostring(Success), "Result=", tostring(Result))
 
     if Success and Result then
-        print("[SNIPER-VEL] КУПЛЕНО:", DisplayName, "x" .. Quantity, "за", Suffix(ItemPrice * Quantity))
+        print("[SNIPER] КУПЛЕНО:", DisplayName, "x" .. Quantity, "за", Suffix(ItemPrice * Quantity))
         SendWebhook(DisplayName, Quantity, ItemPrice, Rap, Icon)
         return true
     else
@@ -223,7 +223,7 @@ local function TeleportToBooth(UserId)
     end
 end
 
-print("[SNIPER-VEL] Сканирование лавок...")
+print("[SNIPER] Сканирование лавок...")
 
 for _, Players in pairs(Booths) do
     if type(Players) == "table" then
@@ -241,34 +241,29 @@ for _, Players in pairs(Booths) do
 
                         if Config[Class] then
                             local configEntry = ConfigHelper(Config[Class], DisplayName, v)
-                            if configEntry then
-                                local okVar = CheckVariants(configEntry, v)
-                                local okPrice = MaxPrice(configEntry, v)
-                                local okRap = PercentOffRap(configEntry, v)
-                                if okVar and okPrice and okRap then
-                                    local Quantity = math.min(Amount, math.floor(DiamondCount / v.DiamondCost))
-                                    if Quantity > 0 then
-                                        print("[SNIPER-VEL] Кандидат:", DisplayName, "x" .. Quantity, "Цена:", v.DiamondCost, "RAP:", v.Item:GetRAP())
-                                        if TeleportToBooth(UserId) then
-                                            task.wait(0.3)
-                                            if v.ReadyTimestamp and workspace:GetServerTimeNow() < v.ReadyTimestamp then
-                                                task.wait(v.ReadyTimestamp - workspace:GetServerTimeNow())
-                                            end
-                                            local Success = Purchase(UserId, Uid, Quantity, v.Item, v.DiamondCost, Icon)
-                                            if Success then
-                                                DiamondCount = DiamondCount - (v.DiamondCost * Quantity)
-                                            end
-                                            task.wait(1)
-                                        else
-                                            warn("[SNIPER-VEL] Не нашёл модель лавки для UserId:", UserId)
+                            if configEntry and CheckVariants(configEntry, v) and MaxPrice(configEntry, v) and PercentOffRap(configEntry, v) then
+                                local Quantity = math.min(Amount, math.floor(DiamondCount / v.DiamondCost))
+                                if Quantity > 0 then
+                                    print("[SNIPER] Кандидат:", DisplayName, "x" .. Quantity, "Цена:", v.DiamondCost, "RAP:", v.Item:GetRAP())
+                                    if TeleportToBooth(UserId) then
+                                        task.wait(0.3)
+                                        if v.ReadyTimestamp and workspace:GetServerTimeNow() < v.ReadyTimestamp then
+                                            task.wait(v.ReadyTimestamp - workspace:GetServerTimeNow())
                                         end
+                                        local Success = Purchase(UserId, Uid, Quantity, v.Item, v.DiamondCost, Icon)
+                                        if Success then
+                                            DiamondCount = DiamondCount - (v.DiamondCost * Quantity)
+                                        end
+                                        task.wait(1)
+                                    else
+                                        warn("[SNIPER] Не нашёл модель лавки для UserId:", UserId)
                                     end
                                 end
                             end
                         end
                     end)
                     if not ok then
-                        warn("[SNIPER-VEL] Ошибка лота:", err)
+                        warn("[SNIPER] Ошибка лота:", err)
                     end
                     task.wait(0.05)
                 end
@@ -277,7 +272,7 @@ for _, Players in pairs(Booths) do
     end
 end
 
-print("[SNIPER-VEL] Сканирование завершено. Жду 30 сек до смены сервера...")
+print("[SNIPER] Сканирование завершено. Жду 30 сек до смены сервера...")
 
 while true do
     task.wait(30)
@@ -294,7 +289,7 @@ while true do
                 end
             end
             if #Servers > 0 then
-                print("[SNIPER-VEL] Прыгаю на новый сервер...")
+                print("[SNIPER] Прыгаю на новый сервер...")
                 TeleportService:TeleportToPlaceInstance(15502339080, Servers[math.random(#Servers)])
             end
         end
