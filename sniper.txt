@@ -1,7 +1,17 @@
 -- ============================================================================
--- PS99 SNIPER v3.8  (Trading Plaza, PlaceId 15502339080)
+-- PS99 SNIPER v3.9  (Trading Plaza, PlaceId 15502339080)
+--
+-- Что исправлено относительно v3.8:
+--  1) Петля запуска: все телепорты идут через единую точку Net.Go() (не чаще одного
+--     за раз, с проверкой "этот экземпляр ещё актуален"); ложные срабатывания
+--     автореконнекта во время собственного хопа убраны; queue_on_teleport-пейлоад
+--     защищён от повторного исполнения; добавлен детектор "шторма" запусков.
+--  2) Сохранения: файл состояния теперь свой для каждого UserId (раньше все аккаунты
+--     делили один файл и затирали друг друга), есть резервная копия .bak, проверка
+--     повреждённого файла, валидация данных и подробные логи загрузки/сохранения.
+--  3) Запуск больше не "умирает молча" на "Запуск...": require/баланс обёрнуты в pcall.
 -- ============================================================================
-local SCRIPT_VERSION = "v3.8"
+local SCRIPT_VERSION = "v3.9"
 local DEBUG = false             -- false: чистые логи; true: подробный вывод событий
 local STAY_SECONDS = 30         -- сколько секунд ждать перед сменой сервера
 local AUTO_RECONNECT_DEFAULT = true
@@ -11,7 +21,9 @@ local AUTO_RECONNECT_DEFAULT = true
 -- Можно не заполнять здесь, а задать в своём загрузчике: getgenv().SNIPER_SCRIPT_URL = "..."
 local SCRIPT_URL = ""
 
-local STATE_FILE = "ps99_sniper_state.json"  -- дубль состояния на диск (если есть writefile/readfile)
+-- Старое общее имя файла состояния (v3.8). Теперь используется только как источник
+-- для разового переноса фильтров/настроек. Рабочий файл: ps99_sniper_state_<UserId>.json
+local STATE_FILE = "ps99_sniper_state.json"
 local MAX_HISTORY = 500                      -- сколько покупок хранить в состоянии
 local HISTORY_ROWS = 150                     -- сколько последних покупок рисовать в окне
 local PLAZA_PLACE_ID = 15502339080
@@ -28,14 +40,43 @@ local Lighting = game:GetService("Lighting")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
 
+local function Fmt(...)
+    local t = {}
+    for i = 1, select("#", ...) do
+        t[i] = tostring((select(i, ...)))
+    end
+    return table.concat(t, " ")
+end
+
+local function slog(...)
+    pcall(print, "[SNIPER " .. SCRIPT_VERSION .. "] " .. Fmt(...))
+end
+
+local function swarn(...)
+    pcall(warn, "[SNIPER " .. SCRIPT_VERSION .. "] " .. Fmt(...))
+end
+
 -- ============================================================================
 -- ЗАПУСК ОДНОГО ЭКЗЕМПЛЯРА: новый запуск гасит старый (защита от дублей)
 -- ============================================================================
 local env = getgenv()
-if type(env.SNIPER_SHUTDOWN) == "function" then
-    pcall(env.SNIPER_SHUTDOWN)
+
+local RunId
+do
+    RunId = (tonumber(env.SNIPER_RUN_ID) or 0) + 1
+    local prev = env.SNIPER_SHUTDOWN
+    if type(prev) == "function" then
+        swarn(string.format(
+            "Защита от повторного запуска: найден активный экземпляр #%s (версия %s, %s сервер). Останавливаю его, работать продолжит новый экземпляр #%d",
+            tostring(env.SNIPER_RUN_ID), tostring(env.SNIPER_VERSION),
+            (env.SNIPER_JOBID == game.JobId) and "тот же" or "другой", RunId))
+        pcall(prev)
+    else
+        slog("Активных экземпляров нет — чистый запуск, экземпляр #" .. RunId)
+    end
+    env.SNIPER_SHUTDOWN = nil
+    env.SNIPER_RUN_ID = RunId
 end
-env.SNIPER_SHUTDOWN = nil
 
 local Alive = true
 local Connections = {}
@@ -55,34 +96,27 @@ local function Shutdown()
     if GuiRoot then
         pcall(function() GuiRoot:Destroy() end)
     end
+    if env.SNIPER_SHUTDOWN == Shutdown then
+        env.SNIPER_SHUTDOWN = nil
+        env.SNIPER_RUNNING = nil
+    end
+    slog("Экземпляр #" .. RunId .. " остановлен")
 end
 env.SNIPER_SHUTDOWN = Shutdown
 
 env.SNIPER_RUNNING = true
 env.SNIPER_JOBID = game.JobId
 env.SNIPER_VERSION = SCRIPT_VERSION
+env.SNIPER_STARTED_AT = os.clock()
 env.SNIPER_VISITED_JOBS = env.SNIPER_VISITED_JOBS or {}
 if type(game.JobId) == "string" and game.JobId ~= "" then
     env.SNIPER_VISITED_JOBS[game.JobId] = os.clock()
 end
 
-local function Fmt(...)
-    local t = {}
-    for i = 1, select("#", ...) do
-        t[i] = tostring((select(i, ...)))
-    end
-    return table.concat(t, " ")
-end
+-- Сетевая координация: все телепорты проходят через Net.Go
+local Net = {RunId = RunId, TpAt = -1000, FailAt = -1000, Fails = 0, Storm = false}
 
-local function slog(...)
-    pcall(print, "[SNIPER " .. SCRIPT_VERSION .. "] " .. Fmt(...))
-end
-
-local function swarn(...)
-    pcall(warn, "[SNIPER " .. SCRIPT_VERSION .. "] " .. Fmt(...))
-end
-
-slog("Запуск " .. SCRIPT_VERSION .. " для UserId:", LocalPlayer.UserId)
+slog("Запуск " .. SCRIPT_VERSION .. " (экземпляр #" .. RunId .. ") для UserId:", LocalPlayer.UserId)
 
 -- ============================================================================
 -- НАСТРОЙКИ ПОКУПКИ
@@ -241,16 +275,32 @@ local function FormatPct(n)
 end
 
 -- ============================================================================
--- СОСТОЯНИЕ МЕЖДУ СЕРВЕРАМИ: getgenv() + JSON-файл (если есть writefile/readfile)
+-- СОСТОЯНИЕ МЕЖДУ СЕРВЕРАМИ: getgenv() + JSON-файл (отдельный для каждого UserId)
 -- ============================================================================
+local Persist = {}
+Persist.file = "ps99_sniper_state_" .. tostring(LocalPlayer.UserId) .. ".json"
+Persist.bak = Persist.file .. ".bak"
+Persist.legacy = STATE_FILE
+Persist.diskRaw = nil        -- текст файла, прочитанный при загрузке (для резервной копии)
+Persist.lastJson = nil       -- последний успешно записанный JSON
+Persist.lastBakAt = -1000
+Persist.writes = 0
+Persist.source = "?"
+
+function Persist.IsNum(x)
+    return type(x) == "number" and x == x and x ~= math.huge and x ~= -math.huge
+end
+
 local function DefaultState()
     return {
+        userId = LocalPlayer.UserId,
         stats = {bought = 0, spent = 0, rap = 0, servers = 0, startedAt = os.time()},
         history = {},
         filters = {cats = {}, rules = {}, items = {}, ov = {}},
         optimized = false,
         autoReconnect = AUTO_RECONNECT_DEFAULT,
         lastJob = "",
+        launches = {},
     }
 end
 
@@ -259,9 +309,18 @@ local function NormalizeState(s)
     if type(s) ~= "table" then return d end
     if type(s.stats) ~= "table" then s.stats = d.stats end
     for k, v in pairs(d.stats) do
-        if type(s.stats[k]) ~= "number" then s.stats[k] = v end
+        if not Persist.IsNum(s.stats[k]) then s.stats[k] = v end
     end
     if type(s.history) ~= "table" then s.history = {} end
+    do
+        -- выкидываем мусорные записи истории (иначе они ломают отрисовку окна)
+        local clean = {}
+        for _, e in ipairs(s.history) do
+            if type(e) == "table" then clean[#clean + 1] = e end
+        end
+        while #clean > MAX_HISTORY do table.remove(clean, 1) end
+        s.history = clean
+    end
     if type(s.filters) ~= "table" then s.filters = d.filters end
     for _, k in ipairs({"cats", "rules", "items", "ov"}) do
         if type(s.filters[k]) ~= "table" then s.filters[k] = {} end
@@ -269,31 +328,132 @@ local function NormalizeState(s)
     if type(s.optimized) ~= "boolean" then s.optimized = false end
     if type(s.autoReconnect) ~= "boolean" then s.autoReconnect = AUTO_RECONNECT_DEFAULT end
     if type(s.lastJob) ~= "string" then s.lastJob = "" end
+    if type(s.launches) ~= "table" then s.launches = {} end
+    s.userId = LocalPlayer.UserId
     return s
 end
 
-local function ReadStateFile()
-    if type(isfile) ~= "function" or type(readfile) ~= "function" then return nil end
-    local ok, raw = pcall(function()
-        if isfile(STATE_FILE) then return readfile(STATE_FILE) end
-        return nil
-    end)
-    if ok and type(raw) == "string" and #raw > 0 then
-        local ok2, data = pcall(function() return HttpService:JSONDecode(raw) end)
-        if ok2 and type(data) == "table" then return data end
-    end
-    return nil
+-- читает JSON-файл: data, причина ("ok"/"missing"/"empty"/"corrupt"/"no-fs"), сырой текст
+function Persist.ReadJson(path)
+    if type(isfile) ~= "function" or type(readfile) ~= "function" then return nil, "no-fs", nil end
+    local okExists, exists = pcall(isfile, path)
+    if not okExists or not exists then return nil, "missing", nil end
+    local okRead, raw = pcall(readfile, path)
+    if not okRead or type(raw) ~= "string" or #raw == 0 then return nil, "empty", nil end
+    local okDec, data = pcall(function() return HttpService:JSONDecode(raw) end)
+    if okDec and type(data) == "table" then return data, "ok", raw end
+    return nil, "corrupt", raw
 end
 
-local State = NormalizeState(type(env.SNIPER_STATE) == "table" and env.SNIPER_STATE or ReadStateFile())
+function Persist.Load()
+    local source, s = "по умолчанию (чистое состояние)", nil
+
+    -- 1) память getgenv: переживает телепорт без обращения к диску
+    local mem = env.SNIPER_STATE
+    if type(mem) == "table" then
+        if mem.userId == nil or mem.userId == LocalPlayer.UserId then
+            s, source = mem, "память getgenv (между серверами)"
+        else
+            swarn("SNIPER_STATE в памяти принадлежит другому UserId — игнорирую")
+        end
+    end
+
+    -- 2) файл состояния этого аккаунта, затем резервная копия
+    if not s then
+        local data, why, raw = Persist.ReadJson(Persist.file)
+        if data then
+            s, source, Persist.diskRaw = data, "файл " .. Persist.file, raw
+        else
+            if why == "corrupt" then
+                swarn("Файл состояния повреждён — сохраняю копию в .corrupt и пробую резервную копию")
+                if type(writefile) == "function" and type(raw) == "string" then
+                    pcall(writefile, Persist.file .. ".corrupt", raw)
+                end
+            elseif why == "empty" then
+                swarn("Файл состояния пустой — пробую резервную копию")
+            elseif why == "missing" then
+                slog("Файл состояния не найден (первый запуск этого аккаунта):", Persist.file)
+            elseif why == "no-fs" then
+                swarn("isfile/readfile недоступны — состояние с диска не читается")
+            end
+            if why ~= "no-fs" then
+                local bdata, _, braw = Persist.ReadJson(Persist.bak)
+                if bdata then
+                    s, source, Persist.diskRaw = bdata, "резервная копия " .. Persist.bak, braw
+                    swarn("Восстановлено из резервной копии")
+                end
+            end
+        end
+    end
+
+    -- 3) разовый перенос фильтров и настроек из старого общего файла v3.8
+    if not s then
+        local ldata = Persist.ReadJson(Persist.legacy)
+        if ldata then
+            s = DefaultState()
+            if type(ldata.filters) == "table" then s.filters = ldata.filters end
+            if type(ldata.optimized) == "boolean" then s.optimized = ldata.optimized end
+            if type(ldata.autoReconnect) == "boolean" then s.autoReconnect = ldata.autoReconnect end
+            source = "старый общий файл " .. Persist.legacy .. " (перенесены только фильтры и настройки)"
+        end
+    end
+
+    Persist.source = source
+    return NormalizeState(s)
+end
+
+local State = Persist.Load()
 env.SNIPER_STATE = State
 
+do
+    local S = State.stats
+    slog("Состояние загружено из: " .. Persist.source)
+    slog(string.format("  статистика: куплено %s, потрачено %s, RAP %s, серверов %s | история: %d записей | оптимизация: %s, автореконнект: %s",
+        tostring(S.bought), Suffix(S.spent), Suffix(S.rap), tostring(S.servers), #State.history,
+        tostring(State.optimized), tostring(State.autoReconnect)))
+end
+
 local SavePending = false
-local function SaveState(now)
+local function SaveState(now, reason)
     env.SNIPER_STATE = State
-    if type(writefile) ~= "function" then return end
+    if type(writefile) ~= "function" then
+        if not Persist.warnedNoFs then
+            Persist.warnedNoFs = true
+            swarn("writefile недоступен — состояние хранится только в getgenv().SNIPER_STATE (пропадёт при перезапуске игры)")
+        end
+        return
+    end
+    local why = reason or "изменение настроек"
     local function write()
-        pcall(function() writefile(STATE_FILE, HttpService:JSONEncode(State)) end)
+        local okEnc, json = pcall(function() return HttpService:JSONEncode(State) end)
+        if not okEnc or type(json) ~= "string" then
+            swarn("Не удалось сериализовать состояние в JSON:", tostring(json))
+            return
+        end
+        if json == Persist.lastJson then return end   -- ничего не изменилось
+        -- резервная копия предыдущей версии (не чаще раза в 20 с)
+        local prevRaw = Persist.lastJson or Persist.diskRaw
+        if prevRaw and prevRaw ~= json and os.clock() - Persist.lastBakAt > 20 then
+            Persist.lastBakAt = os.clock()
+            pcall(writefile, Persist.bak, prevRaw)
+        end
+        local okW, errW = pcall(writefile, Persist.file, json)
+        if okW then
+            Persist.lastJson = json
+            Persist.writes = Persist.writes + 1
+            slog(string.format("Состояние сохранено (%s): %d байт, покупок %s, история %d",
+                why, #json, tostring(State.stats.bought), #State.history))
+            if Persist.writes == 1 then
+                local back, backWhy = Persist.ReadJson(Persist.file)
+                if back then
+                    slog("Проверка записи: файл читается обратно — OK")
+                elseif backWhy ~= "no-fs" then
+                    swarn("Файл записан, но не читается обратно (" .. tostring(backWhy) .. ") — проверь права на папку workspace")
+                end
+            end
+        else
+            swarn("Ошибка записи состояния:", tostring(errW))
+        end
     end
     if now then
         write()
@@ -311,6 +471,26 @@ end
 if State.lastJob ~= game.JobId then
     State.stats.servers = (State.stats.servers or 0) + 1
     State.lastJob = game.JobId
+end
+
+-- Детектор "шторма" запусков: если скрипт стартует слишком часто, это петля перезапуска
+do
+    local now = os.time()
+    local L = {}
+    for _, t in ipairs(State.launches) do
+        if Persist.IsNum(t) and now - t <= 120 then L[#L + 1] = t end
+    end
+    L[#L + 1] = now
+    while #L > 12 do table.remove(L, 1) end
+    State.launches = L
+    local recent = 0
+    for _, t in ipairs(L) do
+        if now - t <= 45 then recent = recent + 1 end
+    end
+    Net.Storm = recent >= 5
+    if Net.Storm then
+        swarn(string.format("Защита от петли запуска: %d запусков за 45 секунд! Автоматические телепорты и автозапуск приостановлены на 30 с", recent))
+    end
 end
 
 -- ============================================================================
@@ -355,17 +535,22 @@ end
 
 local function InitFilters()
     local f = State.filters
+    local applied, dropped = 0, 0
+    local validRule, validItem = {}, {}
     for cat, rules in pairs(Config) do
         if f.cats[cat] then RT.disabledCat[cat] = true end
         for idx, rule in ipairs(rules) do
             local rk = cat .. "#" .. idx .. "#" .. tostring(rule[1])
             RuleKeys[rule] = rk
             RuleDefaults[rule] = {mp = rule.MaxPrice, pct = rule.PercentOffRap}
+            validRule[rk] = true
             if f.rules[rk] then RT.disabledRule[rule] = true end
 
             local disabled = nil
             for _, name in ipairs(rule) do
-                if f.items[rk .. "#" .. tostring(name)] then
+                local ik = rk .. "#" .. tostring(name)
+                validItem[ik] = true
+                if f.items[ik] then
                     disabled = disabled or {}
                     disabled[name] = true
                 end
@@ -384,12 +569,33 @@ local function InitFilters()
                         if n == nil then rule.PercentOffRap = nil else rule.PercentOffRap = FormatPct(n) end
                     end
                 end
+                applied = applied + 1
             else
+                if ov ~= nil then
+                    dropped = dropped + 1
+                    slog("Правка правила " .. rk .. " отброшена: дефолты в Config изменились")
+                end
                 f.ov[rk] = nil
             end
         end
     end
     RecalcCategoryMax()
+
+    local dc, dr, di, orphan = 0, 0, 0, 0
+    for k in pairs(f.cats) do
+        dc = dc + 1
+        if not Config[k] then orphan = orphan + 1 end
+    end
+    for k in pairs(f.rules) do
+        dr = dr + 1
+        if not validRule[k] then orphan = orphan + 1 end
+    end
+    for k in pairs(f.items) do
+        di = di + 1
+        if not validItem[k] then orphan = orphan + 1 end
+    end
+    slog(string.format("Фильтры применены: выключено категорий %d, правил %d, предметов %d | изменённых правил (MaxPrice/%% RAP): %d | отброшено правок: %d | устаревших ключей: %d",
+        dc, dr, di, applied, dropped, orphan))
 end
 InitFilters()
 
@@ -418,7 +624,7 @@ end
 local function OnFiltersChanged()
     RecalcCategoryMax()
     SyncFiltersToState()
-    SaveState()
+    SaveState(false, "фильтры")
     table.clear(Seen)           -- лоты, отсеянные старыми фильтрами, оцениваются заново
     Dirty, DirtyAt = true, os.clock()
     RefreshUI()
@@ -454,7 +660,7 @@ end
 local function ApplyOptimization(enable)
     OptimizedEnabled = enable
     State.optimized = enable
-    SaveState()
+    SaveState(false, "оптимизация")
     pcall(function()
         if type(RunService.Set3dRenderingEnabled) == "function" then
             RunService:Set3dRenderingEnabled(not enable)
@@ -509,7 +715,7 @@ end
 
 local QueueWarned = false
 local function QueueSelf()
-    if not Alive then return end
+    if not Alive or env.SNIPER_RUN_ID ~= RunId then return end
     local q, url = GetQueueFn(), GetScriptUrl()
     if not q or not url then
         if not QueueWarned then
@@ -524,11 +730,24 @@ local function QueueSelf()
     end
     local jobKey = (game.JobId ~= "" and game.JobId) or "local"
     if env.SNIPER_QUEUED_FOR == jobKey then return end   -- с этого сервера уже ставили в очередь
-    local payload = string.format("pcall(function() loadstring(game:HttpGet(%q))() end)", url)
+    -- Уникальная метка пейлоада: если инжектор хранит очередь и проигрывает её повторно,
+    -- пейлоад исполнится только один раз. Если скрипт уже запущен на этом сервере
+    -- (например, автоисполнением инжектора), пейлоад тоже ничего не делает.
+    local tag = jobKey .. "@" .. tostring(os.time()) .. "#" .. tostring(RunId)
+    local payload = string.format([[
+local okEnv, g = pcall(getgenv)
+if not okEnv or type(g) ~= "table" then g = _G end
+g.SNIPER_BOOTED_FROM = g.SNIPER_BOOTED_FROM or {}
+local tag = %q
+if g.SNIPER_BOOTED_FROM[tag] then return end
+g.SNIPER_BOOTED_FROM[tag] = true
+if type(g.SNIPER_SHUTDOWN) == "function" and g.SNIPER_JOBID == game.JobId then return end
+pcall(function() loadstring(game:HttpGet(%q))() end)
+]], tag, url)
     local ok = pcall(q, payload)
     if ok then
         env.SNIPER_QUEUED_FOR = jobKey
-        slog("Автозапуск поставлен в очередь (queue_on_teleport)")
+        slog("Автозапуск поставлен в очередь (queue_on_teleport), метка " .. tag)
     end
 end
 
@@ -538,6 +757,41 @@ local function AutostartInfo()
     return "Автозапуск после телепорта: активен"
 end
 
+-- ---- Единая точка телепорта ----
+-- Не даёт нескольким механизмам (хоп, реконнект, повтор после ошибки, вход в плазу)
+-- одновременно дёргать TeleportService, и не позволяет "мёртвому" экземпляру телепортировать.
+function Net.Current()
+    return Alive and env.SNIPER_RUN_ID == RunId
+end
+
+function Net.IsTeleporting()
+    return os.clock() - Net.TpAt < 25
+end
+
+function Net.Go(jobId, why)
+    if not Net.Current() then return false end
+    if Net.IsTeleporting() then
+        if DEBUG then slog("Телепорт уже выполняется, пропускаю запрос:", tostring(why)) end
+        return false
+    end
+    Net.TpAt = os.clock()
+    SaveState(true, "перед телепортом")
+    QueueSelf()
+    slog("Телепорт (" .. tostring(why or "?") .. "):", jobId and ("сервер " .. tostring(jobId)) or "новый сервер Trading Plaza")
+    local ok, err = pcall(function()
+        if jobId then
+            TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, jobId, LocalPlayer)
+        else
+            TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
+        end
+    end)
+    if not ok then
+        Net.TpAt = -1000
+        swarn("Ошибка вызова телепорта:", tostring(err))
+    end
+    return ok
+end
+
 -- Автореконнект: ошибки клиента, окно ErrorPrompt, провал телепорта (с повторами)
 local function StartReconnectLoop(reason)
     if ReconnectLoopStarted or not Alive then return end
@@ -545,15 +799,13 @@ local function StartReconnectLoop(reason)
     swarn("Автореконнект:", reason or "?")
     task.spawn(function()
         local attempt = 0
-        while Alive and AutoReconnectEnabled do
-            attempt = attempt + 1
-            SetStatus(string.format("Связь пропала — реконнект #%d...", attempt))
-            SaveState(true)
-            QueueSelf()
-            pcall(function()
-                TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
-            end)
-            task.wait(math.min(4 * (1.4 ^ (attempt - 1)), 30))
+        while Net.Current() and AutoReconnectEnabled and attempt < 40 do
+            if not Net.IsTeleporting() then
+                attempt = attempt + 1
+                SetStatus(string.format("Связь пропала — реконнект #%d...", attempt))
+                Net.Go(nil, "реконнект")
+            end
+            task.wait(math.min(4 * (1.4 ^ math.max(attempt - 1, 0)), 30))
             local okMsg, msg = pcall(function() return GuiService:GetErrorMessage() end)
             if okMsg and (msg == nil or msg == "") and attempt >= 2 then
                 break
@@ -564,13 +816,32 @@ local function StartReconnectLoop(reason)
     end)
 end
 
+-- Ошибка клиента/ErrorPrompt: во время собственного телепорта (или сразу после его
+-- провала) это не обрыв связи — реконнект не запускаем, а проверяем позже.
+function Net.OnClientError(src)
+    if not AutoReconnectEnabled or not Alive then return end
+    if Net.IsTeleporting() or os.clock() - Net.FailAt < 10 then
+        slog("Автореконнект: игнорирую " .. tostring(src) .. " во время телепорта")
+        if Net.ErrCheck then return end
+        Net.ErrCheck = true
+        task.delay(20, function()
+            Net.ErrCheck = false
+            if not Net.Current() or not AutoReconnectEnabled then return end
+            local ok, m = pcall(function() return GuiService:GetErrorMessage() end)
+            if ok and m and m ~= "" and not Net.IsTeleporting() then
+                StartReconnectLoop(tostring(src) .. " (после паузы)")
+            end
+        end)
+        return
+    end
+    StartReconnectLoop(src)
+end
+
 pcall(function()
     Track(GuiService.ErrorMessageChanged:Connect(function(msg)
         if msg and msg ~= "" then
             swarn("Ошибка клиента:", msg)
-            if AutoReconnectEnabled then
-                StartReconnectLoop("ErrorMessage")
-            end
+            Net.OnClientError("ErrorMessage")
         end
     end))
 end)
@@ -582,33 +853,35 @@ task.spawn(function()
         local overlay = promptGui and promptGui:WaitForChild("promptOverlay", 15)
         if overlay then
             Track(overlay.ChildAdded:Connect(function(child)
-                if child.Name == "ErrorPrompt" and AutoReconnectEnabled then
-                    StartReconnectLoop("ErrorPrompt")
+                if child.Name == "ErrorPrompt" then
+                    Net.OnClientError("ErrorPrompt")
                 end
             end))
         end
     end)
 end)
 
-local TeleportFails = 0
 pcall(function()
     Track(TeleportService.TeleportInitFailed:Connect(function(player, result, errMsg)
         if player ~= LocalPlayer or not Alive then return end
-        TeleportFails = TeleportFails + 1
+        Net.TpAt = -1000
+        Net.FailAt = os.clock()
+        Net.Fails = Net.Fails + 1
+        local n = Net.Fails
         swarn("TeleportInitFailed:", tostring(result), tostring(errMsg))
         if not AutoReconnectEnabled then return end
+        if Net.RetryPending then return end
+        Net.RetryPending = true
         task.spawn(function()
-            local delay = math.min(2 * TeleportFails, 15)
-            SetStatus(string.format("Ошибка телепорта (#%d), повтор через %dс", TeleportFails, delay))
+            local delay = math.min(2 * n, 15)
+            SetStatus(string.format("Ошибка телепорта (#%d), повтор через %dс", n, delay))
             task.wait(delay)
-            if not Alive or not AutoReconnectEnabled then return end
-            if TeleportFails <= 2 and HopServer then
+            Net.RetryPending = false
+            if not Net.Current() or not AutoReconnectEnabled or Net.IsTeleporting() then return end
+            if n <= 2 and HopServer then
                 HopServer()
             else
-                SaveState(true)
-                pcall(function()
-                    TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
-                end)
+                Net.Go(nil, "повтор после ошибки телепорта")
             end
         end)
     end))
@@ -617,8 +890,11 @@ end)
 pcall(function()
     Track(LocalPlayer.OnTeleport:Connect(function(tpState)
         if tpState == Enum.TeleportState.Started or tpState == Enum.TeleportState.InProgress then
-            SaveState(true)
+            Net.TpAt = os.clock()
+            SaveState(true, "OnTeleport")
             QueueSelf()
+        elseif tpState == Enum.TeleportState.Failed then
+            Net.TpAt = -1000
         end
     end))
 end)
@@ -981,7 +1257,7 @@ local function BuildHomePage(page, controls)
         function(v)
             AutoReconnectEnabled = v
             State.autoReconnect = v
-            SaveState()
+            SaveState(false, "автореконнект")
             RefreshUI()
         end)
     local resetArmedAt = -100
@@ -994,7 +1270,8 @@ local function BuildHomePage(page, controls)
             State.history = {}
             ClearHistoryRows()
             Stats.LastText = "Покупок пока нет"
-            SaveState(true)
+            slog("Статистика и история сброшены вручную")
+            SaveState(true, "сброс статистики")
         else
             resetArmedAt = os.clock()
         end
@@ -1146,6 +1423,10 @@ local function BuildFiltersPage(page)
                     Flash(maxBox)
                     return
                 end
+                if clean == rule.MaxPrice then
+                    maxBox.Text = clean
+                    return
+                end
                 rule.MaxPrice = clean
                 maxBox.Text = clean
                 OnFiltersChanged()
@@ -1230,7 +1511,7 @@ local function BuildHistoryPage(page)
 
     AddHistoryRow = function(e, seq)
         if not HistScroll or not HistScroll.Parent then return end
-        local q = tonumber(e.q) or 1
+        local q = math.max(1, math.floor(tonumber(e.q) or 1))
         local p = tonumber(e.p) or 0
         local total = p * q
         local hasRap = (tonumber(e.r) or 0) > 0
@@ -1409,11 +1690,12 @@ local function BuildHUD()
     HistSeq = 0
     for i = math.max(1, n - HISTORY_ROWS + 1), n do
         HistSeq = HistSeq + 1
-        AddHistoryRow(State.history[i], HistSeq)
+        local okRow, errRow = pcall(AddHistoryRow, State.history[i], HistSeq)
+        if not okRow then swarn("Не удалось отрисовать запись истории #" .. i .. ":", tostring(errRow)) end
     end
     if n > 0 then
         local e = State.history[n]
-        Stats.LastText = string.format("%s x%d", tostring(e.n), tonumber(e.q) or 1)
+        Stats.LastText = string.format("%s x%d", tostring(e.n), math.floor(tonumber(e.q) or 1))
     end
 
     -- ---------- подвал ----------
@@ -1539,13 +1821,24 @@ local function BuildHUD()
     RefreshUI()
 end
 
-task.spawn(BuildHUD)
+task.spawn(function()
+    local ok, err = pcall(BuildHUD)
+    if not ok then swarn("Ошибка построения интерфейса:", tostring(err)) end
+end)
 
 -- состояние оптимизации переживает смену сервера
 if OptimizedEnabled then
     task.defer(function()
         ApplyOptimization(true)
     end)
+end
+
+-- Защита от петли запуска: при "шторме" перезапусков ничего не телепортируем и не ставим в очередь
+if Net.Storm then
+    SetStatus("Защита от петли запуска: пауза 30с...")
+    task.wait(30)
+    if not Net.Current() then return end
+    slog("Пауза защиты от петли завершена, продолжаю работу")
 end
 
 QueueSelf()
@@ -1557,22 +1850,32 @@ if game.PlaceId ~= PLAZA_PLACE_ID then
     SetStatus("Телепорт в Trading Plaza...")
     slog("Не в Trading Plaza (PlaceId:", tostring(game.PlaceId) .. "), телепортирую...")
     task.spawn(function()
-        while Alive and game.PlaceId ~= PLAZA_PLACE_ID do
-            SaveState(true)
-            pcall(function()
-                TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
-            end)
-            task.wait(4)
+        local tries = 0
+        while Net.Current() and game.PlaceId ~= PLAZA_PLACE_ID do
+            if not Net.IsTeleporting() then
+                tries = tries + 1
+                if tries > 40 then
+                    swarn("Не удалось попасть в Trading Plaza за 40 попыток — остановлено")
+                    SetStatus("Не удалось попасть в Trading Plaza")
+                    break
+                end
+                SetStatus(string.format("Телепорт в Trading Plaza (попытка %d)...", tries))
+                Net.Go(nil, "вход в Trading Plaza")
+            end
+            task.wait(8)
         end
     end)
     return
 end
 
-local loadWait = 0
-while not LocalPlayer:GetAttribute("__LOADED") and loadWait < 12 do
-    task.wait(0.25)
-    loadWait = loadWait + 0.25
+do
+    local loadWait = 0
+    while Alive and not LocalPlayer:GetAttribute("__LOADED") and loadWait < 12 do
+        task.wait(0.25)
+        loadWait = loadWait + 0.25
+    end
 end
+if not Net.Current() then return end
 
 local HttpRequest = (syn and syn.request) or http_request or request or (http and http.request)
 
@@ -1580,24 +1883,60 @@ local getUpvals = (type(getupvalues) == "function" and getupvalues)
     or (debug and type(debug.getupvalues) == "function" and debug.getupvalues)
     or nil
 
+-- require в pcall: раньше любая ошибка здесь молча убивала скрипт на статусе "Запуск..."
+function Net.Require(inst, label)
+    if not inst then
+        swarn("Модуль не найден:", label)
+        return nil
+    end
+    local ok, res = pcall(require, inst)
+    if ok then return res end
+    swarn("Ошибка require", label .. ":", tostring(res))
+    return nil
+end
+
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Library = ReplicatedStorage:WaitForChild("Library", 10)
-local ClientLib = Library and Library:WaitForChild("Client", 10)
+local Library = ReplicatedStorage:WaitForChild("Library", 20)
+local ClientLib = Library and Library:WaitForChild("Client", 20)
 local ItemsModule = Library and Library:FindFirstChild("Items")
-local ItemsLib = ItemsModule and require(ItemsModule) or nil
-local BoothCmds = ClientLib and require(ClientLib:WaitForChild("BoothCmds", 10))
-Currency = ClientLib and require(ClientLib:WaitForChild("CurrencyCmds", 10))
-local RAPCmds = ClientLib and ClientLib:FindFirstChild("RAPCmds") and require(ClientLib:FindFirstChild("RAPCmds")) or nil
-local Network = ReplicatedStorage:WaitForChild("Network", 10)
-local PurchaseThing = Network and Network:WaitForChild("Booths_RequestPurchase", 10)
+local ItemsLib = Net.Require(ItemsModule, "Items")
+local BoothCmds = ClientLib and Net.Require(ClientLib:WaitForChild("BoothCmds", 20), "BoothCmds") or nil
+Currency = ClientLib and Net.Require(ClientLib:WaitForChild("CurrencyCmds", 20), "CurrencyCmds") or nil
+local RAPCmds = ClientLib and Net.Require(ClientLib:FindFirstChild("RAPCmds"), "RAPCmds") or nil
+local Network = ReplicatedStorage:WaitForChild("Network", 20)
+local PurchaseThing = Network and Network:WaitForChild("Booths_RequestPurchase", 20)
 
 if not BoothCmds or not Currency or not Network or not PurchaseThing then
     SetStatus("Ошибка загрузки модулей")
-    swarn("Не загрузились модули/ремоуты")
+    swarn(string.format("Не загрузились модули/ремоуты: BoothCmds=%s Currency=%s Network=%s Purchase=%s",
+        tostring(BoothCmds ~= nil), tostring(Currency ~= nil), tostring(Network ~= nil), tostring(PurchaseThing ~= nil)))
+    env.SNIPER_BOOT_FAILS = (tonumber(env.SNIPER_BOOT_FAILS) or 0) + 1
+    if env.SNIPER_BOOT_FAILS <= 3 and Net.Current() then
+        SetStatus(string.format("Ошибка загрузки модулей — новый сервер (попытка %d/3)", env.SNIPER_BOOT_FAILS))
+        task.wait(5)
+        Net.Go(nil, "ошибка загрузки модулей")
+    else
+        SetStatus("Ошибка загрузки модулей (см. консоль F9)")
+        swarn("Лимит автоматических перезапусков при ошибке загрузки исчерпан — останавливаюсь, чтобы не зациклиться")
+    end
     return
 end
+env.SNIPER_BOOT_FAILS = 0
 
-DiamondCount = Currency.Get("Diamonds")
+do
+    -- баланс может быть недоступен, пока не прогрузится сейв: пробуем несколько секунд, без падения
+    local ok, v = false, nil
+    for _ = 1, 20 do
+        ok, v = pcall(Currency.Get, "Diamonds")
+        if ok and type(v) == "number" then break end
+        task.wait(0.25)
+    end
+    if ok and type(v) == "number" then
+        DiamondCount = v
+    else
+        swarn("Не удалось прочитать баланс гемов:", tostring(v), "— обновится фоновым циклом")
+    end
+end
 slog("Баланс гемов:", DiamondCount)
 RefreshUI()
 
@@ -1680,6 +2019,7 @@ end
 
 -- запись покупки: статистика + история (в getgenv и файл) + строка в окне
 local function RecordPurchase(name, qty, price, rap, cls)
+    qty = math.max(1, math.floor(tonumber(qty) or 1))
     local S = State.stats
     local hasRap = type(rap) == "number" and rap > 0
     local eff = hasRap and rap or price
@@ -1693,11 +2033,11 @@ local function RecordPurchase(name, qty, price, rap, cls)
         table.remove(State.history, 1)
     end
     HistSeq = HistSeq + 1
-    AddHistoryRow(entry, HistSeq)
+    pcall(AddHistoryRow, entry, HistSeq)
 
     local itemPct = price > 0 and (((eff - price) / price) * 100) or 0
     Stats.LastText = string.format("%s x%d  (%+.0f%%)", tostring(name), qty, itemPct)
-    SaveState(true)
+    SaveState(true, "покупка")
     RefreshUI()
 end
 
@@ -1913,6 +2253,13 @@ local function HandleListing(UserId, Uid, v, key)
     local cost = rawget(v, "DiamondCost")
     if type(cost) ~= "number" or cost <= 0 then return end
 
+    -- Лот пока не по карману: не помечаем как "оценённый", чтобы после обновления
+    -- баланса он был оценён заново (раньше он терялся до конца визита на сервер).
+    if cost > DiamondCount then
+        Seen[key] = nil
+        return
+    end
+
     local itemObj, rawData = ResolveItemObj(v)
     local data = rawData or (type(itemObj) == "table" and rawget(itemObj, "_data")) or {}
 
@@ -2037,6 +2384,7 @@ local function FetchUrl(url)
 end
 
 local function HopServerInner()
+    if not Net.Current() then return end
     SetStatus("Подбираю новый сервер...")
     local visited = env.SNIPER_VISITED_JOBS
     local freshGood = {}
@@ -2088,6 +2436,12 @@ local function HopServerInner()
         if #freshGood >= 6 then break end
     end
 
+    -- за время HTTP-запросов этот экземпляр могли остановить (новый запуск) — тогда не телепортируем
+    if not Net.Current() then
+        slog("Хоп отменён: экземпляр #" .. RunId .. " уже не актуален")
+        return
+    end
+
     table.sort(freshGood, function(a, b)
         if a.playing == b.playing then return a.free > b.free end
         return a.playing > b.playing
@@ -2103,33 +2457,27 @@ local function HopServerInner()
         pool = fallbackGood
     end
 
-    env.SNIPER_RUNNING = nil
-    env.SNIPER_JOBID = nil
-
-    SaveState(true)
-    QueueSelf()
-
     if #pool > 0 then
         local idx = math.random(math.min(#pool, 10))
         local chosen = pool[idx]
         visited[chosen.id] = os.clock()
         SetStatus(string.format("Хоп (%d игроков)...", chosen.playing))
         slog("Прыгаю на новый сервер:", chosen.id, "онлайн:", chosen.playing)
-        pcall(function()
-            TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, chosen.id, LocalPlayer)
-        end)
+        Net.Go(chosen.id, "хоп")
     else
         SetStatus("Обычный телепорт...")
         slog("Список серверов пуст — стандартный телепорт...")
-        pcall(function()
-            TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
-        end)
+        Net.Go(nil, "хоп (список серверов пуст)")
     end
 end
 
 local HopBusy = false
 HopServer = function()
-    if HopBusy or not Alive then return end
+    if HopBusy or not Net.Current() then return end
+    if Net.IsTeleporting() then
+        slog("Хоп пропущен: телепорт уже выполняется")
+        return
+    end
     HopBusy = true
     local ok, err = pcall(HopServerInner)
     HopBusy = false
@@ -2186,27 +2534,36 @@ task.spawn(function()
     end
 end)
 
-local waited = 0
-while Alive and not FirstScanDone and waited < 10 do
-    task.wait(0.5)
-    waited = waited + 0.5
-end
-
-local totalListings = 0
-for _, b in ipairs(BoothList) do
-    local l = rawget(b, "Listings")
-    if type(l) == "table" then
-        for _ in next, l do totalListings = totalListings + 1 end
+do
+    local waited = 0
+    while Alive and not FirstScanDone and waited < 10 do
+        task.wait(0.5)
+        waited = waited + 0.5
     end
 end
-slog("Лавок найдено:", #BoothList, "| лотов:", totalListings)
-SetStatus(string.format("Лавок: %d | Лотов: %d | Хоп %ds", #BoothList, totalListings, STAY_SECONDS))
-slog("Слушаю лавки " .. STAY_SECONDS .. " сек до смены сервера...")
+
+do
+    local totalListings = 0
+    for _, b in ipairs(BoothList) do
+        local l = rawget(b, "Listings")
+        if type(l) == "table" then
+            for _ in next, l do totalListings = totalListings + 1 end
+        end
+    end
+    slog("Лавок найдено:", #BoothList, "| лотов:", totalListings)
+    SetStatus(string.format("Лавок: %d | Лотов: %d | Хоп %ds", #BoothList, totalListings, STAY_SECONDS))
+end
+slog("Слушаю лавки " .. STAY_SECONDS .. " сек до смены сервера... (экземпляр #" .. RunId .. ", один рабочий цикл)")
 
 while Alive do
     task.wait(STAY_SECONDS)
     if not Alive then break end
-    while Busy do task.wait(0.2) end
-    HopServer()
+    while Busy and Alive do task.wait(0.2) end
+    if not Net.Current() then break end
+    if Net.IsTeleporting() then
+        slog("Хоп отложен: телепорт уже выполняется")
+    else
+        HopServer()
+    end
     task.wait(5)
 end
