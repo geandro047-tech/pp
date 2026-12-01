@@ -80,10 +80,10 @@ local Config = {
         {"Exclusive Ticket", MaxPrice = "18m", PercentOffRap = "15%"},
         {"MVP Key", MaxPrice = "1.2m", PercentOffRap = "10%"},
         {"All Exclusives", MaxPrice = "20m", PercentOffRap = "20%"},
-        {"All", MaxPrice = "5m", PercentOffRap = "10%"}
+        {"All", MaxPrice = "5m", PercentOffRap = "30%"}
     },
     ["Potion"] = {
-        {"All", MaxPrice = "2m", PercentOffRap = "10%"}
+        {"All", MaxPrice = "2m", PercentOffRap = "30%"}
     }
 }
 
