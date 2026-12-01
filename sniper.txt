@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.8 Lite (v3.8 Purchase Flow + F9 Diagnostics + UI + Hop)
+-- PS99 SNIPER v4.9 Lite (Fixed Thread Capability Crash in UI + Buy Logic)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.8 Lite"
+local SCRIPT_VERSION = "v4.9 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -15,6 +15,7 @@ local UserInputService = game:GetService("UserInputService")
 local Lighting = game:GetService("Lighting")
 local TeleportService = game:GetService("TeleportService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CoreGui = game:GetService("CoreGui")
 
 local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
 if not game:IsLoaded() then
@@ -34,7 +35,9 @@ local HopElapsed = 0
 local BusySince = 0
 
 local function Track(conn)
-    Connections[#Connections + 1] = conn
+    if conn then
+        Connections[#Connections + 1] = conn
+    end
     return conn
 end
 
@@ -64,9 +67,7 @@ end
 -- ============================================================================
 local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf"
 
-local Blacklist = {
-    -- "Пример названия предмета",
-}
+local Blacklist = {}
 
 local function IsBlacklisted(name)
     for _, badName in ipairs(Blacklist) do
@@ -281,7 +282,7 @@ local ScanBooths = function() end
 
 local function SetStatus(msg)
     StatusLine = tostring(msg)
-    RefreshUI()
+    pcall(RefreshUI)
 end
 
 local function CategoryList()
@@ -372,7 +373,7 @@ local function CommitFilters()
     table.clear(Seen)
     table.clear(LoggedSkip)
     Dirty, DirtyAt = true, os.clock()
-    RefreshUI()
+    pcall(RefreshUI)
 end
 
 local function ApplyOptimization(enable)
@@ -384,7 +385,7 @@ local function ApplyOptimization(enable)
         end
         Lighting.GlobalShadows = not enable
     end)
-    RefreshUI()
+    pcall(RefreshUI)
 end
 
 -- ============================================================================
@@ -418,27 +419,40 @@ local function DoServerHop()
         if Alive and Teleporting then
             Teleporting = false
             SetStatus("Ожидание смены сервера...")
-            RefreshUI()
+            pcall(RefreshUI)
         end
     end)
 end
 
 -- ============================================================================
--- ПРОСТОЙ UI (2 ВКЛАДКИ: ФИЛЬТРЫ И СТАТИСТИКА)
+-- БЕЗОПАСНЫЙ UI (2 ВКЛАДКИ: ФИЛЬТРЫ И СТАТИСТИКА)
 -- ============================================================================
+local function GetSafeGuiParent()
+    local okCore, core = pcall(function() return CoreGui end)
+    if okCore and core then
+        return core
+    end
+    if type(gethui) == "function" then
+        local okH, h = pcall(gethui)
+        if okH and h then return h end
+    end
+    return LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10)
+end
+
 local function BuildUI()
-    local parentGui = (type(gethui) == "function" and select(2, pcall(gethui))) or LocalPlayer:WaitForChild("PlayerGui", 10)
+    local parentGui = GetSafeGuiParent()
     if not parentGui or not Alive then return end
 
     for _, oldName in ipairs({"Ps99SniperHUD", "Ps99SniperLiteUI"}) do
-        local old = parentGui:FindFirstChild(oldName)
-        if old then old:Destroy() end
+        pcall(function()
+            local old = parentGui:FindFirstChild(oldName)
+            if old then old:Destroy() end
+        end)
     end
 
     local gui = Instance.new("ScreenGui")
     gui.Name = "Ps99SniperLiteUI"
     gui.ResetOnSpawn = false
-    gui.IgnoreGuiInset = true
     gui.DisplayOrder = 999999
     gui.Parent = parentGui
     GuiRoot = gui
@@ -571,7 +585,7 @@ local function BuildUI()
         tabF.TextColor3 = Color3.new(1, 1, 1)
         tabS.BackgroundColor3 = Color3.fromRGB(30, 35, 44)
         tabS.TextColor3 = Color3.fromRGB(180, 190, 205)
-        RefreshUI()
+        pcall(RefreshUI)
     end))
 
     Track(tabS.MouseButton1Click:Connect(function()
@@ -581,7 +595,7 @@ local function BuildUI()
         tabS.TextColor3 = Color3.new(1, 1, 1)
         tabF.BackgroundColor3 = Color3.fromRGB(30, 35, 44)
         tabF.TextColor3 = Color3.fromRGB(180, 190, 205)
-        RefreshUI()
+        pcall(RefreshUI)
     end))
 
     -- Вкладка 1: Фильтры
@@ -870,7 +884,7 @@ local function BuildUI()
         State.autoHop = not State.autoHop
         HopElapsed = 0
         SaveNow()
-        RefreshUI()
+        pcall(RefreshUI)
     end))
 
     Track(intervalBox.FocusLost:Connect(function()
@@ -883,7 +897,7 @@ local function BuildUI()
         else
             intervalBox.Text = tostring(State.hopInterval or DEFAULT_HOP_SECONDS)
         end
-        RefreshUI()
+        pcall(RefreshUI)
     end))
 
     Track(hopNowBtn.MouseButton1Click:Connect(function()
@@ -930,45 +944,49 @@ local function BuildUI()
     local seq = 0
 
     ClearHistoryRows = function()
-        for _, r in ipairs(rows) do pcall(function() r:Destroy() end) end
-        rows = {}
-        seq = 0
+        pcall(function()
+            for _, r in ipairs(rows) do r:Destroy() end
+            rows = {}
+            seq = 0
+        end)
     end
 
     AddHistoryRow = function(e)
-        if not hScroll or not hScroll.Parent then return end
-        seq += 1
-        local q = math.max(1, math.floor(tonumber(e.q) or 1))
-        local p = tonumber(e.p) or 0
-        local rap = tonumber(e.r) or p
-        local profit = (rap - p) * q
+        pcall(function()
+            if not hScroll or not hScroll.Parent then return end
+            seq += 1
+            local q = math.max(1, math.floor(tonumber(e.q) or 1))
+            local p = tonumber(e.p) or 0
+            local rap = tonumber(e.r) or p
+            local profit = (rap - p) * q
 
-        local r = Instance.new("Frame")
-        r.Size = UDim2.new(1, -6, 0, 26)
-        r.BackgroundColor3 = Color3.fromRGB(22, 26, 33)
-        r.BorderSizePixel = 0
-        r.LayoutOrder = -seq
-        r.Parent = hScroll
-        Instance.new("UICorner", r).CornerRadius = UDim.new(0, 5)
+            local r = Instance.new("Frame")
+            r.Size = UDim2.new(1, -6, 0, 26)
+            r.BackgroundColor3 = Color3.fromRGB(22, 26, 33)
+            r.BorderSizePixel = 0
+            r.LayoutOrder = -seq
+            r.Parent = hScroll
+            Instance.new("UICorner", r).CornerRadius = UDim.new(0, 5)
 
-        local l = Instance.new("TextLabel")
-        l.Size = UDim2.new(1, -12, 1, 0)
-        l.Position = UDim2.fromOffset(6, 0)
-        l.BackgroundTransparency = 1
-        l.Text = string.format("%s x%d | Цена: %s | RAP: %s | Профит: %s",
-            tostring(e.n), q, Suffix(p * q), Suffix(rap * q), SuffixSigned(profit))
-        l.TextColor3 = profit >= 0 and Color3.fromRGB(80, 220, 130) or Color3.fromRGB(235, 95, 105)
-        l.Font = Enum.Font.Gotham
-        l.TextSize = 11
-        l.TextXAlignment = Enum.TextXAlignment.Left
-        l.TextTruncate = Enum.TextTruncate.AtEnd
-        l.Parent = r
+            local l = Instance.new("TextLabel")
+            l.Size = UDim2.new(1, -12, 1, 0)
+            l.Position = UDim2.fromOffset(6, 0)
+            l.BackgroundTransparency = 1
+            l.Text = string.format("%s x%d | Цена: %s | RAP: %s | Профит: %s",
+                tostring(e.n), q, Suffix(p * q), Suffix(rap * q), SuffixSigned(profit))
+            l.TextColor3 = profit >= 0 and Color3.fromRGB(80, 220, 130) or Color3.fromRGB(235, 95, 105)
+            l.Font = Enum.Font.Gotham
+            l.TextSize = 11
+            l.TextXAlignment = Enum.TextXAlignment.Left
+            l.TextTruncate = Enum.TextTruncate.AtEnd
+            l.Parent = r
 
-        rows[#rows + 1] = r
-        while #rows > HISTORY_ROWS do
-            local old = table.remove(rows, 1)
-            pcall(function() old:Destroy() end)
-        end
+            rows[#rows + 1] = r
+            while #rows > HISTORY_ROWS do
+                local old = table.remove(rows, 1)
+                old:Destroy()
+            end
+        end)
     end
 
     for i = math.max(1, #State.history - HISTORY_ROWS + 1), #State.history do
@@ -984,30 +1002,35 @@ local function BuildUI()
         State.history = {}
         ClearHistoryRows()
         SaveNow()
-        RefreshUI()
+        pcall(RefreshUI)
     end))
 
     RefreshUI = function()
-        if not Alive or not gui.Parent then return end
-        local s = State.stats
-        local profit = (s.rap or 0) - (s.spent or 0)
-        local interval = tonumber(State.hopInterval) or DEFAULT_HOP_SECONDS
-        local left = math.max(0, math.ceil(interval - HopElapsed))
-        local hopInfo = State.autoHop and ("Хоп через " .. tostring(left) .. "с") or "Авто-хоп выкл"
-        summaryLbl.Text = string.format(
-            "%s (%s)\nБаланс: %s | Куплено: %d шт | Потрачено: %s | RAP: %s | Профит: %s",
-            StatusLine, hopInfo, Suffix(DiamondCount), s.bought or 0, Suffix(s.spent or 0), Suffix(s.rap or 0), SuffixSigned(profit)
-        )
-        optBtn.Text = State.optimized and "Оптимизация 3D: ВКЛ" or "Оптимизация 3D: ВЫКЛ"
-        autoHopBtn.Text = State.autoHop and ("Авто-хоп: ВКЛ (" .. tostring(interval) .. "с)") or "Авто-хоп: ВЫКЛ"
-        autoHopBtn.BackgroundColor3 = State.autoHop and Color3.fromRGB(42, 145, 88) or Color3.fromRGB(68, 74, 86)
+        pcall(function()
+            if not Alive or not gui.Parent then return end
+            local s = State.stats
+            local profit = (s.rap or 0) - (s.spent or 0)
+            local interval = tonumber(State.hopInterval) or DEFAULT_HOP_SECONDS
+            local left = math.max(0, math.ceil(interval - HopElapsed))
+            local hopInfo = State.autoHop and ("Хоп через " .. tostring(left) .. "с") or "Авто-хоп выкл"
+            summaryLbl.Text = string.format(
+                "%s (%s)\nБаланс: %s | Куплено: %d шт | Потрачено: %s | RAP: %s | Профит: %s",
+                StatusLine, hopInfo, Suffix(DiamondCount), s.bought or 0, Suffix(s.spent or 0), Suffix(s.rap or 0), SuffixSigned(profit)
+            )
+            optBtn.Text = State.optimized and "Оптимизация 3D: ВКЛ" or "Оптимизация 3D: ВЫКЛ"
+            autoHopBtn.Text = State.autoHop and ("Авто-хоп: ВКЛ (" .. tostring(interval) .. "с)") or "Авто-хоп: ВЫКЛ"
+            autoHopBtn.BackgroundColor3 = State.autoHop and Color3.fromRGB(42, 145, 88) or Color3.fromRGB(68, 74, 86)
+        end)
     end
 
-    RefreshUI()
+    pcall(RefreshUI)
 end
 
 task.spawn(function()
-    pcall(BuildUI)
+    local ok, err = pcall(BuildUI)
+    if not ok then
+        swarn("UI пропущен из-за прав потока:", tostring(err))
+    end
 end)
 
 if State.optimized then
@@ -1036,7 +1059,7 @@ Track(RunService.Heartbeat:Connect(function(dt)
     local now = os.clock()
     if now - lastUiTick >= 0.5 then
         lastUiTick = now
-        RefreshUI()
+        pcall(RefreshUI)
     end
 end))
 
@@ -1175,7 +1198,7 @@ local function RecordBuy(DisplayName, Quantity, ItemPrice, Rap)
     while #State.history > MAX_HISTORY do table.remove(State.history, 1) end
     AddHistoryRow(rec)
     SaveNow()
-    RefreshUI()
+    pcall(RefreshUI)
 end
 
 local function Purchase(UserId, ListingUid, Quantity, DisplayName, Rap, ItemPrice, Icon)
@@ -1419,7 +1442,7 @@ local function ProcessListing(ownerId, uid, v, key)
     Attempted[key] = true
     if Purchase(ownerId, uid, qty, name, rap, ItemPrice, icon) then
         DiamondCount = math.max(0, DiamondCount - ItemPrice * qty)
-        RefreshUI()
+        pcall(RefreshUI)
     end
 end
 
