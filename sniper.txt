@@ -1,4 +1,4 @@
-local SCRIPT_VERSION = "v2.8"
+local SCRIPT_VERSION = "v2.9"
 local DEBUG = false         -- false: чистые логи для долгой работы; true: подробный вывод событий
 local STAY_SECONDS = 30     -- сколько секунд ждать перед сменой сервера
 
@@ -23,7 +23,7 @@ local function swarn(...)
     pcall(warn, msg)
 end
 
-slog("Запуск v2.8 для UserId:", LocalPlayer.UserId)
+slog("Запуск v2.9 для UserId:", LocalPlayer.UserId)
 
 getgenv().SNIPER_RUNNING = true
 getgenv().SNIPER_JOBID = game.JobId
@@ -122,9 +122,215 @@ if not game:IsLoaded() then
     game.Loaded:Wait()
 end
 
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+local Lighting = game:GetService("Lighting")
 local TeleportService = game:GetService("TeleportService")
 
+-- Состояние статистики и UI
+local Stats = {
+    BoughtCount = 0,
+    TotalSpent = 0,
+    TotalRap = 0,
+    StatusText = "Инициализация...",
+    LogLines = {}
+}
+
+local RefreshUI = function() end
+
+local function PushLogLine(text)
+    table.insert(Stats.LogLines, 1, text)
+    while #Stats.LogLines > 6 do
+        table.remove(Stats.LogLines)
+    end
+    RefreshUI()
+end
+
+local function SetStatus(text)
+    Stats.StatusText = text
+    RefreshUI()
+end
+
+-- Оптимизация окна без вмешательства в логику скрипта
+local OptimizedEnabled = false
+local SavedLighting = {}
+
+local function ApplyOptimization(enable)
+    OptimizedEnabled = enable
+    pcall(function()
+        if type(RunService.Set3dRenderingEnabled) == "function" then
+            RunService:Set3dRenderingEnabled(not enable)
+        end
+    end)
+    pcall(function()
+        local q = settings() and settings():FindFirstChildOfClass("RenderSettings")
+        if q then
+            q.QualityLevel = enable and Enum.QualityLevel.Level01 or Enum.QualityLevel.Automatic
+        end
+    end)
+    pcall(function()
+        if enable then
+            SavedLighting.GlobalShadows = Lighting.GlobalShadows
+            SavedLighting.Brightness = Lighting.Brightness
+            Lighting.GlobalShadows = false
+            Lighting.Brightness = 0
+            for _, obj in ipairs(Lighting:GetChildren()) do
+                if obj:IsA("PostEffect") or obj:IsA("Atmosphere") or obj:IsA("Sky") then
+                    if SavedLighting[obj] == nil then
+                        SavedLighting[obj] = obj.Enabled
+                    end
+                    if obj:IsA("PostEffect") then
+                        obj.Enabled = false
+                    end
+                end
+            end
+        else
+            if SavedLighting.GlobalShadows ~= nil then
+                Lighting.GlobalShadows = SavedLighting.GlobalShadows
+            end
+            if SavedLighting.Brightness ~= nil then
+                Lighting.Brightness = SavedLighting.Brightness
+            end
+            for obj, prev in pairs(SavedLighting) do
+                if typeof(obj) == "Instance" and obj.Parent and obj:IsA("PostEffect") then
+                    obj.Enabled = prev
+                end
+            end
+        end
+    end)
+    RefreshUI()
+end
+
+local function BuildHUD()
+    local parentGui = nil
+    pcall(function() parentGui = CoreGui end)
+    if not parentGui then
+        parentGui = LocalPlayer:WaitForChild("PlayerGui", 5)
+    end
+    if not parentGui then return end
+
+    local old = parentGui:FindFirstChild("Ps99SniperHUD")
+    if old then old:Destroy() end
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "Ps99SniperHUD"
+    gui.ResetOnSpawn = false
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    gui.Parent = parentGui
+
+    local frame = Instance.new("Frame")
+    frame.Name = "MainPanel"
+    frame.Size = UDim2.new(0, 290, 0, 215)
+    frame.Position = UDim2.new(0, 14, 0.5, -107)
+    frame.BackgroundColor3 = Color3.fromRGB(16, 18, 24)
+    frame.BackgroundTransparency = 0.08
+    frame.BorderSizePixel = 0
+    frame.Active = true
+    frame.Draggable = true
+    frame.Parent = gui
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 10)
+    corner.Parent = frame
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.fromRGB(58, 66, 86)
+    stroke.Thickness = 1
+    stroke.Parent = frame
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -16, 0, 24)
+    title.Position = UDim2.new(0, 8, 0, 6)
+    title.BackgroundTransparency = 1
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 13
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.TextColor3 = Color3.fromRGB(235, 240, 255)
+    title.Text = "PS99 SNIPER " .. SCRIPT_VERSION
+    title.Parent = frame
+
+    local optBtn = Instance.new("TextButton")
+    optBtn.Name = "OptButton"
+    optBtn.Size = UDim2.new(1, -16, 0, 28)
+    optBtn.Position = UDim2.new(0, 8, 0, 32)
+    optBtn.Font = Enum.Font.GothamBold
+    optBtn.TextSize = 12
+    optBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    optBtn.BackgroundColor3 = Color3.fromRGB(45, 55, 78)
+    optBtn.BorderSizePixel = 0
+    optBtn.Text = "Оптимизация (без 3D): ВЫКЛ"
+    optBtn.Parent = frame
+
+    local btnCorner = Instance.new("UICorner")
+    btnCorner.CornerRadius = UDim.new(0, 7)
+    btnCorner.Parent = optBtn
+
+    local statsLabel = Instance.new("TextLabel")
+    statsLabel.Size = UDim2.new(1, -16, 0, 38)
+    statsLabel.Position = UDim2.new(0, 8, 0, 64)
+    statsLabel.BackgroundTransparency = 1
+    statsLabel.Font = Enum.Font.Gotham
+    statsLabel.TextSize = 11
+    statsLabel.TextWrapped = true
+    statsLabel.TextXAlignment = Enum.TextXAlignment.Left
+    statsLabel.TextYAlignment = Enum.TextTop
+    statsLabel.TextColor3 = Color3.fromRGB(165, 225, 180)
+    statsLabel.Text = "Куплено: 0 | Профит: 0%\nСтатус: запуск..."
+    statsLabel.Parent = frame
+
+    local listLabel = Instance.new("TextLabel")
+    listLabel.Size = UDim2.new(1, -16, 0, 102)
+    listLabel.Position = UDim2.new(0, 8, 0, 104)
+    listLabel.BackgroundColor3 = Color3.fromRGB(11, 13, 18)
+    listLabel.BackgroundTransparency = 0.25
+    listLabel.BorderSizePixel = 0
+    listLabel.Font = Enum.Font.Code
+    listLabel.TextSize = 10
+    listLabel.TextWrapped = true
+    listLabel.TextXAlignment = Enum.TextXAlignment.Left
+    listLabel.TextYAlignment = Enum.TextTop
+    listLabel.TextColor3 = Color3.fromRGB(210, 218, 235)
+    listLabel.Text = "Покупок пока нет"
+    listLabel.Parent = frame
+
+    local listCorner = Instance.new("UICorner")
+    listCorner.CornerRadius = UDim.new(0, 6)
+    listCorner.Parent = listLabel
+
+    local listPad = Instance.new("UIPadding")
+    listPad.PaddingTop = UDim.new(0, 4)
+    listPad.PaddingLeft = UDim.new(0, 6)
+    listPad.PaddingRight = UDim.new(0, 6)
+    listPad.Parent = listLabel
+
+    optBtn.MouseButton1Click:Connect(function()
+        ApplyOptimization(not OptimizedEnabled)
+    end)
+
+    RefreshUI = function()
+        pcall(function()
+            local pct = 0
+            if Stats.TotalSpent > 0 then
+                pct = ((Stats.TotalRap - Stats.TotalSpent) / Stats.TotalSpent) * 100
+            end
+            optBtn.Text = OptimizedEnabled and "Оптимизация (без 3D): ВКЛ" or "Оптимизация (без 3D): ВЫКЛ"
+            optBtn.BackgroundColor3 = OptimizedEnabled and Color3.fromRGB(34, 118, 72) or Color3.fromRGB(45, 55, 78)
+            statsLabel.Text = string.format("Куплено: %d | Средний профит: %+.1f%%\n%s", Stats.BoughtCount, pct, Stats.StatusText)
+            if #Stats.LogLines > 0 then
+                listLabel.Text = table.concat(Stats.LogLines, "\n")
+            else
+                listLabel.Text = "Покупок пока нет"
+            end
+        end)
+    end
+
+    RefreshUI()
+end
+
+BuildHUD()
+
 if game.PlaceId ~= 15502339080 then
+    SetStatus("Телепорт в Trading Plaza...")
     slog("Не в Trading Plaza (PlaceId:", tostring(game.PlaceId) .. "), телепортирую...")
     task.spawn(function()
         while game.PlaceId ~= 15502339080 do
@@ -162,6 +368,7 @@ local Network = ReplicatedStorage:WaitForChild("Network", 10)
 local PurchaseThing = Network and Network:WaitForChild("Booths_RequestPurchase", 10)
 
 if not BoothCmds or not Currency or not Network or not PurchaseThing then
+    SetStatus("Ошибка загрузки модулей")
     swarn("Не загрузились модули/ремоуты")
     return
 end
@@ -295,7 +502,16 @@ local function Purchase(UserId, ListingUid, Quantity, DisplayName, Rap, ItemPric
     slog("Ответ PurchaseThing:", DisplayName, "Success=", tostring(Success), "Result=", tostring(Result))
 
     if Success and Result then
-        slog("КУПЛЕНО:", DisplayName, "x" .. Quantity, "за", Suffix(ItemPrice * Quantity))
+        local totalCost = ItemPrice * Quantity
+        local totalRap = (Rap and Rap > 0 and Rap or ItemPrice) * Quantity
+        local itemPct = totalCost > 0 and (((totalRap - totalCost) / totalCost) * 100) or 0
+
+        Stats.BoughtCount = Stats.BoughtCount + Quantity
+        Stats.TotalSpent = Stats.TotalSpent + totalCost
+        Stats.TotalRap = Stats.TotalRap + totalRap
+
+        slog("КУПЛЕНО:", DisplayName, "x" .. Quantity, "за", Suffix(totalCost))
+        PushLogLine(string.format("%s x%d (%+.0f%%)", DisplayName, Quantity, itemPct))
         SendWebhook(DisplayName, Quantity, ItemPrice, Rap, Icon)
         return true
     else
@@ -594,36 +810,65 @@ local function FetchUrl(url)
 end
 
 local function HopServer()
-    local Servers = {}
+    SetStatus("Подбираю полузабитый сервер...")
+    local semiFull = {}
+    local fallback = {}
+
     local urls = {
-        "https://games.roblox.com/v1/games/15502339080/servers/Public?sortOrder=Asc&limit=100",
-        "https://games.roblox.com/v1/games/15502339080/servers/Public?sortOrder=Desc&limit=100"
+        "https://games.roblox.com/v1/games/15502339080/servers/Public?sortOrder=Desc&limit=100",
+        "https://games.roblox.com/v1/games/15502339080/servers/Public?sortOrder=Asc&limit=100"
     }
+
     for _, url in ipairs(urls) do
         local raw = FetchUrl(url)
         if raw then
             local decodedOk, data = pcall(function() return HttpService:JSONDecode(raw) end)
             if decodedOk and type(data) == "table" and type(data.data) == "table" then
                 for _, v in ipairs(data.data) do
-                    if type(v.id) == "string" and v.id ~= game.JobId and (not v.playing or v.playing < (v.maxPlayers or 999)) then
-                        table.insert(Servers, v.id)
+                    if type(v.id) == "string" and v.id ~= game.JobId then
+                        local playing = tonumber(v.playing) or 0
+                        local maxPlayers = tonumber(v.maxPlayers) or 40
+                        local freeSlots = maxPlayers - playing
+
+                        -- Без очереди: оставляем минимум 2 свободных места и отсекаем пустые (<= 3 игроков)
+                        if freeSlots >= 2 and playing >= 4 then
+                            table.insert(semiFull, { id = v.id, playing = playing, free = freeSlots })
+                        elseif freeSlots >= 2 and playing > 3 then
+                            table.insert(fallback, { id = v.id, playing = playing, free = freeSlots })
+                        end
                     end
                 end
-                if #Servers > 0 then break end
+                if #semiFull > 0 then break end
             end
         end
     end
 
+    -- Сортируем от более заполненных (но с запасом мест) к менее заполненным
+    table.sort(semiFull, function(a, b)
+        if a.playing == b.playing then return a.free > b.free end
+        return a.playing > b.playing
+    end)
+
     getgenv().SNIPER_RUNNING = nil
     getgenv().SNIPER_JOBID = nil
 
-    if #Servers > 0 then
-        local targetId = Servers[math.random(#Servers)]
-        slog("Прыгаю на сервер:", targetId)
+    if #semiFull > 0 then
+        local topCount = math.min(#semiFull, 8)
+        local chosen = semiFull[math.random(topCount)]
+        SetStatus(string.format("Хоп на сервер (%d онлайн)", chosen.playing))
+        slog("Прыгаю на полузабитый сервер:", chosen.id, "онлайн:", chosen.playing)
         pcall(function()
-            TeleportService:TeleportToPlaceInstance(15502339080, targetId, LocalPlayer)
+            TeleportService:TeleportToPlaceInstance(15502339080, chosen.id, LocalPlayer)
+        end)
+    elseif #fallback > 0 then
+        local chosen = fallback[math.random(#fallback)]
+        SetStatus(string.format("Хоп на сервер (%d онлайн)", chosen.playing))
+        slog("Прыгаю на сервер:", chosen.id, "онлайн:", chosen.playing)
+        pcall(function()
+            TeleportService:TeleportToPlaceInstance(15502339080, chosen.id, LocalPlayer)
         end)
     else
+        SetStatus("Резервный телепорт...")
         slog("Список серверов пуст/заблокирован — пробую стандартный телепорт...")
         pcall(function()
             TeleportService:Teleport(15502339080, LocalPlayer)
@@ -679,6 +924,7 @@ for _, b in ipairs(BoothList) do
     end
 end
 slog("Лавок найдено:", #BoothList, "| лотов:", totalListings)
+SetStatus(string.format("Лавок: %d | Лотов: %d | Хоп через %ds", #BoothList, totalListings, STAY_SECONDS))
 slog("Слушаю лавки " .. STAY_SECONDS .. " сек до смены сервера...")
 
 while true do
