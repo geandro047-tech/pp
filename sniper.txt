@@ -1,6 +1,7 @@
-local SCRIPT_VERSION = "v2.9"
+local SCRIPT_VERSION = "v3.0"
 local DEBUG = false         -- false: чистые логи для долгой работы; true: подробный вывод событий
 local STAY_SECONDS = 30     -- сколько секунд ждать перед сменой сервера
+local AUTO_RECONNECT_DEFAULT = true
 
 -- Числовой UserId твоего аккаунта: скрипт будет работать только в этом окне,
 -- а фарм-акки с другим UserId сразу выйдут без действий.
@@ -23,7 +24,7 @@ local function swarn(...)
     pcall(warn, msg)
 end
 
-slog("Запуск v2.9 для UserId:", LocalPlayer.UserId)
+slog("Запуск v3.0 для UserId:", LocalPlayer.UserId)
 
 getgenv().SNIPER_RUNNING = true
 getgenv().SNIPER_JOBID = game.JobId
@@ -124,10 +125,13 @@ end
 
 local RunService = game:GetService("RunService")
 local CoreGui = game:GetService("CoreGui")
+local GuiService = game:GetService("GuiService")
 local Lighting = game:GetService("Lighting")
 local TeleportService = game:GetService("TeleportService")
 
--- Состояние статистики и UI
+local PLAZA_PLACE_ID = 15502339080
+
+-- Состояние статистики, автореконнекта и UI
 local Stats = {
     BoughtCount = 0,
     TotalSpent = 0,
@@ -136,6 +140,8 @@ local Stats = {
     LogLines = {}
 }
 
+local AutoReconnectEnabled = AUTO_RECONNECT_DEFAULT
+local ReconnectTriggered = false
 local RefreshUI = function() end
 
 local function PushLogLine(text)
@@ -150,6 +156,61 @@ local function SetStatus(text)
     Stats.StatusText = text
     RefreshUI()
 end
+
+local function TryReconnectLoop()
+    if ReconnectTriggered then return end
+    ReconnectTriggered = true
+    slog("Обнаружен дисконнект/ошибка — запускаю цикл автореконнекта...")
+
+    task.spawn(function()
+        while true do
+            if AutoReconnectEnabled then
+                SetStatus("Нет связи — реконнект...")
+                pcall(function()
+                    if type(TeleportService.Teleport) == "function" then
+                        TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
+                    end
+                end)
+                pcall(function()
+                    local prompt = CoreGui:FindFirstChild("RobloxPromptGui")
+                    local overlay = prompt and prompt:FindFirstChild("promptOverlay")
+                    local dialog = overlay and overlay:FindFirstChild("ErrorPrompt")
+                    local btnArea = dialog and dialog:FindFirstChild("ButtonArea")
+                    for _, child in ipairs(btnArea and btnArea:GetChildren() or {}) do
+                        if child:IsA("TextButton") and string.find(string.lower(child.Text), "reconnect") then
+                            if type(firesignal) == "function" then
+                                firesignal(child.MouseButton1Click)
+                            end
+                        end
+                    end
+                end)
+            else
+                SetStatus("Отключено (автореконнект ВЫКЛ)")
+            end
+            task.wait(4)
+        end
+    end)
+end
+
+pcall(function()
+    GuiService.ErrorMessageChanged:Connect(function(msg)
+        if msg and msg ~= "" then
+            swarn("GuiService ошибка:", msg)
+            if AutoReconnectEnabled then
+                TryReconnectLoop()
+            end
+        end
+    end)
+end)
+
+pcall(function()
+    TeleportService.TeleportInitFailed:Connect(function(_, result, errMsg)
+        swarn("TeleportInitFailed:", tostring(result), tostring(errMsg))
+        if AutoReconnectEnabled then
+            TryReconnectLoop()
+        end
+    end)
+end)
 
 -- Оптимизация окна без вмешательства в логику скрипта
 local OptimizedEnabled = false
@@ -220,8 +281,8 @@ local function BuildHUD()
 
     local frame = Instance.new("Frame")
     frame.Name = "MainPanel"
-    frame.Size = UDim2.new(0, 290, 0, 215)
-    frame.Position = UDim2.new(0, 14, 0.5, -107)
+    frame.Size = UDim2.new(0, 290, 0, 247)
+    frame.Position = UDim2.new(0, 14, 0.5, -123)
     frame.BackgroundColor3 = Color3.fromRGB(16, 18, 24)
     frame.BackgroundTransparency = 0.08
     frame.BorderSizePixel = 0
@@ -251,10 +312,10 @@ local function BuildHUD()
 
     local optBtn = Instance.new("TextButton")
     optBtn.Name = "OptButton"
-    optBtn.Size = UDim2.new(1, -16, 0, 28)
+    optBtn.Size = UDim2.new(1, -16, 0, 26)
     optBtn.Position = UDim2.new(0, 8, 0, 32)
     optBtn.Font = Enum.Font.GothamBold
-    optBtn.TextSize = 12
+    optBtn.TextSize = 11
     optBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
     optBtn.BackgroundColor3 = Color3.fromRGB(45, 55, 78)
     optBtn.BorderSizePixel = 0
@@ -265,9 +326,25 @@ local function BuildHUD()
     btnCorner.CornerRadius = UDim.new(0, 7)
     btnCorner.Parent = optBtn
 
+    local reconBtn = Instance.new("TextButton")
+    reconBtn.Name = "ReconnectButton"
+    reconBtn.Size = UDim2.new(1, -16, 0, 26)
+    reconBtn.Position = UDim2.new(0, 8, 0, 62)
+    reconBtn.Font = Enum.Font.GothamBold
+    reconBtn.TextSize = 11
+    reconBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    reconBtn.BackgroundColor3 = Color3.fromRGB(34, 118, 72)
+    reconBtn.BorderSizePixel = 0
+    reconBtn.Text = "Автореконнект: ВКЛ"
+    reconBtn.Parent = frame
+
+    local reconCorner = Instance.new("UICorner")
+    reconCorner.CornerRadius = UDim.new(0, 7)
+    reconCorner.Parent = reconBtn
+
     local statsLabel = Instance.new("TextLabel")
     statsLabel.Size = UDim2.new(1, -16, 0, 38)
-    statsLabel.Position = UDim2.new(0, 8, 0, 64)
+    statsLabel.Position = UDim2.new(0, 8, 0, 92)
     statsLabel.BackgroundTransparency = 1
     statsLabel.Font = Enum.Font.Gotham
     statsLabel.TextSize = 11
@@ -280,7 +357,7 @@ local function BuildHUD()
 
     local listLabel = Instance.new("TextLabel")
     listLabel.Size = UDim2.new(1, -16, 0, 102)
-    listLabel.Position = UDim2.new(0, 8, 0, 104)
+    listLabel.Position = UDim2.new(0, 8, 0, 134)
     listLabel.BackgroundColor3 = Color3.fromRGB(11, 13, 18)
     listLabel.BackgroundTransparency = 0.25
     listLabel.BorderSizePixel = 0
@@ -307,6 +384,14 @@ local function BuildHUD()
         ApplyOptimization(not OptimizedEnabled)
     end)
 
+    reconBtn.MouseButton1Click:Connect(function()
+        AutoReconnectEnabled = not AutoReconnectEnabled
+        if AutoReconnectEnabled then
+            TryReconnectLoop()
+        end
+        RefreshUI()
+    end)
+
     RefreshUI = function()
         pcall(function()
             local pct = 0
@@ -315,6 +400,10 @@ local function BuildHUD()
             end
             optBtn.Text = OptimizedEnabled and "Оптимизация (без 3D): ВКЛ" or "Оптимизация (без 3D): ВЫКЛ"
             optBtn.BackgroundColor3 = OptimizedEnabled and Color3.fromRGB(34, 118, 72) or Color3.fromRGB(45, 55, 78)
+
+            reconBtn.Text = AutoReconnectEnabled and "Автореконнект: ВКЛ" or "Автореконнект: ВЫКЛ"
+            reconBtn.BackgroundColor3 = AutoReconnectEnabled and Color3.fromRGB(34, 118, 72) or Color3.fromRGB(88, 42, 48)
+
             statsLabel.Text = string.format("Куплено: %d | Средний профит: %+.1f%%\n%s", Stats.BoughtCount, pct, Stats.StatusText)
             if #Stats.LogLines > 0 then
                 listLabel.Text = table.concat(Stats.LogLines, "\n")
@@ -329,14 +418,16 @@ end
 
 BuildHUD()
 
-if game.PlaceId ~= 15502339080 then
+if game.PlaceId ~= PLAZA_PLACE_ID then
     SetStatus("Телепорт в Trading Plaza...")
     slog("Не в Trading Plaza (PlaceId:", tostring(game.PlaceId) .. "), телепортирую...")
     task.spawn(function()
-        while game.PlaceId ~= 15502339080 do
-            pcall(function()
-                TeleportService:Teleport(15502339080, LocalPlayer)
-            end)
+        while game.PlaceId ~= PLAZA_PLACE_ID do
+            if AutoReconnectEnabled then
+                pcall(function()
+                    TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
+                end)
+            end
             task.wait(4)
         end
     end)
@@ -370,6 +461,9 @@ local PurchaseThing = Network and Network:WaitForChild("Booths_RequestPurchase",
 if not BoothCmds or not Currency or not Network or not PurchaseThing then
     SetStatus("Ошибка загрузки модулей")
     swarn("Не загрузились модули/ремоуты")
+    if AutoReconnectEnabled then
+        TryReconnectLoop()
+    end
     return
 end
 
@@ -830,7 +924,6 @@ local function HopServer()
                         local maxPlayers = tonumber(v.maxPlayers) or 40
                         local freeSlots = maxPlayers - playing
 
-                        -- Без очереди: оставляем минимум 2 свободных места и отсекаем пустые (<= 3 игроков)
                         if freeSlots >= 2 and playing >= 4 then
                             table.insert(semiFull, { id = v.id, playing = playing, free = freeSlots })
                         elseif freeSlots >= 2 and playing > 3 then
@@ -843,7 +936,6 @@ local function HopServer()
         end
     end
 
-    -- Сортируем от более заполненных (но с запасом мест) к менее заполненным
     table.sort(semiFull, function(a, b)
         if a.playing == b.playing then return a.free > b.free end
         return a.playing > b.playing
@@ -858,20 +950,20 @@ local function HopServer()
         SetStatus(string.format("Хоп на сервер (%d онлайн)", chosen.playing))
         slog("Прыгаю на полузабитый сервер:", chosen.id, "онлайн:", chosen.playing)
         pcall(function()
-            TeleportService:TeleportToPlaceInstance(15502339080, chosen.id, LocalPlayer)
+            TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, chosen.id, LocalPlayer)
         end)
     elseif #fallback > 0 then
         local chosen = fallback[math.random(#fallback)]
         SetStatus(string.format("Хоп на сервер (%d онлайн)", chosen.playing))
         slog("Прыгаю на сервер:", chosen.id, "онлайн:", chosen.playing)
         pcall(function()
-            TeleportService:TeleportToPlaceInstance(15502339080, chosen.id, LocalPlayer)
+            TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, chosen.id, LocalPlayer)
         end)
     else
         SetStatus("Резервный телепорт...")
         slog("Список серверов пуст/заблокирован — пробую стандартный телепорт...")
         pcall(function()
-            TeleportService:Teleport(15502339080, LocalPlayer)
+            TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
         end)
     end
 end
