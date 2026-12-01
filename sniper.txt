@@ -1,4 +1,4 @@
-local SCRIPT_VERSION = "v3.0"
+local SCRIPT_VERSION = "v3.1"
 local DEBUG = false         -- false: чистые логи для долгой работы; true: подробный вывод событий
 local STAY_SECONDS = 30     -- сколько секунд ждать перед сменой сервера
 local AUTO_RECONNECT_DEFAULT = true
@@ -24,7 +24,7 @@ local function swarn(...)
     pcall(warn, msg)
 end
 
-slog("Запуск v3.0 для UserId:", LocalPlayer.UserId)
+slog("Запуск v3.1 для UserId:", LocalPlayer.UserId)
 
 getgenv().SNIPER_RUNNING = true
 getgenv().SNIPER_JOBID = game.JobId
@@ -124,24 +124,22 @@ if not game:IsLoaded() then
 end
 
 local RunService = game:GetService("RunService")
-local CoreGui = game:GetService("CoreGui")
 local GuiService = game:GetService("GuiService")
 local Lighting = game:GetService("Lighting")
 local TeleportService = game:GetService("TeleportService")
 
 local PLAZA_PLACE_ID = 15502339080
 
--- Состояние статистики, автореконнекта и UI
 local Stats = {
     BoughtCount = 0,
     TotalSpent = 0,
     TotalRap = 0,
-    StatusText = "Инициализация...",
+    StatusText = "Запуск...",
     LogLines = {}
 }
 
 local AutoReconnectEnabled = AUTO_RECONNECT_DEFAULT
-local ReconnectTriggered = false
+local ReconnectLoopStarted = false
 local RefreshUI = function() end
 
 local function PushLogLine(text)
@@ -153,39 +151,21 @@ local function PushLogLine(text)
 end
 
 local function SetStatus(text)
-    Stats.StatusText = text
+    Stats.StatusText = tostring(text)
     RefreshUI()
 end
 
-local function TryReconnectLoop()
-    if ReconnectTriggered then return end
-    ReconnectTriggered = true
-    slog("Обнаружен дисконнект/ошибка — запускаю цикл автореконнекта...")
+local function StartReconnectLoop()
+    if ReconnectLoopStarted then return end
+    ReconnectLoopStarted = true
 
     task.spawn(function()
         while true do
             if AutoReconnectEnabled then
-                SetStatus("Нет связи — реконнект...")
+                SetStatus("Связь пропала — реконнект...")
                 pcall(function()
-                    if type(TeleportService.Teleport) == "function" then
-                        TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
-                    end
+                    TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
                 end)
-                pcall(function()
-                    local prompt = CoreGui:FindFirstChild("RobloxPromptGui")
-                    local overlay = prompt and prompt:FindFirstChild("promptOverlay")
-                    local dialog = overlay and overlay:FindFirstChild("ErrorPrompt")
-                    local btnArea = dialog and dialog:FindFirstChild("ButtonArea")
-                    for _, child in ipairs(btnArea and btnArea:GetChildren() or {}) do
-                        if child:IsA("TextButton") and string.find(string.lower(child.Text), "reconnect") then
-                            if type(firesignal) == "function" then
-                                firesignal(child.MouseButton1Click)
-                            end
-                        end
-                    end
-                end)
-            else
-                SetStatus("Отключено (автореконнект ВЫКЛ)")
             end
             task.wait(4)
         end
@@ -195,24 +175,14 @@ end
 pcall(function()
     GuiService.ErrorMessageChanged:Connect(function(msg)
         if msg and msg ~= "" then
-            swarn("GuiService ошибка:", msg)
+            swarn("Ошибка клиента:", msg)
             if AutoReconnectEnabled then
-                TryReconnectLoop()
+                StartReconnectLoop()
             end
         end
     end)
 end)
 
-pcall(function()
-    TeleportService.TeleportInitFailed:Connect(function(_, result, errMsg)
-        swarn("TeleportInitFailed:", tostring(result), tostring(errMsg))
-        if AutoReconnectEnabled then
-            TryReconnectLoop()
-        end
-    end)
-end)
-
--- Оптимизация окна без вмешательства в логику скрипта
 local OptimizedEnabled = false
 local SavedLighting = {}
 
@@ -224,33 +194,26 @@ local function ApplyOptimization(enable)
         end
     end)
     pcall(function()
-        local q = settings() and settings():FindFirstChildOfClass("RenderSettings")
-        if q then
-            q.QualityLevel = enable and Enum.QualityLevel.Level01 or Enum.QualityLevel.Automatic
+        local rs = settings() and settings():FindFirstChildOfClass("RenderSettings")
+        if rs then
+            rs.QualityLevel = enable and Enum.QualityLevel.Level01 or Enum.QualityLevel.Automatic
         end
     end)
     pcall(function()
         if enable then
             SavedLighting.GlobalShadows = Lighting.GlobalShadows
-            SavedLighting.Brightness = Lighting.Brightness
             Lighting.GlobalShadows = false
-            Lighting.Brightness = 0
             for _, obj in ipairs(Lighting:GetChildren()) do
-                if obj:IsA("PostEffect") or obj:IsA("Atmosphere") or obj:IsA("Sky") then
+                if obj:IsA("PostEffect") then
                     if SavedLighting[obj] == nil then
                         SavedLighting[obj] = obj.Enabled
                     end
-                    if obj:IsA("PostEffect") then
-                        obj.Enabled = false
-                    end
+                    obj.Enabled = false
                 end
             end
         else
             if SavedLighting.GlobalShadows ~= nil then
                 Lighting.GlobalShadows = SavedLighting.GlobalShadows
-            end
-            if SavedLighting.Brightness ~= nil then
-                Lighting.Brightness = SavedLighting.Brightness
             end
             for obj, prev in pairs(SavedLighting) do
                 if typeof(obj) == "Instance" and obj.Parent and obj:IsA("PostEffect") then
@@ -263,28 +226,25 @@ local function ApplyOptimization(enable)
 end
 
 local function BuildHUD()
-    local parentGui = nil
-    pcall(function() parentGui = CoreGui end)
-    if not parentGui then
-        parentGui = LocalPlayer:WaitForChild("PlayerGui", 5)
-    end
-    if not parentGui then return end
+    local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10)
+    if not playerGui then return end
 
-    local old = parentGui:FindFirstChild("Ps99SniperHUD")
+    local old = playerGui:FindFirstChild("Ps99SniperHUD")
     if old then old:Destroy() end
 
     local gui = Instance.new("ScreenGui")
     gui.Name = "Ps99SniperHUD"
     gui.ResetOnSpawn = false
-    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    gui.Parent = parentGui
+    gui.IgnoreGuiInset = true
+    gui.DisplayOrder = 999999
+    gui.Parent = playerGui
 
     local frame = Instance.new("Frame")
     frame.Name = "MainPanel"
-    frame.Size = UDim2.new(0, 290, 0, 247)
-    frame.Position = UDim2.new(0, 14, 0.5, -123)
-    frame.BackgroundColor3 = Color3.fromRGB(16, 18, 24)
-    frame.BackgroundTransparency = 0.08
+    frame.Size = UDim2.new(0, 300, 0, 252)
+    frame.Position = UDim2.new(0, 16, 0.5, -126)
+    frame.BackgroundColor3 = Color3.fromRGB(18, 20, 27)
+    frame.BackgroundTransparency = 0.05
     frame.BorderSizePixel = 0
     frame.Active = true
     frame.Draggable = true
@@ -295,7 +255,7 @@ local function BuildHUD()
     corner.Parent = frame
 
     local stroke = Instance.new("UIStroke")
-    stroke.Color = Color3.fromRGB(58, 66, 86)
+    stroke.Color = Color3.fromRGB(70, 82, 110)
     stroke.Thickness = 1
     stroke.Parent = frame
 
@@ -306,34 +266,34 @@ local function BuildHUD()
     title.Font = Enum.Font.GothamBold
     title.TextSize = 13
     title.TextXAlignment = Enum.TextXAlignment.Left
-    title.TextColor3 = Color3.fromRGB(235, 240, 255)
+    title.TextColor3 = Color3.fromRGB(240, 245, 255)
     title.Text = "PS99 SNIPER " .. SCRIPT_VERSION
     title.Parent = frame
 
     local optBtn = Instance.new("TextButton")
     optBtn.Name = "OptButton"
-    optBtn.Size = UDim2.new(1, -16, 0, 26)
+    optBtn.Size = UDim2.new(1, -16, 0, 28)
     optBtn.Position = UDim2.new(0, 8, 0, 32)
     optBtn.Font = Enum.Font.GothamBold
-    optBtn.TextSize = 11
+    optBtn.TextSize = 12
     optBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    optBtn.BackgroundColor3 = Color3.fromRGB(45, 55, 78)
+    optBtn.BackgroundColor3 = Color3.fromRGB(50, 62, 90)
     optBtn.BorderSizePixel = 0
     optBtn.Text = "Оптимизация (без 3D): ВЫКЛ"
     optBtn.Parent = frame
 
-    local btnCorner = Instance.new("UICorner")
-    btnCorner.CornerRadius = UDim.new(0, 7)
-    btnCorner.Parent = optBtn
+    local optCorner = Instance.new("UICorner")
+    optCorner.CornerRadius = UDim.new(0, 7)
+    optCorner.Parent = optBtn
 
     local reconBtn = Instance.new("TextButton")
     reconBtn.Name = "ReconnectButton"
-    reconBtn.Size = UDim2.new(1, -16, 0, 26)
-    reconBtn.Position = UDim2.new(0, 8, 0, 62)
+    reconBtn.Size = UDim2.new(1, -16, 0, 28)
+    reconBtn.Position = UDim2.new(0, 8, 0, 64)
     reconBtn.Font = Enum.Font.GothamBold
-    reconBtn.TextSize = 11
+    reconBtn.TextSize = 12
     reconBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    reconBtn.BackgroundColor3 = Color3.fromRGB(34, 118, 72)
+    reconBtn.BackgroundColor3 = Color3.fromRGB(36, 124, 76)
     reconBtn.BorderSizePixel = 0
     reconBtn.Text = "Автореконнект: ВКЛ"
     reconBtn.Parent = frame
@@ -344,29 +304,29 @@ local function BuildHUD()
 
     local statsLabel = Instance.new("TextLabel")
     statsLabel.Size = UDim2.new(1, -16, 0, 38)
-    statsLabel.Position = UDim2.new(0, 8, 0, 92)
+    statsLabel.Position = UDim2.new(0, 8, 0, 96)
     statsLabel.BackgroundTransparency = 1
     statsLabel.Font = Enum.Font.Gotham
     statsLabel.TextSize = 11
     statsLabel.TextWrapped = true
     statsLabel.TextXAlignment = Enum.TextXAlignment.Left
     statsLabel.TextYAlignment = Enum.TextTop
-    statsLabel.TextColor3 = Color3.fromRGB(165, 225, 180)
-    statsLabel.Text = "Куплено: 0 | Профит: 0%\nСтатус: запуск..."
+    statsLabel.TextColor3 = Color3.fromRGB(170, 230, 185)
+    statsLabel.Text = "Куплено: 0 | Профит: +0.0%\nСтатус: запуск..."
     statsLabel.Parent = frame
 
     local listLabel = Instance.new("TextLabel")
     listLabel.Size = UDim2.new(1, -16, 0, 102)
-    listLabel.Position = UDim2.new(0, 8, 0, 134)
-    listLabel.BackgroundColor3 = Color3.fromRGB(11, 13, 18)
-    listLabel.BackgroundTransparency = 0.25
+    listLabel.Position = UDim2.new(0, 8, 0, 138)
+    listLabel.BackgroundColor3 = Color3.fromRGB(12, 14, 20)
+    listLabel.BackgroundTransparency = 0.2
     listLabel.BorderSizePixel = 0
     listLabel.Font = Enum.Font.Code
     listLabel.TextSize = 10
     listLabel.TextWrapped = true
     listLabel.TextXAlignment = Enum.TextXAlignment.Left
     listLabel.TextYAlignment = Enum.TextTop
-    listLabel.TextColor3 = Color3.fromRGB(210, 218, 235)
+    listLabel.TextColor3 = Color3.fromRGB(215, 224, 242)
     listLabel.Text = "Покупок пока нет"
     listLabel.Parent = frame
 
@@ -380,15 +340,12 @@ local function BuildHUD()
     listPad.PaddingRight = UDim.new(0, 6)
     listPad.Parent = listLabel
 
-    optBtn.MouseButton1Click:Connect(function()
+    optBtn.Activated:Connect(function()
         ApplyOptimization(not OptimizedEnabled)
     end)
 
-    reconBtn.MouseButton1Click:Connect(function()
+    reconBtn.Activated:Connect(function()
         AutoReconnectEnabled = not AutoReconnectEnabled
-        if AutoReconnectEnabled then
-            TryReconnectLoop()
-        end
         RefreshUI()
     end)
 
@@ -399,35 +356,29 @@ local function BuildHUD()
                 pct = ((Stats.TotalRap - Stats.TotalSpent) / Stats.TotalSpent) * 100
             end
             optBtn.Text = OptimizedEnabled and "Оптимизация (без 3D): ВКЛ" or "Оптимизация (без 3D): ВЫКЛ"
-            optBtn.BackgroundColor3 = OptimizedEnabled and Color3.fromRGB(34, 118, 72) or Color3.fromRGB(45, 55, 78)
+            optBtn.BackgroundColor3 = OptimizedEnabled and Color3.fromRGB(36, 124, 76) or Color3.fromRGB(50, 62, 90)
 
             reconBtn.Text = AutoReconnectEnabled and "Автореконнект: ВКЛ" or "Автореконнект: ВЫКЛ"
-            reconBtn.BackgroundColor3 = AutoReconnectEnabled and Color3.fromRGB(34, 118, 72) or Color3.fromRGB(88, 42, 48)
+            reconBtn.BackgroundColor3 = AutoReconnectEnabled and Color3.fromRGB(36, 124, 76) or Color3.fromRGB(95, 45, 52)
 
-            statsLabel.Text = string.format("Куплено: %d | Средний профит: %+.1f%%\n%s", Stats.BoughtCount, pct, Stats.StatusText)
-            if #Stats.LogLines > 0 then
-                listLabel.Text = table.concat(Stats.LogLines, "\n")
-            else
-                listLabel.Text = "Покупок пока нет"
-            end
+            statsLabel.Text = string.format("Куплено: %d | Профит: %+.1f%%\n%s", Stats.BoughtCount, pct, Stats.StatusText)
+            listLabel.Text = (#Stats.LogLines > 0) and table.concat(Stats.LogLines, "\n") or "Покупок пока нет"
         end)
     end
 
     RefreshUI()
 end
 
-BuildHUD()
+task.spawn(BuildHUD)
 
 if game.PlaceId ~= PLAZA_PLACE_ID then
     SetStatus("Телепорт в Trading Plaza...")
     slog("Не в Trading Plaza (PlaceId:", tostring(game.PlaceId) .. "), телепортирую...")
     task.spawn(function()
         while game.PlaceId ~= PLAZA_PLACE_ID do
-            if AutoReconnectEnabled then
-                pcall(function()
-                    TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
-                end)
-            end
+            pcall(function()
+                TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
+            end)
             task.wait(4)
         end
     end)
@@ -461,9 +412,6 @@ local PurchaseThing = Network and Network:WaitForChild("Booths_RequestPurchase",
 if not BoothCmds or not Currency or not Network or not PurchaseThing then
     SetStatus("Ошибка загрузки модулей")
     swarn("Не загрузились модули/ремоуты")
-    if AutoReconnectEnabled then
-        TryReconnectLoop()
-    end
     return
 end
 
@@ -904,9 +852,9 @@ local function FetchUrl(url)
 end
 
 local function HopServer()
-    SetStatus("Подбираю полузабитый сервер...")
-    local semiFull = {}
-    local fallback = {}
+    SetStatus("Подбираю сервер...")
+    local goodServers = {}
+    local anyServers = {}
 
     local urls = {
         "https://games.roblox.com/v1/games/15502339080/servers/Public?sortOrder=Desc&limit=100",
@@ -924,19 +872,20 @@ local function HopServer()
                         local maxPlayers = tonumber(v.maxPlayers) or 40
                         local freeSlots = maxPlayers - playing
 
-                        if freeSlots >= 2 and playing >= 4 then
-                            table.insert(semiFull, { id = v.id, playing = playing, free = freeSlots })
-                        elseif freeSlots >= 2 and playing > 3 then
-                            table.insert(fallback, { id = v.id, playing = playing, free = freeSlots })
+                        if freeSlots > 0 then
+                            table.insert(anyServers, { id = v.id, playing = playing, free = freeSlots })
+                            if freeSlots >= 2 and playing >= 4 then
+                                table.insert(goodServers, { id = v.id, playing = playing, free = freeSlots })
+                            end
                         end
                     end
                 end
-                if #semiFull > 0 then break end
+                if #goodServers > 0 then break end
             end
         end
     end
 
-    table.sort(semiFull, function(a, b)
+    table.sort(goodServers, function(a, b)
         if a.playing == b.playing then return a.free > b.free end
         return a.playing > b.playing
     end)
@@ -944,24 +893,23 @@ local function HopServer()
     getgenv().SNIPER_RUNNING = nil
     getgenv().SNIPER_JOBID = nil
 
-    if #semiFull > 0 then
-        local topCount = math.min(#semiFull, 8)
-        local chosen = semiFull[math.random(topCount)]
-        SetStatus(string.format("Хоп на сервер (%d онлайн)", chosen.playing))
-        slog("Прыгаю на полузабитый сервер:", chosen.id, "онлайн:", chosen.playing)
-        pcall(function()
-            TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, chosen.id, LocalPlayer)
-        end)
-    elseif #fallback > 0 then
-        local chosen = fallback[math.random(#fallback)]
-        SetStatus(string.format("Хоп на сервер (%d онлайн)", chosen.playing))
+    if #goodServers > 0 then
+        local chosen = goodServers[math.random(math.min(#goodServers, 8))]
+        SetStatus(string.format("Хоп (%d игроков)...", chosen.playing))
         slog("Прыгаю на сервер:", chosen.id, "онлайн:", chosen.playing)
         pcall(function()
             TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, chosen.id, LocalPlayer)
         end)
+    elseif #anyServers > 0 then
+        local chosen = anyServers[math.random(#anyServers)]
+        SetStatus(string.format("Хоп (%d игроков)...", chosen.playing))
+        slog("Прыгаю на доступный сервер:", chosen.id, "онлайн:", chosen.playing)
+        pcall(function()
+            TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, chosen.id, LocalPlayer)
+        end)
     else
-        SetStatus("Резервный телепорт...")
-        slog("Список серверов пуст/заблокирован — пробую стандартный телепорт...")
+        SetStatus("Обычный телепорт...")
+        slog("Список серверов пуст — стандартный телепорт...")
         pcall(function()
             TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
         end)
@@ -1016,7 +964,7 @@ for _, b in ipairs(BoothList) do
     end
 end
 slog("Лавок найдено:", #BoothList, "| лотов:", totalListings)
-SetStatus(string.format("Лавок: %d | Лотов: %d | Хоп через %ds", #BoothList, totalListings, STAY_SECONDS))
+SetStatus(string.format("Лавок: %d | Лотов: %d | Хоп %ds", #BoothList, totalListings, STAY_SECONDS))
 slog("Слушаю лавки " .. STAY_SECONDS .. " сек до смены сервера...")
 
 while true do
