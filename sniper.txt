@@ -6,10 +6,6 @@ local DEBUG = false             -- false: чистые логи; true: подр�
 local STAY_SECONDS = 30         -- сколько секунд ждать перед сменой сервера
 local AUTO_RECONNECT_DEFAULT = true
 
--- Числовой UserId твоего аккаунта: скрипт работает только в этом окне,
--- фарм-акки с другим UserId сразу выходят без действий.
-local TARGET_USER_ID = 12094900053
-
 -- RAW-ссылка на этот скрипт на GitHub. Нужна для автозапуска после телепорта
 -- (queue_on_teleport). Пример: "https://raw.githubusercontent.com/USER/REPO/main/sniper.txt"
 -- Можно не заполнять здесь, а задать в своём загрузчике: getgenv().SNIPER_SCRIPT_URL = "..."
@@ -31,10 +27,6 @@ local UserInputService = game:GetService("UserInputService")
 local Lighting = game:GetService("Lighting")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
-
-if TARGET_USER_ID and LocalPlayer.UserId ~= tonumber(TARGET_USER_ID) then
-    return
-end
 
 -- ============================================================================
 -- ЗАПУСК ОДНОГО ЭКЗЕМПЛЯРА: новый запуск гасит старый (защита от дублей)
