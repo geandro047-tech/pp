@@ -1,17 +1,19 @@
 -- ============================================================================
--- PS99 SNIPER v4.0 Lite (Simple UI + Filters + Stats + Save)
+-- PS99 SNIPER v4.1 Lite (Instant Scan + Hop Control + Filters + Stats + Save)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.0 Lite"
+local SCRIPT_VERSION = "v4.1 Lite"
 local PLAZA_PLACE_ID = 15502339080
+local DEFAULT_HOP_SECONDS = 60
+local DEFAULT_AUTO_HOP = true
 local MAX_HISTORY = 300
 local HISTORY_ROWS = 120
 
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
-local GuiService = game:GetService("GuiService")
 local UserInputService = game:GetService("UserInputService")
 local Lighting = game:GetService("Lighting")
+local TeleportService = game:GetService("TeleportService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
@@ -19,7 +21,6 @@ if not game:IsLoaded() then
     game.Loaded:Wait()
 end
 
--- Защита от дублей: выключаем прошлый экземпляр этого же скрипта
 local env = getgenv()
 if type(env.SNIPER_LITE_STOP) == "function" then
     pcall(env.SNIPER_LITE_STOP)
@@ -28,6 +29,7 @@ end
 local Alive = true
 local Connections = {}
 local GuiRoot = nil
+local Teleporting = false
 
 local function Track(conn)
     Connections[#Connections + 1] = conn
@@ -177,6 +179,8 @@ local function DefaultState()
         history = {},
         filters = {cats = {}, rules = {}, items = {}, ov = {}},
         optimized = false,
+        autoHop = DEFAULT_AUTO_HOP,
+        hopInterval = DEFAULT_HOP_SECONDS,
     }
 end
 
@@ -221,6 +225,12 @@ local function LoadState()
     if type(rawData.optimized) == "boolean" then
         d.optimized = rawData.optimized
     end
+    if type(rawData.autoHop) == "boolean" then
+        d.autoHop = rawData.autoHop
+    end
+    if type(rawData.hopInterval) == "number" and rawData.hopInterval >= 10 and rawData.hopInterval <= 3600 then
+        d.hopInterval = math.floor(rawData.hopInterval)
+    end
     return d
 end
 
@@ -237,7 +247,7 @@ local function SaveNow()
 end
 
 -- ============================================================================
--- ФИЛЬТРЫ
+-- ФИЛЬТРЫ И СОСТОЯНИЕ РАБОТЫ
 -- ============================================================================
 local RT = {disabledCat = {}, disabledRule = {}, disabledItem = {}}
 local RuleKeys, RuleDefaults = {}, {}
@@ -248,9 +258,16 @@ local Dirty, DirtyAt = true, 0
 local Busy = false
 local DiamondCount = 0
 local Currency = nil
+local StatusLine = "Запуск..."
 local RefreshUI = function() end
 local AddHistoryRow = function() end
 local ClearHistoryRows = function() end
+local ScanBooths = function() end
+
+local function SetStatus(msg)
+    StatusLine = tostring(msg)
+    RefreshUI()
+end
 
 local function CategoryList()
     local list = {}
@@ -355,6 +372,116 @@ local function ApplyOptimization(enable)
 end
 
 -- ============================================================================
+-- СМЕНА СЕРВЕРА (HOP)
+-- ============================================================================
+env.SNIPER_VISITED_JOBS = env.SNIPER_VISITED_JOBS or {}
+if type(game.JobId) == "string" and game.JobId ~= "" then
+    env.SNIPER_VISITED_JOBS[game.JobId] = os.clock()
+end
+
+local HttpRequest = (syn and syn.request) or http_request or request or (http and http.request)
+
+local function FetchServerJson(url)
+    if HttpRequest then
+        local ok, resp = pcall(function()
+            return HttpRequest({Url = url, Method = "GET"})
+        end)
+        if ok and type(resp) == "table" and type(resp.Body) == "string" and #resp.Body > 0 then
+            return resp.Body
+        end
+    end
+    local ok, body = pcall(function()
+        return game:HttpGet(url)
+    end)
+    if ok and type(body) == "string" and #body > 0 then
+        return body
+    end
+    return nil
+end
+
+local function DoServerHop()
+    if not Alive or Teleporting or Busy then return end
+    Teleporting = true
+    SaveNow()
+    SetStatus("Подбираю новый сервер...")
+
+    local visited = env.SNIPER_VISITED_JOBS
+    local good = {}
+    local any = {}
+    local cursor = ""
+
+    for _ = 1, 2 do
+        local url = string.format(
+            "https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Desc&limit=100%s",
+            PLAZA_PLACE_ID,
+            cursor ~= "" and ("&cursor=" .. HttpService:UrlEncode(cursor)) or ""
+        )
+        local raw = FetchServerJson(url)
+        if not raw then break end
+        local okDec, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
+        if not okDec or type(decoded) ~= "table" or type(decoded.data) ~= "table" then break end
+
+        for _, srv in ipairs(decoded.data) do
+            if type(srv.id) == "string" and srv.id ~= "" and srv.id ~= game.JobId then
+                local playing = tonumber(srv.playing) or 0
+                local maxPl = tonumber(srv.maxPlayers) or 40
+                local free = maxPl - playing
+                if free > 0 then
+                    local entry = {id = srv.id, playing = playing, free = free}
+                    if not visited[srv.id] then
+                        any[#any + 1] = entry
+                        if free >= 2 and playing >= 3 then
+                            good[#good + 1] = entry
+                        end
+                    end
+                end
+            end
+        end
+
+        if #good >= 10 then break end
+        if type(decoded.nextPageCursor) == "string" and decoded.nextPageCursor ~= "" then
+            cursor = decoded.nextPageCursor
+        else
+            break
+        end
+    end
+
+    if not Alive then
+        Teleporting = false
+        return
+    end
+
+    local pool = (#good > 0) and good or any
+    if #pool == 0 then
+        table.clear(visited)
+        SetStatus("Телепорт на другой сервер...")
+        pcall(function() TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer) end)
+        task.delay(12, function() Teleporting = false end)
+        return
+    end
+
+    table.sort(pool, function(a, b)
+        if a.playing == b.playing then return a.free > b.free end
+        return a.playing > b.playing
+    end)
+
+    local pick = pool[math.random(math.min(#pool, 8))]
+    visited[pick.id] = os.clock()
+    SetStatus(string.format("Хоп (%d игроков)...", pick.playing))
+
+    local okTp, errTp = pcall(function()
+        TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, pick.id, LocalPlayer)
+    end)
+    if not okTp then
+        swarn("Ошибка телепорта:", tostring(errTp))
+        Teleporting = false
+        SetStatus("Ошибка телепорта")
+    else
+        task.delay(12, function() Teleporting = false end)
+    end
+end
+
+-- ============================================================================
 -- ПРОСТОЙ UI (2 ВКЛАДКИ: ФИЛЬТРЫ И СТАТИСТИКА)
 -- ============================================================================
 local function BuildUI()
@@ -375,8 +502,8 @@ local function BuildUI()
     GuiRoot = gui
 
     local win = Instance.new("Frame")
-    win.Size = UDim2.fromOffset(540, 390)
-    win.Position = UDim2.new(0.5, -270, 0.5, -195)
+    win.Size = UDim2.fromOffset(550, 410)
+    win.Position = UDim2.new(0.5, -275, 0.5, -205)
     win.BackgroundColor3 = Color3.fromRGB(16, 19, 24)
     win.BorderSizePixel = 0
     win.Active = true
@@ -426,14 +553,13 @@ local function BuildUI()
     MakeTopBtn("-", -68, function()
         minState = not minState
         body.Visible = not minState
-        win.Size = minState and UDim2.fromOffset(540, 42) or UDim2.fromOffset(540, 390)
+        win.Size = minState and UDim2.fromOffset(550, 42) or UDim2.fromOffset(550, 410)
     end)
 
     MakeTopBtn("X", -34, function()
         StopScript()
     end)
 
-    -- Перетаскивание окна за шапку
     local dragging = false
     local dragStart, winStart
     Track(top.InputBegan:Connect(function(inp)
@@ -455,7 +581,6 @@ local function BuildUI()
         end
     end))
 
-    -- Вкладки
     local tabBar = Instance.new("Frame")
     tabBar.Size = UDim2.new(1, -20, 0, 30)
     tabBar.Position = UDim2.fromOffset(10, 8)
@@ -517,7 +642,7 @@ local function BuildUI()
         RefreshUI()
     end))
 
-    -- Вкладка 1: Фильтры (категории, правила, MaxPrice, % RAP, предметы)
+    -- Вкладка 1: Фильтры
     local fScroll = Instance.new("ScrollingFrame")
     fScroll.Size = UDim2.fromScale(1, 1)
     fScroll.BackgroundTransparency = 1
@@ -739,20 +864,91 @@ local function BuildUI()
         end
     end
 
-    -- Вкладка 2: Статистика и история
+    -- Вкладка 2: Статистика, управление хопом и история
     local summaryLbl = Instance.new("TextLabel")
-    summaryLbl.Size = UDim2.new(1, 0, 0, 44)
+    summaryLbl.Size = UDim2.new(1, 0, 0, 50)
     summaryLbl.BackgroundColor3 = Color3.fromRGB(24, 28, 36)
     summaryLbl.TextColor3 = Color3.fromRGB(235, 240, 248)
     summaryLbl.Font = Enum.Font.GothamBold
-    summaryLbl.TextSize = 12
+    summaryLbl.TextSize = 11
     summaryLbl.TextWrapped = true
     summaryLbl.Parent = statsPage
     Instance.new("UICorner", summaryLbl).CornerRadius = UDim.new(0, 6)
 
+    local hopBar = Instance.new("Frame")
+    hopBar.Size = UDim2.new(1, 0, 0, 28)
+    hopBar.Position = UDim2.fromOffset(0, 56)
+    hopBar.BackgroundTransparency = 1
+    hopBar.Parent = statsPage
+
+    local autoHopBtn = Instance.new("TextButton")
+    autoHopBtn.Size = UDim2.new(0.46, 0, 1, 0)
+    autoHopBtn.BackgroundColor3 = Color3.fromRGB(42, 145, 88)
+    autoHopBtn.TextColor3 = Color3.new(1, 1, 1)
+    autoHopBtn.Font = Enum.Font.GothamBold
+    autoHopBtn.TextSize = 11
+    autoHopBtn.Parent = hopBar
+    Instance.new("UICorner", autoHopBtn).CornerRadius = UDim.new(0, 6)
+
+    local intervalLbl = Instance.new("TextLabel")
+    intervalLbl.Size = UDim2.new(0.28, -4, 1, 0)
+    intervalLbl.Position = UDim2.new(0.46, 4, 0, 0)
+    intervalLbl.BackgroundColor3 = Color3.fromRGB(22, 26, 33)
+    intervalLbl.Text = "Хоп (сек):"
+    intervalLbl.TextColor3 = Color3.fromRGB(205, 212, 224)
+    intervalLbl.Font = Enum.Font.GothamBold
+    intervalLbl.TextSize = 11
+    intervalLbl.Parent = hopBar
+    Instance.new("UICorner", intervalLbl).CornerRadius = UDim.new(0, 6)
+
+    local intervalBox = Instance.new("TextBox")
+    intervalBox.Size = UDim2.new(0.14, -4, 1, 0)
+    intervalBox.Position = UDim2.new(0.74, 2, 0, 0)
+    intervalBox.BackgroundColor3 = Color3.fromRGB(13, 15, 20)
+    intervalBox.Text = tostring(State.hopInterval or DEFAULT_HOP_SECONDS)
+    intervalBox.TextColor3 = Color3.fromRGB(235, 240, 248)
+    intervalBox.Font = Enum.Font.Code
+    intervalBox.TextSize = 11
+    intervalBox.ClearTextOnFocus = false
+    intervalBox.Parent = hopBar
+    Instance.new("UICorner", intervalBox).CornerRadius = UDim.new(0, 6)
+
+    local hopNowBtn = Instance.new("TextButton")
+    hopNowBtn.Size = UDim2.new(0.12, -2, 1, 0)
+    hopNowBtn.Position = UDim2.new(0.88, 2, 0, 0)
+    hopNowBtn.BackgroundColor3 = Color3.fromRGB(52, 88, 145)
+    hopNowBtn.Text = "Hop"
+    hopNowBtn.TextColor3 = Color3.new(1, 1, 1)
+    hopNowBtn.Font = Enum.Font.GothamBold
+    hopNowBtn.TextSize = 11
+    hopNowBtn.Parent = hopBar
+    Instance.new("UICorner", hopNowBtn).CornerRadius = UDim.new(0, 6)
+
+    Track(autoHopBtn.MouseButton1Click:Connect(function()
+        State.autoHop = not State.autoHop
+        SaveNow()
+        RefreshUI()
+    end))
+
+    Track(intervalBox.FocusLost:Connect(function()
+        local sec = tonumber((intervalBox.Text:gsub("%D", "")))
+        if sec and sec >= 10 and sec <= 3600 then
+            State.hopInterval = math.floor(sec)
+            intervalBox.Text = tostring(State.hopInterval)
+            SaveNow()
+        else
+            intervalBox.Text = tostring(State.hopInterval or DEFAULT_HOP_SECONDS)
+        end
+        RefreshUI()
+    end))
+
+    Track(hopNowBtn.MouseButton1Click:Connect(function()
+        task.spawn(DoServerHop)
+    end))
+
     local optBtn = Instance.new("TextButton")
     optBtn.Size = UDim2.new(0.5, -4, 0, 26)
-    optBtn.Position = UDim2.fromOffset(0, 50)
+    optBtn.Position = UDim2.fromOffset(0, 90)
     optBtn.BackgroundColor3 = Color3.fromRGB(36, 42, 52)
     optBtn.TextColor3 = Color3.new(1, 1, 1)
     optBtn.Font = Enum.Font.GothamBold
@@ -762,7 +958,7 @@ local function BuildUI()
 
     local resetBtn = Instance.new("TextButton")
     resetBtn.Size = UDim2.new(0.5, -4, 0, 26)
-    resetBtn.Position = UDim2.new(0.5, 4, 0, 50)
+    resetBtn.Position = UDim2.new(0.5, 4, 0, 90)
     resetBtn.BackgroundColor3 = Color3.fromRGB(130, 45, 52)
     resetBtn.Text = "Сбросить статистику"
     resetBtn.TextColor3 = Color3.new(1, 1, 1)
@@ -772,8 +968,8 @@ local function BuildUI()
     Instance.new("UICorner", resetBtn).CornerRadius = UDim.new(0, 6)
 
     local hScroll = Instance.new("ScrollingFrame")
-    hScroll.Size = UDim2.new(1, 0, 1, -84)
-    hScroll.Position = UDim2.fromOffset(0, 84)
+    hScroll.Size = UDim2.new(1, 0, 1, -124)
+    hScroll.Position = UDim2.fromOffset(0, 124)
     hScroll.BackgroundTransparency = 1
     hScroll.BorderSizePixel = 0
     hScroll.ScrollBarThickness = 4
@@ -852,10 +1048,12 @@ local function BuildUI()
         local s = State.stats
         local profit = (s.rap or 0) - (s.spent or 0)
         summaryLbl.Text = string.format(
-            "Баланс: %s | Куплено: %d шт | Потрачено: %s | RAP: %s | Профит: %s",
-            Suffix(DiamondCount), s.bought or 0, Suffix(s.spent or 0), Suffix(s.rap or 0), SuffixSigned(profit)
+            "%s\nБаланс: %s | Куплено: %d шт | Потрачено: %s | RAP: %s | Профит: %s",
+            StatusLine, Suffix(DiamondCount), s.bought or 0, Suffix(s.spent or 0), Suffix(s.rap or 0), SuffixSigned(profit)
         )
         optBtn.Text = State.optimized and "Оптимизация 3D: ВКЛ" or "Оптимизация 3D: ВЫКЛ"
+        autoHopBtn.Text = State.autoHop and ("Авто-хоп: ВКЛ (" .. tostring(State.hopInterval) .. "с)") or "Авто-хоп: ВЫКЛ"
+        autoHopBtn.BackgroundColor3 = State.autoHop and Color3.fromRGB(42, 145, 88) or Color3.fromRGB(68, 74, 86)
     end
 
     RefreshUI()
@@ -873,7 +1071,7 @@ end
 -- ЛОГИКА СКАНИРОВАНИЯ И ПОКУПКИ В TRADING PLAZA
 -- ============================================================================
 if game.PlaceId ~= PLAZA_PLACE_ID then
-    slog("Текущий PlaceId не Trading Plaza — скрипт запущен только с UI и сохранениями.")
+    SetStatus("Не Trading Plaza — активен только UI и сохранения")
     return
 end
 
@@ -885,7 +1083,6 @@ end
 
 local Library = ReplicatedStorage:WaitForChild("Library", 20)
 local ClientLib = Library and Library:WaitForChild("Client", 20)
-local ItemsLib = SafeRequire(Library and Library:FindFirstChild("Items"))
 local BoothCmds = SafeRequire(ClientLib and ClientLib:FindFirstChild("BoothCmds"))
 Currency = SafeRequire(ClientLib and ClientLib:FindFirstChild("CurrencyCmds"))
 local RAPCmds = SafeRequire(ClientLib and ClientLib:FindFirstChild("RAPCmds"))
@@ -893,6 +1090,7 @@ local Network = ReplicatedStorage:WaitForChild("Network", 20)
 local PurchaseThing = Network and Network:WaitForChild("Booths_RequestPurchase", 20)
 
 if not BoothCmds or not Currency or not PurchaseThing then
+    SetStatus("Ошибка: модули Trading Plaza не найдены")
     swarn("Не найдены игровые модули Trading Plaza.")
     return
 end
@@ -900,7 +1098,7 @@ end
 do
     local ok, v = pcall(Currency.Get, "Diamonds")
     if ok and type(v) == "number" then DiamondCount = v end
-    RefreshUI()
+    SetStatus("Сканирование запущено")
 end
 
 local function IsBlacklisted(name)
@@ -1089,8 +1287,8 @@ local function HandleListing(ownerId, uid, v, key)
     end
 end
 
-local function ScanBooths()
-    if Busy or not Alive then return end
+ScanBooths = function()
+    if Busy or not Alive or Teleporting then return end
     Busy = true
     pcall(function()
         for _, b in ipairs(CollectBooths()) do
@@ -1119,6 +1317,9 @@ if Broadcast and Broadcast:IsA("RemoteEvent") then
     end))
 end
 
+-- Первый скан сразу без ожидания
+task.defer(ScanBooths)
+
 task.spawn(function()
     local last = 0
     while Alive do
@@ -1142,5 +1343,24 @@ task.spawn(function()
         end
         RefreshUI()
         task.wait(1)
+    end
+end)
+
+-- Цикл авто-хопа серверов по настраиваемому интервалу (по умолчанию 60 сек)
+task.spawn(function()
+    local timer = 0
+    while Alive do
+        task.wait(1)
+        if not Alive then break end
+        if State.autoHop and not Teleporting and not Busy then
+            timer += 1
+            local interval = tonumber(State.hopInterval) or DEFAULT_HOP_SECONDS
+            if timer >= interval then
+                timer = 0
+                DoServerHop()
+            end
+        else
+            timer = 0
+        end
     end
 end)
