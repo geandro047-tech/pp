@@ -1,10 +1,10 @@
 -- ============================================================================
--- PS99 SNIPER v4.13 Lite (No Forced Auto-Hop Loop + v3.8 Purchase + v4.12 Rules)
+-- PS99 SNIPER v4.14 Lite (Populated Server Hop + Visited JobId + Periodic Scan)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.13 Lite"
+local SCRIPT_VERSION = "v4.14 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
-local DEFAULT_AUTO_HOP = false
+local DEFAULT_AUTO_HOP = true
 local SCAN_INTERVAL = 1.5
 local MAX_HISTORY = 300
 local HISTORY_ROWS = 120
@@ -26,6 +26,11 @@ end
 local env = getgenv()
 if type(env.SNIPER_LITE_STOP) == "function" then
     pcall(env.SNIPER_LITE_STOP)
+end
+
+env.SNIPER_VISITED_JOBS = env.SNIPER_VISITED_JOBS or {}
+if type(game.JobId) == "string" and game.JobId ~= "" then
+    env.SNIPER_VISITED_JOBS[game.JobId] = os.clock()
 end
 
 local Alive = true
@@ -251,7 +256,6 @@ local function LoadState()
 end
 
 local State = LoadState()
-State.autoHop = false
 env.SNIPER_LITE_STATE = State
 
 local function SaveNow()
@@ -262,7 +266,6 @@ local function SaveNow()
         end)
     end
 end
-SaveNow()
 
 -- ============================================================================
 -- ФИЛЬТРЫ И СОСТОЯНИЕ РАБОТЫ
@@ -394,12 +397,83 @@ local function ApplyOptimization(enable)
 end
 
 -- ============================================================================
--- СМЕНА СЕРВЕРА (ТОЛЬКО ПО ЗАПРОСУ / КНОПКЕ)
+-- ПОИСК НАПОЛНЕННЫХ СЕРВЕРОВ И СМЕНА СЕРВЕРА
 -- ============================================================================
+local HttpRequest = (syn and syn.request) or http_request or request or (http and http.request)
+
 local function ForceTeleportPlaza()
     pcall(function()
         TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
     end)
+end
+
+local function FetchPopulatedServer()
+    local visited = env.SNIPER_VISITED_JOBS
+    local candidates = {}
+    local cursor = ""
+
+    for _ = 1, 4 do
+        local url = string.format(
+            "https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Desc&limit=100%s",
+            PLAZA_PLACE_ID,
+            cursor ~= "" and ("&cursor=" .. HttpService:UrlEncode(cursor)) or ""
+        )
+
+        local bodyText = nil
+        if HttpRequest then
+            local okReq, res = pcall(HttpRequest, {
+                Url = url,
+                Method = "GET",
+                Headers = {["Accept"] = "application/json"}
+            })
+            if okReq and type(res) == "table" and type(res.Body) == "string" and #res.Body > 0 then
+                bodyText = res.Body
+            end
+        end
+        if not bodyText then
+            local okGet, resGet = pcall(function() return game:HttpGet(url) end)
+            if okGet and type(resGet) == "string" and #resGet > 0 then
+                bodyText = resGet
+            end
+        end
+        if not bodyText then break end
+
+        local okDec, decoded = pcall(function() return HttpService:JSONDecode(bodyText) end)
+        if not okDec or type(decoded) ~= "table" or type(decoded.data) ~= "table" then break end
+
+        for _, srv in ipairs(decoded.data) do
+            local jobId = srv.id
+            local playing = tonumber(srv.playing) or 0
+            local maxPlayers = tonumber(srv.maxPlayers) or 0
+            if type(jobId) == "string" and jobId ~= "" and jobId ~= game.JobId then
+                if not visited[jobId] and playing >= 10 and (maxPlayers <= 0 or playing < maxPlayers) then
+                    table.insert(candidates, {id = jobId, playing = playing})
+                end
+            end
+        end
+
+        if type(decoded.nextPageCursor) == "string" and decoded.nextPageCursor ~= "" then
+            cursor = decoded.nextPageCursor
+        else
+            break
+        end
+    end
+
+    if #candidates == 0 then
+        for id in pairs(visited) do
+            if id ~= game.JobId then
+                visited[id] = nil
+            end
+        end
+        return nil
+    end
+
+    table.sort(candidates, function(a, b)
+        return a.playing > b.playing
+    end)
+
+    local topPool = math.min(#candidates, 5)
+    return candidates[math.random(1, topPool)]
 end
 
 Track(TeleportService.TeleportInitFailed:Connect(function(player, result)
@@ -417,13 +491,29 @@ local function DoServerHop()
     Teleporting = true
     HopElapsed = 0
     SaveNow()
-    SetStatus("Смена сервера...")
-    slog("Ручной/включённый хоп на PlaceId:", PLAZA_PLACE_ID)
-    ForceTeleportPlaza()
+
+    SetStatus("Поиск наполненного сервера...")
+    local target = FetchPopulatedServer()
+    if target and target.id then
+        env.SNIPER_VISITED_JOBS[target.id] = os.clock()
+        SetStatus("Хоп на сервер (" .. tostring(target.playing) .. " чел)...")
+        slog("Хоп на сервер:", target.id, "игроков:", target.playing)
+        local okTp = pcall(function()
+            TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, target.id, LocalPlayer)
+        end)
+        if not okTp then
+            ForceTeleportPlaza()
+        end
+    else
+        SetStatus("Хоп в Trading Plaza...")
+        slog("Список серверов пуст/ограничен — обычный телепорт в Plaza")
+        ForceTeleportPlaza()
+    end
+
     task.delay(6, function()
         if Alive and Teleporting then
             Teleporting = false
-            SetStatus("Снайпер активен")
+            SetStatus("Ожидание смены сервера...")
             pcall(RefreshUI)
         end
     end)
@@ -842,7 +932,7 @@ local function BuildUI()
 
     local autoHopBtn = Instance.new("TextButton")
     autoHopBtn.Size = UDim2.new(0.46, 0, 1, 0)
-    autoHopBtn.BackgroundColor3 = Color3.fromRGB(68, 74, 86)
+    autoHopBtn.BackgroundColor3 = Color3.fromRGB(42, 145, 88)
     autoHopBtn.TextColor3 = Color3.new(1, 1, 1)
     autoHopBtn.Font = Enum.Font.GothamBold
     autoHopBtn.TextSize = 11
@@ -1086,7 +1176,6 @@ while not LocalPlayer:GetAttribute("__LOADED") and loadWait < 5 do
     loadWait += 0.25
 end
 
-local HttpRequest = (syn and syn.request) or http_request or request or (http and http.request)
 local getUpvals = (type(getupvalues) == "function" and getupvalues)
     or (debug and type(debug.getupvalues) == "function" and debug.getupvalues)
     or nil
