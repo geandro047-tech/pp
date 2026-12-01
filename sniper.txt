@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.3 Lite (Reliable Timer Hop + Retry + Filters + Stats + Save)
+-- PS99 SNIPER v4.4 Lite (Fixed Buy + Timer Hop + Filters + Stats + Save)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.3 Lite"
+local SCRIPT_VERSION = "v4.4 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 60
 local DEFAULT_AUTO_HOP = true
@@ -423,14 +423,12 @@ local function DoServerHop()
         return false
     end
 
-    -- 1. Пробуем TeleportAsync (часто работает там, где блокируется обычный Teleport)
     tryMethod("TeleportAsync", function()
         local opts = Instance.new("TeleportOptions")
         opts.ShouldReserveServer = false
         TeleportService:TeleportAsync(PLAZA_PLACE_ID, {LocalPlayer}, opts)
     end)
 
-    -- 2. Fallback на классический Teleport
     if not done then
         tryMethod("Teleport", function()
             TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
@@ -443,7 +441,6 @@ local function DoServerHop()
         return
     end
 
-    -- Если через 5 сек мы всё ещё на том же сервере и не ушли в загрузку — сбрасываем флаг для новой попытки
     task.delay(5, function()
         if Alive and myToken == HopAttemptToken and Teleporting then
             Teleporting = false
@@ -1045,7 +1042,6 @@ if State.optimized then
     task.defer(function() ApplyOptimization(true) end)
 end
 
--- Таймер хопа на Heartbeat — не зависит от task.wait и не блокируется зависшим Busy
 local lastUiTick = 0
 Track(RunService.Heartbeat:Connect(function(dt)
     if not Alive then return end
@@ -1092,18 +1088,30 @@ local BoothCmds = SafeRequire(ClientLib and ClientLib:FindFirstChild("BoothCmds"
 Currency = SafeRequire(ClientLib and ClientLib:FindFirstChild("CurrencyCmds"))
 local RAPCmds = SafeRequire(ClientLib and ClientLib:FindFirstChild("RAPCmds"))
 local Network = ReplicatedStorage:WaitForChild("Network", 20)
-local PurchaseThing = Network and Network:WaitForChild("Booths_RequestPurchase", 20)
 
-if not BoothCmds or not Currency or not PurchaseThing then
-    SetStatus("Модули Plaza не найдены (хоп активен)")
-    swarn("Не найдены игровые модули Trading Plaza.")
+local PurchaseThing = nil
+if Network then
+    PurchaseThing = Network:FindFirstChild("Booths_RequestPurchase")
+    if not PurchaseThing then
+        for _, d in ipairs(Network:GetDescendants()) do
+            if (d:IsA("RemoteFunction") or d:IsA("RemoteEvent")) and tostring(d.Name):lower():find("purchase", 1, true) then
+                PurchaseThing = d
+                break
+            end
+        end
+    end
+end
+
+if not Currency or not PurchaseThing then
+    SetStatus("Модули/ремот покупки не найдены")
+    swarn("Не найдены Currency или ремонт покупки.")
     return
 end
 
 do
     local ok, v = pcall(Currency.Get, "Diamonds")
     if ok and type(v) == "number" then DiamondCount = v end
-    SetStatus("Сканирование запущено")
+    SetStatus("Снайпер активен")
 end
 
 local function IsBlacklisted(name)
@@ -1144,9 +1152,8 @@ end
 local function CheckPriceAndRap(rule, cost, rap)
     local maxVal = ParseMaxPrice(rule.MaxPrice)
     if not maxVal or cost > maxVal then return false end
-    if rule.PercentOffRap then
+    if rule.PercentOffRap and rap and rap > 0 then
         local minPct = tonumber((tostring(rule.PercentOffRap):gsub("%%", ""))) or 0
-        if not rap or rap <= 0 then return false end
         if ((rap - cost) / rap) * 100 < minPct then return false end
     end
     return true
@@ -1156,15 +1163,19 @@ local function TeleportToBooth(ownerId)
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     local booths = workspace:FindFirstChild("__THINGS") and workspace.__THINGS:FindFirstChild("Booths")
-    if not hrp or not booths then return false end
+    if not hrp or not booths then return true end
     for _, b in ipairs(booths:GetChildren()) do
         if tostring(b:GetAttribute("Owner")) == tostring(ownerId) then
-            local cf = b:GetPivot()
-            hrp.CFrame = CFrame.new(cf.Position + cf.LookVector * 5 + Vector3.new(0, 3, 0), cf.Position)
-            return true
+            local okP, cf = pcall(function() return b:GetPivot() end)
+            if okP and cf then
+                pcall(function()
+                    hrp.CFrame = CFrame.new(cf.Position + cf.LookVector * 5 + Vector3.new(0, 3, 0), cf.Position)
+                end)
+                return true
+            end
         end
     end
-    return false
+    return true
 end
 
 local function RecordBuy(name, qty, price, rap)
@@ -1183,10 +1194,19 @@ local function RecordBuy(name, qty, price, rap)
 end
 
 local function BuyListing(ownerId, uid, qty, name, rap, price)
-    local ok, res = pcall(function()
-        return PurchaseThing:InvokeServer(ownerId, {[uid] = qty})
-    end)
+    local ok, res
+    if PurchaseThing:IsA("RemoteFunction") then
+        ok, res = pcall(function()
+            return PurchaseThing:InvokeServer(ownerId, {[uid] = qty})
+        end)
+    elseif PurchaseThing:IsA("RemoteEvent") then
+        ok, res = pcall(function()
+            PurchaseThing:FireServer(ownerId, {[uid] = qty})
+            return true
+        end)
+    end
     if ok and res then
+        slog("Куплено:", name, "x" .. tostring(qty), "за", Suffix(price * qty))
         RecordBuy(name, qty, price, rap)
         return true
     end
@@ -1216,8 +1236,10 @@ local function GetUpvalSources()
             end
         end
     end
-    for _, v in next, BoothCmds do
-        if type(v) == "function" then walk(v, 1) end
+    if BoothCmds then
+        for _, v in next, BoothCmds do
+            if type(v) == "function" then walk(v, 1) end
+        end
     end
     UpvalSources = res
     return res
@@ -1244,7 +1266,7 @@ local function CollectBooths()
 end
 
 local function HandleListing(ownerId, uid, v, key)
-    local cost = rawget(v, "DiamondCost")
+    local cost = tonumber(rawget(v, "DiamondCost") or rawget(v, "Cost") or rawget(v, "Price"))
     if type(cost) ~= "number" or cost <= 0 then return end
     if cost > DiamondCount then
         Seen[key] = nil
@@ -1278,16 +1300,16 @@ local function HandleListing(ownerId, uid, v, key)
 
     if not CheckPriceAndRap(rule, cost, rap) then return end
 
-    local am = (type(data) == "table" and (rawget(data, "_am") or rawget(data, "Amount"))) or rawget(v, "Amount") or 1
-    local qty = math.min(tonumber(am) or 1, math.floor(DiamondCount / cost))
+    local am = tonumber((type(data) == "table" and (rawget(data, "_am") or rawget(data, "Amount"))) or rawget(v, "Amount") or 1) or 1
+    local qty = math.min(am, math.floor(DiamondCount / cost))
     if qty <= 0 then return end
 
-    if not TeleportToBooth(ownerId) then return end
-    task.wait(0.2)
+    TeleportToBooth(ownerId)
+    task.wait(0.15)
 
     Attempted[key] = true
     if BuyListing(ownerId, uid, qty, name, rap, cost) then
-        DiamondCount -= cost * qty
+        DiamondCount = math.max(0, DiamondCount - cost * qty)
         RefreshUI()
     end
 end
@@ -1317,7 +1339,7 @@ ScanBooths = function()
     BusySince = 0
 end
 
-local Broadcast = Network:FindFirstChild("Booths_Broadcast")
+local Broadcast = Network and Network:FindFirstChild("Booths_Broadcast")
 if Broadcast and Broadcast:IsA("RemoteEvent") then
     Track(Broadcast.OnClientEvent:Connect(function()
         Dirty, DirtyAt = true, os.clock()
@@ -1330,7 +1352,7 @@ task.spawn(function()
     local last = 0
     while Alive do
         local now = os.clock()
-        if (Dirty and now - DirtyAt >= 0.15) or (now - last >= 2) then
+        if (Dirty and now - DirtyAt >= 0.15) or (now - last >= 1.5) then
             Dirty = false
             last = now
             ScanBooths()
