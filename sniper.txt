@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.2 Lite (Direct Hop + Countdown + Filters + Stats + Save)
+-- PS99 SNIPER v4.3 Lite (Reliable Timer Hop + Retry + Filters + Stats + Save)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.2 Lite"
+local SCRIPT_VERSION = "v4.3 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 60
 local DEFAULT_AUTO_HOP = true
@@ -30,7 +30,8 @@ local Alive = true
 local Connections = {}
 local GuiRoot = nil
 local Teleporting = false
-local HopTimer = 0
+local HopElapsed = 0
+local BusySince = 0
 
 local function Track(conn)
     Connections[#Connections + 1] = conn
@@ -373,14 +374,14 @@ local function ApplyOptimization(enable)
 end
 
 -- ============================================================================
--- ПРЯМОЙ АВТОХОП БЕЗ ВНЕШНИХ ЗАПРОСОВ К ROBLOX API
+-- НАДЁЖНЫЙ АВТОХОП С ПОВТОРОМ И ЛОГАМИ
 -- ============================================================================
 Track(TeleportService.TeleportInitFailed:Connect(function(player, result, errMsg)
     if player == LocalPlayer then
         Teleporting = false
-        HopTimer = 0
+        HopElapsed = 0
         swarn("TeleportInitFailed:", tostring(result), tostring(errMsg))
-        SetStatus("Ошибка телепорта: " .. tostring(result))
+        SetStatus("Телепорт отклонён (" .. tostring(result) .. "), повтор...")
     end
 end))
 
@@ -390,32 +391,65 @@ Track(LocalPlayer.OnTeleport:Connect(function(tpState)
         SaveNow()
     elseif tpState == Enum.TeleportState.Failed then
         Teleporting = false
-        HopTimer = 0
+        HopElapsed = 0
+        SetStatus("OnTeleport Failed — повтор через таймер")
     end
 end))
 
-local function DoServerHop()
-    if not Alive or Teleporting or Busy then return end
-    Teleporting = true
-    HopTimer = 0
-    SaveNow()
-    SetStatus("Телепорт на другой сервер...")
-    slog("Выполняю телепорт на PlaceId:", PLAZA_PLACE_ID)
+local HopAttemptToken = 0
 
-    local ok, err = pcall(function()
-        TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
+local function DoServerHop()
+    if not Alive or Teleporting then return end
+    Busy = false
+    BusySince = 0
+    Teleporting = true
+    HopElapsed = 0
+    HopAttemptToken += 1
+    local myToken = HopAttemptToken
+    SaveNow()
+
+    slog("Старт хопа на PlaceId:", PLAZA_PLACE_ID, "токен:", myToken)
+    SetStatus("Выполняю хоп...")
+
+    local done = false
+    local function tryMethod(label, fn)
+        if done or not Alive then return false end
+        local ok, err = pcall(fn)
+        slog("Метод", label, "-> ok:", tostring(ok), "err:", tostring(err))
+        if ok then
+            done = true
+            return true
+        end
+        return false
+    end
+
+    -- 1. Пробуем TeleportAsync (часто работает там, где блокируется обычный Teleport)
+    tryMethod("TeleportAsync", function()
+        local opts = Instance.new("TeleportOptions")
+        opts.ShouldReserveServer = false
+        TeleportService:TeleportAsync(PLAZA_PLACE_ID, {LocalPlayer}, opts)
     end)
-    if not ok then
-        swarn("Ошибка вызова TeleportService:Teleport:", tostring(err))
+
+    -- 2. Fallback на классический Teleport
+    if not done then
+        tryMethod("Teleport", function()
+            TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
+        end)
+    end
+
+    if not done then
         Teleporting = false
-        SetStatus("Ошибка хопа (см. F9)")
+        SetStatus("Не удалось вызвать телепорт (см. F9)")
         return
     end
 
-    task.delay(10, function()
-        if Alive and Teleporting then
+    -- Если через 5 сек мы всё ещё на том же сервере и не ушли в загрузку — сбрасываем флаг для новой попытки
+    task.delay(5, function()
+        if Alive and myToken == HopAttemptToken and Teleporting then
             Teleporting = false
-            SetStatus("Телепорт не завершился — пробую снова")
+            HopElapsed = math.max(0, (tonumber(State.hopInterval) or DEFAULT_HOP_SECONDS) - 4)
+            SetStatus("Сервер не сменил — повтор через 4с")
+            RefreshUI()
         end
     end)
 end
@@ -865,7 +899,7 @@ local function BuildUI()
 
     Track(autoHopBtn.MouseButton1Click:Connect(function()
         State.autoHop = not State.autoHop
-        HopTimer = 0
+        HopElapsed = 0
         SaveNow()
         RefreshUI()
     end))
@@ -875,7 +909,7 @@ local function BuildUI()
         if sec and sec >= 10 and sec <= 3600 then
             State.hopInterval = math.floor(sec)
             intervalBox.Text = tostring(State.hopInterval)
-            HopTimer = 0
+            HopElapsed = 0
             SaveNow()
         else
             intervalBox.Text = tostring(State.hopInterval or DEFAULT_HOP_SECONDS)
@@ -988,14 +1022,15 @@ local function BuildUI()
         if not Alive or not gui.Parent then return end
         local s = State.stats
         local profit = (s.rap or 0) - (s.spent or 0)
-        local left = math.max(0, (tonumber(State.hopInterval) or DEFAULT_HOP_SECONDS) - HopTimer)
+        local interval = tonumber(State.hopInterval) or DEFAULT_HOP_SECONDS
+        local left = math.max(0, math.ceil(interval - HopElapsed))
         local hopInfo = State.autoHop and ("Хоп через " .. tostring(left) .. "с") or "Авто-хоп выкл"
         summaryLbl.Text = string.format(
             "%s (%s)\nБаланс: %s | Куплено: %d шт | Потрачено: %s | RAP: %s | Профит: %s",
             StatusLine, hopInfo, Suffix(DiamondCount), s.bought or 0, Suffix(s.spent or 0), Suffix(s.rap or 0), SuffixSigned(profit)
         )
         optBtn.Text = State.optimized and "Оптимизация 3D: ВКЛ" or "Оптимизация 3D: ВЫКЛ"
-        autoHopBtn.Text = State.autoHop and ("Авто-хоп: ВКЛ (" .. tostring(State.hopInterval) .. "с)") or "Авто-хоп: ВЫКЛ"
+        autoHopBtn.Text = State.autoHop and ("Авто-хоп: ВКЛ (" .. tostring(interval) .. "с)") or "Авто-хоп: ВЫКЛ"
         autoHopBtn.BackgroundColor3 = State.autoHop and Color3.fromRGB(42, 145, 88) or Color3.fromRGB(68, 74, 86)
     end
 
@@ -1010,11 +1045,38 @@ if State.optimized then
     task.defer(function() ApplyOptimization(true) end)
 end
 
+-- Таймер хопа на Heartbeat — не зависит от task.wait и не блокируется зависшим Busy
+local lastUiTick = 0
+Track(RunService.Heartbeat:Connect(function(dt)
+    if not Alive then return end
+    if Busy and BusySince > 0 and (os.clock() - BusySince) > 8 then
+        Busy = false
+        BusySince = 0
+    end
+
+    local interval = tonumber(State.hopInterval) or DEFAULT_HOP_SECONDS
+    if State.autoHop and not Teleporting then
+        HopElapsed += dt
+        if HopElapsed >= interval then
+            HopElapsed = 0
+            task.spawn(DoServerHop)
+        end
+    else
+        HopElapsed = 0
+    end
+
+    local now = os.clock()
+    if now - lastUiTick >= 0.5 then
+        lastUiTick = now
+        RefreshUI()
+    end
+end))
+
 -- ============================================================================
 -- ЛОГИКА СКАНИРОВАНИЯ И ПОКУПКИ В TRADING PLAZA
 -- ============================================================================
 if game.PlaceId ~= PLAZA_PLACE_ID then
-    SetStatus("Не Trading Plaza — активен только UI и сохранения")
+    SetStatus("Не Trading Plaza — ждём хоп/смену плейса")
     return
 end
 
@@ -1033,7 +1095,7 @@ local Network = ReplicatedStorage:WaitForChild("Network", 20)
 local PurchaseThing = Network and Network:WaitForChild("Booths_RequestPurchase", 20)
 
 if not BoothCmds or not Currency or not PurchaseThing then
-    SetStatus("Ошибка: модули Trading Plaza не найдены")
+    SetStatus("Модули Plaza не найдены (хоп активен)")
     swarn("Не найдены игровые модули Trading Plaza.")
     return
 end
@@ -1233,6 +1295,7 @@ end
 ScanBooths = function()
     if Busy or not Alive or Teleporting then return end
     Busy = true
+    BusySince = os.clock()
     pcall(function()
         for _, b in ipairs(CollectBooths()) do
             local pid = rawget(b, "PlayerID")
@@ -1251,6 +1314,7 @@ ScanBooths = function()
         end
     end)
     Busy = false
+    BusySince = 0
 end
 
 local Broadcast = Network:FindFirstChild("Booths_Broadcast")
@@ -1283,25 +1347,6 @@ task.spawn(function()
                 DiamondCount = v
             end
         end
-        RefreshUI()
         task.wait(1)
-    end
-end)
-
-task.spawn(function()
-    while Alive do
-        task.wait(1)
-        if not Alive then break end
-        if State.autoHop and not Teleporting and not Busy then
-            HopTimer += 1
-            local interval = tonumber(State.hopInterval) or DEFAULT_HOP_SECONDS
-            if HopTimer >= interval then
-                HopTimer = 0
-                DoServerHop()
-            end
-        else
-            HopTimer = 0
-        end
-        RefreshUI()
     end
 end)
