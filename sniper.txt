@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.9 Lite (Fixed Thread Capability Crash in UI + Buy Logic)
+-- PS99 SNIPER v4.10 Lite (Expanded Booth Finder + Scan Trace + v3.8 Purchase)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.9 Lite"
+local SCRIPT_VERSION = "v4.10 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -598,7 +598,6 @@ local function BuildUI()
         pcall(RefreshUI)
     end))
 
-    -- Вкладка 1: Фильтры
     local fScroll = Instance.new("ScrollingFrame")
     fScroll.Size = UDim2.fromScale(1, 1)
     fScroll.BackgroundTransparency = 1
@@ -820,7 +819,6 @@ local function BuildUI()
         end
     end
 
-    -- Вкладка 2: Статистика, управление хопом и история
     local summaryLbl = Instance.new("TextLabel")
     summaryLbl.Size = UDim2.new(1, 0, 0, 50)
     summaryLbl.BackgroundColor3 = Color3.fromRGB(24, 28, 36)
@@ -1029,7 +1027,7 @@ end
 task.spawn(function()
     local ok, err = pcall(BuildUI)
     if not ok then
-        swarn("UI пропущен из-за прав потока:", tostring(err))
+        swarn("UI пропущен:", tostring(err))
     end
 end)
 
@@ -1305,30 +1303,20 @@ local function TeleportToBooth(UserId)
 end
 
 local function IsBoothData(t)
-    if type(t) ~= "table" or type(rawget(t, "Listings")) ~= "table" then return false end
-    return rawget(t, "Player") ~= nil or type(rawget(t, "PlayerID")) == "number"
-end
-
-local function GetValidOwners()
-    local owners, count = {}, 0
-    local things = workspace:FindFirstChild("__THINGS")
-    local folder = things and things:FindFirstChild("Booths")
-    if folder then
-        for _, model in ipairs(folder:GetChildren()) do
-            local o = model:GetAttribute("Owner")
-            if o ~= nil and tostring(o) ~= "" and tostring(o) ~= "0" then
-                owners[tostring(o)] = true
-                count = count + 1
-            end
-        end
-    end
-    return owners, count
+    if type(t) ~= "table" then return false end
+    local listings = rawget(t, "Listings")
+    if type(listings) ~= "table" then return false end
+    return rawget(t, "Player") ~= nil or type(rawget(t, "PlayerID")) == "number" or rawget(t, "Owner") ~= nil
 end
 
 local function OwnerOf(b)
-    local pid = rawget(b, "PlayerID")
+    local pid = rawget(b, "PlayerID") or rawget(b, "Owner")
     if type(pid) == "number" then
         return pid, Players:GetPlayerByUserId(pid)
+    end
+    if type(pid) == "string" and tonumber(pid) then
+        local numId = tonumber(pid)
+        return numId, Players:GetPlayerByUserId(numId)
     end
     local p = rawget(b, "Player")
     local ok, id = pcall(function() return p.UserId end)
@@ -1342,7 +1330,7 @@ local function GetUpvalSources()
     if UpvalSources then return UpvalSources end
     local sources, seen = {}, {}
     local function walk(fn, depth)
-        if depth > 3 or type(fn) ~= "function" or seen[fn] or not getUpvals then return end
+        if depth > 4 or type(fn) ~= "function" or seen[fn] or not getUpvals then return end
         seen[fn] = true
         local ok, ups = pcall(getUpvals, fn)
         if ok and type(ups) == "table" then
@@ -1379,6 +1367,16 @@ local function CollectBooths()
                 if type(v) == "table" then add(v) end
             end
         end)
+    end
+    if #out == 0 and type(getgc) == "function" then
+        local okGc, gcList = pcall(getgc, true)
+        if okGc and type(gcList) == "table" then
+            for _, obj in ipairs(gcList) do
+                if type(obj) == "table" then
+                    add(obj)
+                end
+            end
+        end
     end
     return out
 end
@@ -1435,6 +1433,7 @@ local function ProcessListing(ownerId, uid, v, key)
     local qty = math.min(tonumber(am) or 1, math.floor(DiamondCount / ItemPrice))
     if qty <= 0 then return end
 
+    slog("Кандидат на покупку:", name, "cls=", cls, "price=", ItemPrice, "rap=", rap, "qty=", qty, "owner=", ownerId)
     TeleportToBooth(ownerId)
     task.wait(0.2)
 
@@ -1446,21 +1445,25 @@ local function ProcessListing(ownerId, uid, v, key)
     end
 end
 
+local lastBoothCountLog = -1
 ScanBooths = function()
     if Busy or not Alive or Teleporting then return end
     Busy = true
     BusySince = os.clock()
     pcall(function()
         local booths = CollectBooths()
+        if #booths ~= lastBoothCountLog then
+            lastBoothCountLog = #booths
+            slog("Найдено лавок в памяти:", #booths)
+        end
         if #booths == 0 then
             SetStatus("Лавки не найдены (ожидание/хоп)")
         else
             SetStatus("Сканирую лавок: " .. tostring(#booths))
         end
-        local validOwners, validCount = GetValidOwners()
         for _, b in ipairs(booths) do
             local ownerId = OwnerOf(b)
-            if ownerId and ownerId ~= LocalPlayer.UserId and (validCount == 0 or validOwners[tostring(ownerId)]) then
+            if ownerId and ownerId ~= LocalPlayer.UserId then
                 local listings = rawget(b, "Listings")
                 if type(listings) == "table" then
                     for uid, v in next, listings do
