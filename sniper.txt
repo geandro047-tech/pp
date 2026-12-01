@@ -1,4 +1,4 @@
-local SCRIPT_VERSION = "v3.5"
+local SCRIPT_VERSION = "v3.6"
 local DEBUG = false         -- false: чистые логи для долгой работы; true: подробный вывод событий
 local STAY_SECONDS = 30     -- сколько секунд ждать перед сменой сервера
 local AUTO_RECONNECT_DEFAULT = true
@@ -24,7 +24,7 @@ local function swarn(...)
     pcall(warn, msg)
 end
 
-slog("Запуск v3.5 для UserId:", LocalPlayer.UserId)
+slog("Запуск v3.6 для UserId:", LocalPlayer.UserId)
 
 getgenv().SNIPER_RUNNING = true
 getgenv().SNIPER_JOBID = game.JobId
@@ -83,7 +83,7 @@ local Config = {
         {"Crystal Key: Upper Half", "Crystal Key: Lower Half", MaxPrice = "500k", PercentOffRap = "15%"},
         {"Exclusive Ticket", MaxPrice = "18m", PercentOffRap = "15%"},
         {"Fantasy Key", MaxPrice = "16k", PercentOffRap = "15%"},
-        {"Tech Key", MaxPrice = "500k", PercentOffRap = "15%"},
+        {"Tech Key", MaxPrice = "10k", PercentOffRap = "15%"},
         {"MVP Key", MaxPrice = "1.2m", PercentOffRap = "10%"},
         {"Clan Ticket", MaxPrice = "20m", PercentOffRap = "15%"},
         {"Mystery Ticket", MaxPrice = "100m", PercentOffRap = "15%"}
@@ -652,11 +652,10 @@ end
 local function PercentOffRap(i, cost, rap)
     if not i.PercentOffRap then return true end
     local minPct = tonumber((tostring(i.PercentOffRap):gsub("%%", ""))) or 0
-    if (not rap or rap <= 0) and cost <= 100000 then
-        return true
+    if not rap or rap <= 0 then
+        return false
     end
-    local safeRap = rap or 0
-    if ((safeRap - cost) / (safeRap == 0 and 1 or safeRap)) * 100 < minPct then
+    if ((rap - cost) / rap) * 100 < minPct then
         return false
     end
     return true
