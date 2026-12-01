@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.7 Lite (Exact v3.8 Buy Logic + UI + Filters + Hop + Save)
+-- PS99 SNIPER v4.8 Lite (v3.8 Purchase Flow + F9 Diagnostics + UI + Hop)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.7 Lite"
+local SCRIPT_VERSION = "v4.8 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -60,7 +60,7 @@ local function swarn(...)
 end
 
 -- ============================================================================
--- НАСТРОЙКИ И ПРЕДМЕТЫ (КАК В v3.8)
+-- НАСТРОЙКИ И ПРЕДМЕТЫ
 -- ============================================================================
 local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf"
 
@@ -268,6 +268,7 @@ local RuleKeys, RuleDefaults = {}, {}
 local CategoryMaxPrice = {}
 local Seen = {}
 local Attempted = {}
+local LoggedSkip = {}
 local Dirty, DirtyAt = true, 0
 local Busy = false
 local DiamondCount = 0
@@ -369,6 +370,7 @@ local function CommitFilters()
     SyncFilters()
     SaveNow()
     table.clear(Seen)
+    table.clear(LoggedSkip)
     Dirty, DirtyAt = true, os.clock()
     RefreshUI()
 end
@@ -386,7 +388,7 @@ local function ApplyOptimization(enable)
 end
 
 -- ============================================================================
--- СМЕНА СЕРВЕРА (КАК В v3.8)
+-- СМЕНА СЕРВЕРА
 -- ============================================================================
 local function ForceTeleportPlaza()
     pcall(function()
@@ -1039,7 +1041,7 @@ Track(RunService.Heartbeat:Connect(function(dt)
 end))
 
 -- ============================================================================
--- ЛОГИКА СКАНИРОВАНИЯ И ПОКУПКИ В TRADING PLAZA (1-В-1 ИЗ v3.8)
+-- ЛОГИКА СКАНИРОВАНИЯ И ПОКУПКИ В TRADING PLAZA
 -- ============================================================================
 if game.PlaceId ~= PLAZA_PLACE_ID then
     SetStatus("Не в Trading Plaza — телепортирую...")
@@ -1200,15 +1202,14 @@ local function Purchase(UserId, ListingUid, Quantity, DisplayName, Rap, ItemPric
         return PurchaseThing:InvokeServer(unpack(args))
     end)
 
-    slog("Ответ PurchaseThing:", DisplayName, "Success=", tostring(Success), "Result=", tostring(Result))
+    slog("PurchaseThing:", DisplayName, "x" .. tostring(Quantity), "Success=", tostring(Success), "Result=", tostring(Result))
 
     if Success and Result then
         RecordBuy(DisplayName, Quantity, ItemPrice, Rap)
         SendWebhook(DisplayName, Quantity, ItemPrice, Rap, Icon)
         return true
-    else
-        return false
     end
+    return false
 end
 
 local function CheckVariants(rule, itemObj)
@@ -1359,6 +1360,12 @@ local function CollectBooths()
     return out
 end
 
+local function LogSkipOnce(key, reason)
+    if LoggedSkip[key] then return end
+    LoggedSkip[key] = true
+    slog("Пропуск лота:", key, "->", reason)
+end
+
 local function ProcessListing(ownerId, uid, v, key)
     local okCur, curGems = pcall(Currency.Get, "Diamonds")
     if okCur and type(curGems) == "number" then
@@ -1392,14 +1399,20 @@ local function ProcessListing(ownerId, uid, v, key)
         or (type(data) == "table" and rawget(data, "id")) or name
     local rap = GetItemRap(itemObj, cls, itemId, data)
 
-    if not MaxPrice(rule, ItemPrice) then return end
-    if not PercentOffRap(rule, ItemPrice, rap) then return end
+    if not MaxPrice(rule, ItemPrice) then
+        LogSkipOnce(key, "MaxPrice (" .. tostring(ItemPrice) .. " > " .. tostring(rule.MaxPrice) .. ")")
+        return
+    end
+    if not PercentOffRap(rule, ItemPrice, rap) then
+        LogSkipOnce(key, "PercentOffRap (price=" .. tostring(ItemPrice) .. ", rap=" .. tostring(rap) .. ", need=" .. tostring(rule.PercentOffRap) .. ")")
+        return
+    end
 
     local am = (type(data) == "table" and (rawget(data, "_am") or rawget(data, "Amount"))) or rawget(v, "Amount") or 1
     local qty = math.min(tonumber(am) or 1, math.floor(DiamondCount / ItemPrice))
     if qty <= 0 then return end
 
-    if not TeleportToBooth(ownerId) then return end
+    TeleportToBooth(ownerId)
     task.wait(0.2)
 
     local icon = (type(itemObj) == "table" and type(itemObj.GetIcon) == "function" and select(2, pcall(function() return itemObj:GetIcon() end))) or ""
@@ -1415,8 +1428,14 @@ ScanBooths = function()
     Busy = true
     BusySince = os.clock()
     pcall(function()
+        local booths = CollectBooths()
+        if #booths == 0 then
+            SetStatus("Лавки не найдены (ожидание/хоп)")
+        else
+            SetStatus("Сканирую лавок: " .. tostring(#booths))
+        end
         local validOwners, validCount = GetValidOwners()
-        for _, b in ipairs(CollectBooths()) do
+        for _, b in ipairs(booths) do
             local ownerId = OwnerOf(b)
             if ownerId and ownerId ~= LocalPlayer.UserId and (validCount == 0 or validOwners[tostring(ownerId)]) then
                 local listings = rawget(b, "Listings")
