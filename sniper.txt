@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.1 Lite (Instant Scan + Hop Control + Filters + Stats + Save)
+-- PS99 SNIPER v4.2 Lite (Direct Hop + Countdown + Filters + Stats + Save)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.1 Lite"
+local SCRIPT_VERSION = "v4.2 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 60
 local DEFAULT_AUTO_HOP = true
@@ -30,6 +30,7 @@ local Alive = true
 local Connections = {}
 local GuiRoot = nil
 local Teleporting = false
+local HopTimer = 0
 
 local function Track(conn)
     Connections[#Connections + 1] = conn
@@ -372,113 +373,51 @@ local function ApplyOptimization(enable)
 end
 
 -- ============================================================================
--- СМЕНА СЕРВЕРА (HOP)
+-- ПРЯМОЙ АВТОХОП БЕЗ ВНЕШНИХ ЗАПРОСОВ К ROBLOX API
 -- ============================================================================
-env.SNIPER_VISITED_JOBS = env.SNIPER_VISITED_JOBS or {}
-if type(game.JobId) == "string" and game.JobId ~= "" then
-    env.SNIPER_VISITED_JOBS[game.JobId] = os.clock()
-end
-
-local HttpRequest = (syn and syn.request) or http_request or request or (http and http.request)
-
-local function FetchServerJson(url)
-    if HttpRequest then
-        local ok, resp = pcall(function()
-            return HttpRequest({Url = url, Method = "GET"})
-        end)
-        if ok and type(resp) == "table" and type(resp.Body) == "string" and #resp.Body > 0 then
-            return resp.Body
-        end
+Track(TeleportService.TeleportInitFailed:Connect(function(player, result, errMsg)
+    if player == LocalPlayer then
+        Teleporting = false
+        HopTimer = 0
+        swarn("TeleportInitFailed:", tostring(result), tostring(errMsg))
+        SetStatus("Ошибка телепорта: " .. tostring(result))
     end
-    local ok, body = pcall(function()
-        return game:HttpGet(url)
-    end)
-    if ok and type(body) == "string" and #body > 0 then
-        return body
+end))
+
+Track(LocalPlayer.OnTeleport:Connect(function(tpState)
+    if tpState == Enum.TeleportState.Started or tpState == Enum.TeleportState.InProgress then
+        Teleporting = true
+        SaveNow()
+    elseif tpState == Enum.TeleportState.Failed then
+        Teleporting = false
+        HopTimer = 0
     end
-    return nil
-end
+end))
 
 local function DoServerHop()
     if not Alive or Teleporting or Busy then return end
     Teleporting = true
+    HopTimer = 0
     SaveNow()
-    SetStatus("Подбираю новый сервер...")
+    SetStatus("Телепорт на другой сервер...")
+    slog("Выполняю телепорт на PlaceId:", PLAZA_PLACE_ID)
 
-    local visited = env.SNIPER_VISITED_JOBS
-    local good = {}
-    local any = {}
-    local cursor = ""
-
-    for _ = 1, 2 do
-        local url = string.format(
-            "https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Desc&limit=100%s",
-            PLAZA_PLACE_ID,
-            cursor ~= "" and ("&cursor=" .. HttpService:UrlEncode(cursor)) or ""
-        )
-        local raw = FetchServerJson(url)
-        if not raw then break end
-        local okDec, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
-        if not okDec or type(decoded) ~= "table" or type(decoded.data) ~= "table" then break end
-
-        for _, srv in ipairs(decoded.data) do
-            if type(srv.id) == "string" and srv.id ~= "" and srv.id ~= game.JobId then
-                local playing = tonumber(srv.playing) or 0
-                local maxPl = tonumber(srv.maxPlayers) or 40
-                local free = maxPl - playing
-                if free > 0 then
-                    local entry = {id = srv.id, playing = playing, free = free}
-                    if not visited[srv.id] then
-                        any[#any + 1] = entry
-                        if free >= 2 and playing >= 3 then
-                            good[#good + 1] = entry
-                        end
-                    end
-                end
-            end
-        end
-
-        if #good >= 10 then break end
-        if type(decoded.nextPageCursor) == "string" and decoded.nextPageCursor ~= "" then
-            cursor = decoded.nextPageCursor
-        else
-            break
-        end
-    end
-
-    if not Alive then
+    local ok, err = pcall(function()
+        TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
+    end)
+    if not ok then
+        swarn("Ошибка вызова TeleportService:Teleport:", tostring(err))
         Teleporting = false
+        SetStatus("Ошибка хопа (см. F9)")
         return
     end
 
-    local pool = (#good > 0) and good or any
-    if #pool == 0 then
-        table.clear(visited)
-        SetStatus("Телепорт на другой сервер...")
-        pcall(function() TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer) end)
-        task.delay(12, function() Teleporting = false end)
-        return
-    end
-
-    table.sort(pool, function(a, b)
-        if a.playing == b.playing then return a.free > b.free end
-        return a.playing > b.playing
+    task.delay(10, function()
+        if Alive and Teleporting then
+            Teleporting = false
+            SetStatus("Телепорт не завершился — пробую снова")
+        end
     end)
-
-    local pick = pool[math.random(math.min(#pool, 8))]
-    visited[pick.id] = os.clock()
-    SetStatus(string.format("Хоп (%d игроков)...", pick.playing))
-
-    local okTp, errTp = pcall(function()
-        TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, pick.id, LocalPlayer)
-    end)
-    if not okTp then
-        swarn("Ошибка телепорта:", tostring(errTp))
-        Teleporting = false
-        SetStatus("Ошибка телепорта")
-    else
-        task.delay(12, function() Teleporting = false end)
-    end
 end
 
 -- ============================================================================
@@ -926,6 +865,7 @@ local function BuildUI()
 
     Track(autoHopBtn.MouseButton1Click:Connect(function()
         State.autoHop = not State.autoHop
+        HopTimer = 0
         SaveNow()
         RefreshUI()
     end))
@@ -935,6 +875,7 @@ local function BuildUI()
         if sec and sec >= 10 and sec <= 3600 then
             State.hopInterval = math.floor(sec)
             intervalBox.Text = tostring(State.hopInterval)
+            HopTimer = 0
             SaveNow()
         else
             intervalBox.Text = tostring(State.hopInterval or DEFAULT_HOP_SECONDS)
@@ -1047,9 +988,11 @@ local function BuildUI()
         if not Alive or not gui.Parent then return end
         local s = State.stats
         local profit = (s.rap or 0) - (s.spent or 0)
+        local left = math.max(0, (tonumber(State.hopInterval) or DEFAULT_HOP_SECONDS) - HopTimer)
+        local hopInfo = State.autoHop and ("Хоп через " .. tostring(left) .. "с") or "Авто-хоп выкл"
         summaryLbl.Text = string.format(
-            "%s\nБаланс: %s | Куплено: %d шт | Потрачено: %s | RAP: %s | Профит: %s",
-            StatusLine, Suffix(DiamondCount), s.bought or 0, Suffix(s.spent or 0), Suffix(s.rap or 0), SuffixSigned(profit)
+            "%s (%s)\nБаланс: %s | Куплено: %d шт | Потрачено: %s | RAP: %s | Профит: %s",
+            StatusLine, hopInfo, Suffix(DiamondCount), s.bought or 0, Suffix(s.spent or 0), Suffix(s.rap or 0), SuffixSigned(profit)
         )
         optBtn.Text = State.optimized and "Оптимизация 3D: ВКЛ" or "Оптимизация 3D: ВЫКЛ"
         autoHopBtn.Text = State.autoHop and ("Авто-хоп: ВКЛ (" .. tostring(State.hopInterval) .. "с)") or "Авто-хоп: ВЫКЛ"
@@ -1317,7 +1260,6 @@ if Broadcast and Broadcast:IsA("RemoteEvent") then
     end))
 end
 
--- Первый скан сразу без ожидания
 task.defer(ScanBooths)
 
 task.spawn(function()
@@ -1346,21 +1288,20 @@ task.spawn(function()
     end
 end)
 
--- Цикл авто-хопа серверов по настраиваемому интервалу (по умолчанию 60 сек)
 task.spawn(function()
-    local timer = 0
     while Alive do
         task.wait(1)
         if not Alive then break end
         if State.autoHop and not Teleporting and not Busy then
-            timer += 1
+            HopTimer += 1
             local interval = tonumber(State.hopInterval) or DEFAULT_HOP_SECONDS
-            if timer >= interval then
-                timer = 0
+            if HopTimer >= interval then
+                HopTimer = 0
                 DoServerHop()
             end
         else
-            timer = 0
+            HopTimer = 0
         end
+        RefreshUI()
     end
 end)
