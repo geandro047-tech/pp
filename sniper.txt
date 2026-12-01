@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.5 Lite (v3.8 Purchase & Hop + Simple UI + Filters + Save)
+-- PS99 SNIPER v4.6 Lite (Fixed Buy Fallback + Live Diamonds + Hop + UI)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.5 Lite"
+local SCRIPT_VERSION = "v4.6 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -266,6 +266,15 @@ local AddHistoryRow = function() end
 local ClearHistoryRows = function() end
 local ScanBooths = function() end
 
+local function RefreshDiamonds()
+    if Currency and type(Currency.Get) == "function" then
+        local ok, v = pcall(Currency.Get, "Diamonds")
+        if ok and type(v) == "number" then
+            DiamondCount = v
+        end
+    end
+end
+
 local function SetStatus(msg)
     StatusLine = tostring(msg)
     RefreshUI()
@@ -374,7 +383,7 @@ local function ApplyOptimization(enable)
 end
 
 -- ============================================================================
--- СМЕНА СЕРВЕРА (КАК В v3.8)
+-- СМЕНА СЕРВЕРА
 -- ============================================================================
 local function ForceTeleportPlaza()
     pcall(function()
@@ -1027,7 +1036,7 @@ Track(RunService.Heartbeat:Connect(function(dt)
 end))
 
 -- ============================================================================
--- ЛОГИКА СКАНИРОВАНИЯ И ПОКУПКИ В TRADING PLAZA (КАК В v3.8)
+-- ЛОГИКА СКАНИРОВАНИЯ И ПОКУПКИ В TRADING PLAZA
 -- ============================================================================
 if game.PlaceId ~= PLAZA_PLACE_ID then
     SetStatus("Не в Trading Plaza — телепортирую...")
@@ -1046,7 +1055,6 @@ while not LocalPlayer:GetAttribute("__LOADED") and loadWait < 5 do
     loadWait += 0.25
 end
 
-local HttpRequest = (syn and syn.request) or http_request or request or (http and http.request)
 local getUpvals = (type(getupvalues) == "function" and getupvalues)
     or (debug and type(debug.getupvalues) == "function" and debug.getupvalues)
     or nil
@@ -1067,11 +1075,8 @@ if not BoothCmds or not Currency or not Network or not PurchaseThing then
     return
 end
 
-do
-    local ok, v = pcall(Currency.Get, "Diamonds")
-    if ok and type(v) == "number" then DiamondCount = v end
-    SetStatus("Снайпер активен")
-end
+RefreshDiamonds()
+SetStatus("Снайпер активен")
 
 local function IsBlacklisted(name)
     for _, bad in ipairs(Blacklist) do
@@ -1170,9 +1175,8 @@ end
 local function CheckPriceAndRap(rule, cost, rap)
     local maxVal = ParseMaxPrice(rule.MaxPrice)
     if not maxVal or cost > maxVal then return false end
-    if rule.PercentOffRap then
+    if rule.PercentOffRap and rap and rap > 0 then
         local minPct = tonumber((tostring(rule.PercentOffRap):gsub("%%", ""))) or 0
-        if not rap or rap <= 0 then return false end
         if ((rap - cost) / rap) * 100 < minPct then return false end
     end
     return true
@@ -1246,7 +1250,7 @@ local function GetUpvalSources()
     if UpvalSources then return UpvalSources end
     local sources, seen = {}, {}
     local function walk(fn, depth)
-        if depth > 3 or type(fn) ~= "function" or seen[fn] or not getUpvals then return end
+        if depth > 4 or type(fn) ~= "function" or seen[fn] or not getUpvals then return end
         seen[fn] = true
         local ok, ups = pcall(getUpvals, fn)
         if ok and type(ups) == "table" then
@@ -1305,6 +1309,7 @@ local function CollectBooths()
 end
 
 local function HandleListing(ownerId, uid, v, key)
+    RefreshDiamonds()
     local cost = tonumber(rawget(v, "DiamondCost") or rawget(v, "Cost") or rawget(v, "Price"))
     if type(cost) ~= "number" or cost <= 0 then return end
     if cost > DiamondCount then
@@ -1336,12 +1341,12 @@ local function HandleListing(ownerId, uid, v, key)
     local qty = math.min(am, math.floor(DiamondCount / cost))
     if qty <= 0 then return end
 
-    if not TeleportToBooth(ownerId) then return end
-    task.wait(0.2)
+    TeleportToBooth(ownerId)
+    task.wait(0.15)
 
     Attempted[key] = true
     if BuyListing(ownerId, uid, qty, name, rap, cost) then
-        DiamondCount = math.max(0, DiamondCount - cost * qty)
+        RefreshDiamonds()
         RefreshUI()
     end
 end
@@ -1394,10 +1399,7 @@ end)
 task.spawn(function()
     while Alive do
         if not Busy then
-            local ok, v = pcall(Currency.Get, "Diamonds")
-            if ok and type(v) == "number" then
-                DiamondCount = v
-            end
+            RefreshDiamonds()
         end
         task.wait(1)
     end
