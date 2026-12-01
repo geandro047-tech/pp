@@ -1,14 +1,13 @@
 -- ============================================================================
--- PS99 SNIPER v4.14 Lite (v4.13 Lite + v3.8 Server Hop & Visited JobId Logic)
+-- PS99 SNIPER v4.13 Lite (Fast Start / Cut Loading Screen & Delay + v4.12 Rules)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.14 Lite"
+local SCRIPT_VERSION = "v4.13 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
 local SCAN_INTERVAL = 1.2
 local MAX_HISTORY = 300
 local HISTORY_ROWS = 120
-local VISITED_TTL = 1500 -- 25 минут до повторного разрешения старого JobId
 
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
@@ -52,7 +51,6 @@ local GuiRoot = nil
 local Teleporting = false
 local HopElapsed = 0
 local BusySince = 0
-local LastHopJobId = nil
 
 local function Track(conn)
     if conn then
@@ -204,7 +202,7 @@ local function FormatPct(n)
 end
 
 -- ============================================================================
--- СОХРАНЕНИЯ (JSON + getgenv) И ПАМЯТЬ СЕРВЕРОВ (JobId)
+-- СОХРАНЕНИЯ (JSON + getgenv)
 -- ============================================================================
 local SavePath = "ps99_sniper_lite_" .. tostring(LocalPlayer.UserId) .. ".json"
 
@@ -213,7 +211,6 @@ local function DefaultState()
         stats = {bought = 0, spent = 0, rap = 0, startedAt = os.time()},
         history = {},
         filters = {cats = {}, rules = {}, items = {}, ov = {}},
-        visitedJobs = {},
         optimized = false,
         autoHop = DEFAULT_AUTO_HOP,
         hopInterval = DEFAULT_HOP_SECONDS,
@@ -258,13 +255,6 @@ local function LoadState()
             if type(rawData.filters[k]) == "table" then d.filters[k] = rawData.filters[k] end
         end
     end
-    if type(rawData.visitedJobs) == "table" then
-        for jid, ts in pairs(rawData.visitedJobs) do
-            if type(jid) == "string" and jid ~= "" and type(ts) == "number" then
-                d.visitedJobs[jid] = ts
-            end
-        end
-    end
     if type(rawData.optimized) == "boolean" then
         d.optimized = rawData.optimized
     end
@@ -280,55 +270,13 @@ end
 local State = LoadState()
 env.SNIPER_LITE_STATE = State
 
-env.SNIPER_VISITED_JOBS = env.SNIPER_VISITED_JOBS or {}
-for jid, ts in pairs(State.visitedJobs) do
-    if type(jid) == "string" and jid ~= "" and type(ts) == "number" then
-        if not env.SNIPER_VISITED_JOBS[jid] or env.SNIPER_VISITED_JOBS[jid] < ts then
-            env.SNIPER_VISITED_JOBS[jid] = ts
-        end
-    end
-end
-
-local function SyncVisitedJobs()
-    local now = os.clock()
-    local gmap = env.SNIPER_VISITED_JOBS
-    local smap = State.visitedJobs
-    for jid, ts in pairs(gmap) do
-        if type(jid) ~= "string" or jid == "" or type(ts) ~= "number" or (now - ts) > VISITED_TTL then
-            gmap[jid] = nil
-        else
-            smap[jid] = ts
-        end
-    end
-    for jid, ts in pairs(smap) do
-        if gmap[jid] == nil and type(jid) == "string" and jid ~= "" and type(ts) == "number" and (now - ts) <= VISITED_TTL then
-            gmap[jid] = ts
-        elseif gmap[jid] == nil then
-            smap[jid] = nil
-        end
-    end
-end
-
 local function SaveNow()
-    SyncVisitedJobs()
     env.SNIPER_LITE_STATE = State
     if type(writefile) == "function" then
         pcall(function()
             writefile(SavePath, HttpService:JSONEncode(State))
         end)
     end
-end
-
-local function MarkJobVisited(jobId)
-    if type(jobId) ~= "string" or jobId == "" then return end
-    local now = os.clock()
-    env.SNIPER_VISITED_JOBS[jobId] = now
-    State.visitedJobs[jobId] = now
-    SaveNow()
-end
-
-if type(game.JobId) == "string" and game.JobId ~= "" then
-    MarkJobVisited(game.JobId)
 end
 
 -- ============================================================================
@@ -461,73 +409,86 @@ local function ApplyOptimization(enable)
 end
 
 -- ============================================================================
--- СМЕНА СЕРВЕРА (ЛОГИКА ИЗ v3.8 + УЧЁТ JobId)
+-- СМЕНА СЕРВЕРА (ФИКС ПОВТОРА СЕРВЕРОВ БЕЗ ИЗМЕНЕНИЯ ОСТАЛЬНОГО КОДА)
 -- ============================================================================
-local HttpRequest = (syn and syn.request) or http_request or request or (http and http.request)
-
-local function FetchUrl(url)
-    if type(HttpRequest) == "function" then
-        local ok, resp = pcall(function()
-            return HttpRequest({Url = url, Method = "GET"})
-        end)
-        if ok and type(resp) == "table" and type(resp.Body) == "string" and #resp.Body > 0 then
-            return resp.Body
-        end
-    end
-    local ok, body = pcall(function()
-        return game:HttpGet(url)
-    end)
-    if ok and type(body) == "string" and #body > 0 then
-        return body
-    end
-    return nil
+env.SNIPER_VISITED_JOBS = env.SNIPER_VISITED_JOBS or {}
+if type(game.JobId) == "string" and game.JobId ~= "" then
+    env.SNIPER_VISITED_JOBS[game.JobId] = os.clock()
 end
 
-local function PickNextPlazaServer()
-    SyncVisitedJobs()
-    local visited = env.SNIPER_VISITED_JOBS
-    local freshGood = {}
-    local freshAny = {}
-    local fallbackGood = {}
+local HttpReq = (syn and syn.request) or http_request or request or (http and http.request)
+local LastPickedJobId = nil
 
-    for _, sortOrder in ipairs({"Desc", "Asc"}) do
+local function FetchServerPage(sortOrder, cursor)
+    local url = string.format(
+        "https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=%s&limit=100%s",
+        PLAZA_PLACE_ID,
+        sortOrder,
+        (cursor and cursor ~= "") and ("&cursor=" .. HttpService:UrlEncode(cursor)) or ""
+    )
+    local raw = nil
+    if type(HttpReq) == "function" then
+        local ok, resp = pcall(function()
+            return HttpReq({ Url = url, Method = "GET" })
+        end)
+        if ok and type(resp) == "table" and type(resp.Body) == "string" and #resp.Body > 0 then
+            raw = resp.Body
+        end
+    end
+    if not raw then
+        local ok, body = pcall(function()
+            return game:HttpGet(url)
+        end)
+        if ok and type(body) == "string" and #body > 0 then
+            raw = body
+        end
+    end
+    if not raw then return nil end
+    local okDec, decoded = pcall(function()
+        return HttpService:JSONDecode(raw)
+    end)
+    return (okDec and type(decoded) == "table") and decoded or nil
+end
+
+local function PickNewServerJobId()
+    local visited = env.SNIPER_VISITED_JOBS
+    local now = os.clock()
+    for jid, ts in pairs(visited) do
+        if type(ts) == "number" and (now - ts) > 1500 then
+            visited[jid] = nil
+        end
+    end
+
+    local freshGood, freshAny, fallbackGood = {}, {}, {}
+    for _, order in ipairs({ "Desc", "Asc" }) do
         local cursor = ""
         for _ = 1, 3 do
-            local url = string.format(
-                "https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=%s&limit=100%s",
-                PLAZA_PLACE_ID,
-                sortOrder,
-                cursor ~= "" and ("&cursor=" .. HttpService:UrlEncode(cursor)) or ""
-            )
-            local raw = FetchUrl(url)
-            if not raw then break end
+            local page = FetchServerPage(order, cursor)
+            if not page or type(page.data) ~= "table" then break end
 
-            local decodedOk, data = pcall(function() return HttpService:JSONDecode(raw) end)
-            if not decodedOk or type(data) ~= "table" or type(data.data) ~= "table" then break end
-
-            for _, v in ipairs(data.data) do
-                if type(v.id) == "string" and v.id ~= "" and v.id ~= game.JobId then
-                    local playing = tonumber(v.playing) or 0
-                    local maxPlayers = tonumber(v.maxPlayers) or 40
-                    local freeSlots = maxPlayers - playing
-
-                    if freeSlots > 0 then
-                        local entry = {id = v.id, playing = playing, free = freeSlots}
-                        if not visited[v.id] then
-                            table.insert(freshAny, entry)
-                            if freeSlots >= 2 and playing >= 4 then
-                                table.insert(freshGood, entry)
+            for _, srv in ipairs(page.data) do
+                local jid = srv.id
+                if type(jid) == "string" and jid ~= "" and jid ~= game.JobId then
+                    local playing = tonumber(srv.playing) or 0
+                    local maxPlayers = tonumber(srv.maxPlayers) or 40
+                    local free = maxPlayers - playing
+                    if free > 0 then
+                        local item = { id = jid, playing = playing, free = free }
+                        if not visited[jid] then
+                            table.insert(freshAny, item)
+                            if free >= 2 and playing >= 4 then
+                                table.insert(freshGood, item)
                             end
-                        elseif freeSlots >= 2 and playing >= 4 then
-                            table.insert(fallbackGood, entry)
+                        elseif free >= 2 and playing >= 4 then
+                            table.insert(fallbackGood, item)
                         end
                     end
                 end
             end
 
             if #freshGood >= 12 then break end
-            if type(data.nextPageCursor) == "string" and data.nextPageCursor ~= "" then
-                cursor = data.nextPageCursor
+            if type(page.nextPageCursor) == "string" and page.nextPageCursor ~= "" then
+                cursor = page.nextPageCursor
             else
                 break
             end
@@ -540,56 +501,46 @@ local function PickNextPlazaServer()
         return a.playing > b.playing
     end)
 
-    local pool = freshGood
-    if #pool == 0 then
-        pool = freshAny
-    end
-    if #pool == 0 then
-        slog("Все найденные серверы уже посещались — сбрасываю историю серверов")
+    local pool = (#freshGood > 0 and freshGood) or (#freshAny > 0 and freshAny) or nil
+    if not pool then
         table.clear(visited)
-        table.clear(State.visitedJobs)
-        pool = fallbackGood
+        if type(game.JobId) == "string" and game.JobId ~= "" then
+            visited[game.JobId] = os.clock()
+        end
+        pool = (#fallbackGood > 0 and fallbackGood) or nil
     end
 
-    if #pool > 0 then
-        local idx = math.random(math.min(#pool, 10))
-        return pool[idx]
+    if pool and #pool > 0 then
+        local picked = pool[math.random(math.min(#pool, 10))]
+        visited[picked.id] = os.clock()
+        LastPickedJobId = picked.id
+        return picked.id
     end
+    LastPickedJobId = nil
     return nil
 end
 
 local function ForceTeleportPlaza()
-    local chosen = PickNextPlazaServer()
-    if chosen and type(chosen.id) == "string" and chosen.id ~= "" then
-        LastHopJobId = chosen.id
-        MarkJobVisited(chosen.id)
-        SetStatus(string.format("Хоп на сервер (%d игроков)...", chosen.playing or 0))
-        slog("Прыгаю на новый сервер:", chosen.id, "онлайн:", chosen.playing)
+    local targetJob = PickNewServerJobId()
+    if targetJob then
+        slog("Хоп на сервер JobId:", targetJob)
         local ok = pcall(function()
-            TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, chosen.id, LocalPlayer)
+            TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, targetJob, LocalPlayer)
         end)
-        if ok then
-            return true
-        end
+        if ok then return end
     end
-
-    LastHopJobId = nil
-    SetStatus("Обычный телепорт в Plaza...")
     pcall(function()
         TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
     end)
-    return false
 end
 
 Track(TeleportService.TeleportInitFailed:Connect(function(player, result)
     if player == LocalPlayer then
         Teleporting = false
         HopElapsed = 0
-        if type(LastHopJobId) == "string" and LastHopJobId ~= "" then
-            env.SNIPER_VISITED_JOBS[LastHopJobId] = os.clock() + VISITED_TTL
-            State.visitedJobs[LastHopJobId] = env.SNIPER_VISITED_JOBS[LastHopJobId]
-            SaveNow()
-            LastHopJobId = nil
+        if LastPickedJobId then
+            env.SNIPER_VISITED_JOBS[LastPickedJobId] = os.clock() + 1500
+            LastPickedJobId = nil
         end
         SetStatus("Телепорт отклонён (" .. tostring(result) .. ")")
     end
@@ -602,9 +553,10 @@ local function DoServerHop()
     Teleporting = true
     HopElapsed = 0
     SaveNow()
-    SetStatus("Подбираю новый сервер...")
+    SetStatus("Смена сервера...")
+    slog("Хоп на PlaceId:", PLAZA_PLACE_ID)
     ForceTeleportPlaza()
-    task.delay(8, function()
+    task.delay(6, function()
         if Alive and Teleporting then
             Teleporting = false
             SetStatus("Ожидание смены сервера...")
@@ -1258,7 +1210,7 @@ if game.PlaceId ~= PLAZA_PLACE_ID then
     task.spawn(function()
         while Alive and game.PlaceId ~= PLAZA_PLACE_ID do
             ForceTeleportPlaza()
-            task.wait(4)
+            task.wait(2.5)
         end
     end)
     return
@@ -1271,6 +1223,7 @@ while not LocalPlayer:GetAttribute("__LOADED") and loadWait < 2.5 do
     loadWait += 0.15
 end
 
+local HttpRequest = (syn and syn.request) or http_request or request or (http and http.request)
 local getUpvals = (type(getupvalues) == "function" and getupvalues)
     or (debug and type(debug.getupvalues) == "function" and debug.getupvalues)
     or nil
@@ -1689,8 +1642,4 @@ task.spawn(function()
         task.wait(1)
     end
 end)
-```[cite: 2, 3]
-
-### Что проверить после запуска
-1. **Разрешение HTTP-запросов в экзекуторе:** для получения списка серверов используется `HttpRequest` / `game:HttpGet`; если в экзекуторе отключён HTTP, скрипт автоматически переключится на обычный `TeleportService:Teleport`[cite: 2, 3].
-2. **Сохранение между хопами:** при наличии `writefile`/`readfile` список посещённых `JobId` и статистика сохраняются на диск и в `getgenv()`, поэтому при повторном запуске скрипт не кидает на тот же сервер по кругу[cite: 2, 3].
+```[cite: 3]
