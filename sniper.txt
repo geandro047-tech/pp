@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.6 Lite (Fixed Buy Fallback + Live Diamonds + Hop + UI)
+-- PS99 SNIPER v4.7 Lite (Exact v3.8 Buy Logic + UI + Filters + Hop + Save)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.6 Lite"
+local SCRIPT_VERSION = "v4.7 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -60,10 +60,22 @@ local function swarn(...)
 end
 
 -- ============================================================================
--- НАСТРОЙКИ И ПРЕДМЕТЫ
+-- НАСТРОЙКИ И ПРЕДМЕТЫ (КАК В v3.8)
 -- ============================================================================
-local Webhook = ""
-local Blacklist = {}
+local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf"
+
+local Blacklist = {
+    -- "Пример названия предмета",
+}
+
+local function IsBlacklisted(name)
+    for _, badName in ipairs(Blacklist) do
+        if badName == name then
+            return true
+        end
+    end
+    return false
+end
 
 local Config = {
     ["Pet"] = {
@@ -266,15 +278,6 @@ local AddHistoryRow = function() end
 local ClearHistoryRows = function() end
 local ScanBooths = function() end
 
-local function RefreshDiamonds()
-    if Currency and type(Currency.Get) == "function" then
-        local ok, v = pcall(Currency.Get, "Diamonds")
-        if ok and type(v) == "number" then
-            DiamondCount = v
-        end
-    end
-end
-
 local function SetStatus(msg)
     StatusLine = tostring(msg)
     RefreshUI()
@@ -383,7 +386,7 @@ local function ApplyOptimization(enable)
 end
 
 -- ============================================================================
--- СМЕНА СЕРВЕРА
+-- СМЕНА СЕРВЕРА (КАК В v3.8)
 -- ============================================================================
 local function ForceTeleportPlaza()
     pcall(function()
@@ -1036,7 +1039,7 @@ Track(RunService.Heartbeat:Connect(function(dt)
 end))
 
 -- ============================================================================
--- ЛОГИКА СКАНИРОВАНИЯ И ПОКУПКИ В TRADING PLAZA
+-- ЛОГИКА СКАНИРОВАНИЯ И ПОКУПКИ В TRADING PLAZA (1-В-1 ИЗ v3.8)
 -- ============================================================================
 if game.PlaceId ~= PLAZA_PLACE_ID then
     SetStatus("Не в Trading Plaza — телепортирую...")
@@ -1055,6 +1058,7 @@ while not LocalPlayer:GetAttribute("__LOADED") and loadWait < 5 do
     loadWait += 0.25
 end
 
+local HttpRequest = (syn and syn.request) or http_request or request or (http and http.request)
 local getUpvals = (type(getupvalues) == "function" and getupvalues)
     or (debug and type(debug.getupvalues) == "function" and debug.getupvalues)
     or nil
@@ -1075,14 +1079,34 @@ if not BoothCmds or not Currency or not Network or not PurchaseThing then
     return
 end
 
-RefreshDiamonds()
+DiamondCount = Currency.Get("Diamonds") or 0
+slog("Баланс гемов:", DiamondCount)
 SetStatus("Снайпер активен")
 
-local function IsBlacklisted(name)
-    for _, bad in ipairs(Blacklist) do
-        if bad == name then return true end
-    end
-    return false
+local function SendWebhook(DisplayName, Quantity, Spent, Rap, Icon)
+    if not HttpRequest or Webhook == "Webhook Here" or Webhook == "" then return end
+    local SpentInfo = Quantity > 1 and string.format("**Spent** `%s ( %s Each )`", Suffix(Spent * Quantity), Suffix(Spent)) or string.format("**Spent** `%s`", Suffix(Spent))
+    local RapInfo = string.format("**RAP** `%s`", Suffix(Rap))
+    local Profit = Suffix((Rap * Quantity) - (Spent * Quantity))
+
+    pcall(function()
+        HttpRequest({
+            Url = Webhook,
+            Method = "POST",
+            Headers = {["Content-Type"] = "application/json"},
+            Body = HttpService:JSONEncode({
+                username = "Turt Hub",
+                embeds = {{
+                    title = "**Sniped An Item**",
+                    description = string.format("**Received** `%s x%d`\n%s\n%s\n**Profit** `%s`",
+                        DisplayName, Quantity, SpentInfo, RapInfo, Profit),
+                    color = math.random(0, 0xFFFFFF),
+                    thumbnail = {url = HttpService:JSONDecode(game:HttpGet("https://thumbnails.roblox.com/v1/assets?assetIds=" .. tostring(Icon or ""):gsub("rbxassetid://", "") .. "&size=250x250&format=Png")).data[1].imageUrl},
+                    footer = {text = "Ps99 Booth Sniper | Made By Turt"}
+                }}
+            })
+        })
+    end)
 end
 
 local function ResolveItemObj(rawListing)
@@ -1136,6 +1160,57 @@ local function GetItemRap(itemObj, className, itemId, data)
     return 0
 end
 
+local function RecordBuy(DisplayName, Quantity, ItemPrice, Rap)
+    local totalCost = ItemPrice * Quantity
+    local totalRap = (Rap and Rap > 0 and Rap or ItemPrice) * Quantity
+    local s = State.stats
+    s.bought = (s.bought or 0) + Quantity
+    s.spent = (s.spent or 0) + totalCost
+    s.rap = (s.rap or 0) + totalRap
+
+    local rec = {t = os.time(), n = tostring(DisplayName), q = Quantity, p = ItemPrice, r = (Rap and Rap > 0 and Rap or ItemPrice)}
+    State.history[#State.history + 1] = rec
+    while #State.history > MAX_HISTORY do table.remove(State.history, 1) end
+    AddHistoryRow(rec)
+    SaveNow()
+    RefreshUI()
+end
+
+local function Purchase(UserId, ListingUid, Quantity, DisplayName, Rap, ItemPrice, Icon)
+    local args = {
+        UserId,
+        {[ListingUid] = Quantity},
+        {
+            Caller = {
+                LineNumber = 527,
+                ScriptClass = "ModuleScript",
+                Variadic = false,
+                Traceback = "ReplicatedStorage.Library.Client.BoothCmds:527 function PromptPurchase2\nReplicatedStorage.Library.Client.BoothCmds:654 function promptOtherPlayerBooth2\nReplicatedStorage.Library.Client.BoothCmds:157",
+                ScriptPath = "ReplicatedStorage.Library.Client.BoothCmds",
+                FunctionName = "PromptPurchase2",
+                Handle = "function: 0x0000000000000000",
+                ScriptType = "Instance",
+                ParameterCount = 2,
+                SourceIdentifier = "ReplicatedStorage.Library.Client.BoothCmds"
+            }
+        }
+    }
+
+    local Success, Result = pcall(function()
+        return PurchaseThing:InvokeServer(unpack(args))
+    end)
+
+    slog("Ответ PurchaseThing:", DisplayName, "Success=", tostring(Success), "Result=", tostring(Result))
+
+    if Success and Result then
+        RecordBuy(DisplayName, Quantity, ItemPrice, Rap)
+        SendWebhook(DisplayName, Quantity, ItemPrice, Rap, Icon)
+        return true
+    else
+        return false
+    end
+end
+
 local function CheckVariants(rule, itemObj)
     if not itemObj then return true end
     if rule.AllowGolden == false and itemObj.IsGolden and itemObj:IsGolden() then return false end
@@ -1144,11 +1219,8 @@ local function CheckVariants(rule, itemObj)
     return true
 end
 
-local function MatchRule(className, name, itemObj)
-    if RT.disabledCat[className] then return nil end
-    local entries = Config[className]
+local function ConfigHelper(entries, name, itemObj)
     if type(entries) ~= "table" then return nil end
-
     for _, rule in ipairs(entries) do
         if not RT.disabledRule[rule] and CheckVariants(rule, itemObj) then
             local dis = RT.disabledItem[rule]
@@ -1172,77 +1244,73 @@ local function MatchRule(className, name, itemObj)
     return nil
 end
 
-local function CheckPriceAndRap(rule, cost, rap)
-    local maxVal = ParseMaxPrice(rule.MaxPrice)
-    if not maxVal or cost > maxVal then return false end
-    if rule.PercentOffRap and rap and rap > 0 then
-        local minPct = tonumber((tostring(rule.PercentOffRap):gsub("%%", ""))) or 0
-        if ((rap - cost) / rap) * 100 < minPct then return false end
+local function MaxPrice(rule, cost)
+    local Number, Suf = tostring(rule.MaxPrice or ""):match("^(%d+%.?%d*)([kmbtKMBT]?)$")
+    if not Number then return false end
+    if cost > (tonumber(Number) * (Suffixes[Suf and Suf:lower() or ""] or 1)) then return false end
+    return true
+end
+
+local function PercentOffRap(rule, cost, rap)
+    if not rule.PercentOffRap then return true end
+    local minPct = tonumber((tostring(rule.PercentOffRap):gsub("%%", ""))) or 0
+    if not rap or rap <= 0 then
+        return false
+    end
+    if ((rap - cost) / rap) * 100 < minPct then
+        return false
     end
     return true
 end
 
-local function TeleportToBooth(ownerId)
-    local char = LocalPlayer.Character
-    local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    if not hrp then return false end
+local function TeleportToBooth(UserId)
+    local Char = LocalPlayer.Character
+    local Hrp = Char and Char:FindFirstChild("HumanoidRootPart")
+    if not Hrp then return false end
     local things = workspace:FindFirstChild("__THINGS")
     local folder = things and things:FindFirstChild("Booths")
     if not folder then return false end
-    for _, v in ipairs(folder:GetChildren()) do
-        if tostring(v:GetAttribute("Owner")) == tostring(ownerId) then
-            local cf = v:GetPivot()
-            hrp.CFrame = CFrame.new(cf.Position + cf.LookVector * 5 + Vector3.new(0, 3, 0), cf.Position)
+    for _, v in pairs(folder:GetChildren()) do
+        if tostring(v:GetAttribute("Owner")) == tostring(UserId) then
+            local BoothCFrame = v:GetPivot()
+            Hrp.CFrame = CFrame.new(BoothCFrame.Position + BoothCFrame.LookVector * 5 + Vector3.new(0, 3, 0), BoothCFrame.Position)
             return true
         end
     end
     return false
 end
 
-local function RecordBuy(name, qty, price, rap)
-    local s = State.stats
-    local effRap = (type(rap) == "number" and rap > 0) and rap or price
-    s.bought = (s.bought or 0) + qty
-    s.spent = (s.spent or 0) + price * qty
-    s.rap = (s.rap or 0) + effRap * qty
-
-    local rec = {t = os.time(), n = tostring(name), q = qty, p = price, r = effRap}
-    State.history[#State.history + 1] = rec
-    while #State.history > MAX_HISTORY do table.remove(State.history, 1) end
-    AddHistoryRow(rec)
-    SaveNow()
-    RefreshUI()
+local function IsBoothData(t)
+    if type(t) ~= "table" or type(rawget(t, "Listings")) ~= "table" then return false end
+    return rawget(t, "Player") ~= nil or type(rawget(t, "PlayerID")) == "number"
 end
 
-local function BuyListing(ownerId, uid, qty, name, rap, price)
-    local args = {
-        ownerId,
-        {[uid] = qty},
-        {
-            Caller = {
-                LineNumber = 527,
-                ScriptClass = "ModuleScript",
-                Variadic = false,
-                Traceback = "ReplicatedStorage.Library.Client.BoothCmds:527 function PromptPurchase2\nReplicatedStorage.Library.Client.BoothCmds:654 function promptOtherPlayerBooth2\nReplicatedStorage.Library.Client.BoothCmds:157",
-                ScriptPath = "ReplicatedStorage.Library.Client.BoothCmds",
-                FunctionName = "PromptPurchase2",
-                Handle = "function: 0x0000000000000000",
-                ScriptType = "Instance",
-                ParameterCount = 2,
-                SourceIdentifier = "ReplicatedStorage.Library.Client.BoothCmds"
-            }
-        }
-    }
-
-    local ok, res = pcall(function()
-        return PurchaseThing:InvokeServer(unpack(args))
-    end)
-    slog("Покупка:", name, "x" .. tostring(qty), "ok=", tostring(ok), "res=", tostring(res))
-    if ok and res then
-        RecordBuy(name, qty, price, rap)
-        return true
+local function GetValidOwners()
+    local owners, count = {}, 0
+    local things = workspace:FindFirstChild("__THINGS")
+    local folder = things and things:FindFirstChild("Booths")
+    if folder then
+        for _, model in ipairs(folder:GetChildren()) do
+            local o = model:GetAttribute("Owner")
+            if o ~= nil and tostring(o) ~= "" and tostring(o) ~= "0" then
+                owners[tostring(o)] = true
+                count = count + 1
+            end
+        end
     end
-    return false
+    return owners, count
+end
+
+local function OwnerOf(b)
+    local pid = rawget(b, "PlayerID")
+    if type(pid) == "number" then
+        return pid, Players:GetPlayerByUserId(pid)
+    end
+    local p = rawget(b, "Player")
+    local ok, id = pcall(function() return p.UserId end)
+    if ok and type(id) == "number" then
+        return id, p
+    end
 end
 
 local UpvalSources = nil
@@ -1250,7 +1318,7 @@ local function GetUpvalSources()
     if UpvalSources then return UpvalSources end
     local sources, seen = {}, {}
     local function walk(fn, depth)
-        if depth > 4 or type(fn) ~= "function" or seen[fn] or not getUpvals then return end
+        if depth > 3 or type(fn) ~= "function" or seen[fn] or not getUpvals then return end
         seen[fn] = true
         local ok, ups = pcall(getUpvals, fn)
         if ok and type(ups) == "table" then
@@ -1269,23 +1337,6 @@ local function GetUpvalSources()
     end
     UpvalSources = sources
     return sources
-end
-
-local function IsBoothData(t)
-    if type(t) ~= "table" or type(rawget(t, "Listings")) ~= "table" then return false end
-    return rawget(t, "Player") ~= nil or type(rawget(t, "PlayerID")) == "number"
-end
-
-local function OwnerOf(b)
-    local pid = rawget(b, "PlayerID")
-    if type(pid) == "number" then
-        return pid, Players:GetPlayerByUserId(pid)
-    end
-    local p = rawget(b, "Player")
-    local ok, id = pcall(function() return p.UserId end)
-    if ok and type(id) == "number" then
-        return id, p
-    end
 end
 
 local function CollectBooths()
@@ -1308,45 +1359,53 @@ local function CollectBooths()
     return out
 end
 
-local function HandleListing(ownerId, uid, v, key)
-    RefreshDiamonds()
-    local cost = tonumber(rawget(v, "DiamondCost") or rawget(v, "Cost") or rawget(v, "Price"))
-    if type(cost) ~= "number" or cost <= 0 then return end
-    if cost > DiamondCount then
+local function ProcessListing(ownerId, uid, v, key)
+    local okCur, curGems = pcall(Currency.Get, "Diamonds")
+    if okCur and type(curGems) == "number" then
+        DiamondCount = curGems
+    end
+
+    local ItemPrice = rawget(v, "DiamondCost")
+    if type(ItemPrice) ~= "number" or ItemPrice <= 0 then return end
+    if ItemPrice > DiamondCount then
         Seen[key] = nil
         return
     end
 
-    local itemObj, data = ResolveItemObj(v)
-    data = data or rawget(v, "ItemData") or (type(itemObj) == "table" and rawget(itemObj, "_data")) or {}
+    local itemObj, resolvedData = ResolveItemObj(v)
+    local data = resolvedData or rawget(v, "ItemData") or (type(itemObj) == "table" and rawget(itemObj, "_data")) or {}
     local rawClass = (type(itemObj) == "table" and itemObj.Class) or (type(data) == "table" and (rawget(data, "Category") or rawget(data, "Class")))
     local cls = NormalizeClass(rawClass)
-    local maxCat = cls and CategoryMaxPrice[cls]
-    if not maxCat or cost > maxCat then return end
+    if not cls or RT.disabledCat[cls] then return end
+
+    local maxCat = CategoryMaxPrice[cls]
+    if not maxCat or ItemPrice > maxCat then return end
 
     local name = (type(itemObj) == "table" and type(itemObj.GetName) == "function" and itemObj:GetName())
         or (type(data) == "table" and (rawget(data, "id") or rawget(data, "Name")))
     if not name or IsBlacklisted(name) then return end
 
-    local rule = MatchRule(cls, name, itemObj)
+    local rule = ConfigHelper(Config[cls], name, itemObj)
     if not rule then return end
 
     local itemId = (type(itemObj) == "table" and type(itemObj.GetId) == "function" and itemObj:GetId())
         or (type(data) == "table" and rawget(data, "id")) or name
     local rap = GetItemRap(itemObj, cls, itemId, data)
 
-    if not CheckPriceAndRap(rule, cost, rap) then return end
+    if not MaxPrice(rule, ItemPrice) then return end
+    if not PercentOffRap(rule, ItemPrice, rap) then return end
 
-    local am = tonumber((type(data) == "table" and (rawget(data, "_am") or rawget(data, "Amount"))) or rawget(v, "Amount") or 1) or 1
-    local qty = math.min(am, math.floor(DiamondCount / cost))
+    local am = (type(data) == "table" and (rawget(data, "_am") or rawget(data, "Amount"))) or rawget(v, "Amount") or 1
+    local qty = math.min(tonumber(am) or 1, math.floor(DiamondCount / ItemPrice))
     if qty <= 0 then return end
 
-    TeleportToBooth(ownerId)
-    task.wait(0.15)
+    if not TeleportToBooth(ownerId) then return end
+    task.wait(0.2)
 
+    local icon = (type(itemObj) == "table" and type(itemObj.GetIcon) == "function" and select(2, pcall(function() return itemObj:GetIcon() end))) or ""
     Attempted[key] = true
-    if BuyListing(ownerId, uid, qty, name, rap, cost) then
-        RefreshDiamonds()
+    if Purchase(ownerId, uid, qty, name, rap, ItemPrice, icon) then
+        DiamondCount = math.max(0, DiamondCount - ItemPrice * qty)
         RefreshUI()
     end
 end
@@ -1356,15 +1415,18 @@ ScanBooths = function()
     Busy = true
     BusySince = os.clock()
     pcall(function()
+        local validOwners, validCount = GetValidOwners()
         for _, b in ipairs(CollectBooths()) do
             local ownerId = OwnerOf(b)
-            local listings = rawget(b, "Listings")
-            if ownerId and ownerId ~= LocalPlayer.UserId and type(listings) == "table" then
-                for uid, v in next, listings do
-                    local key = tostring(ownerId) .. ":" .. tostring(uid)
-                    if not Seen[key] and not Attempted[key] and type(v) == "table" then
-                        Seen[key] = true
-                        HandleListing(ownerId, uid, v, key)
+            if ownerId and ownerId ~= LocalPlayer.UserId and (validCount == 0 or validOwners[tostring(ownerId)]) then
+                local listings = rawget(b, "Listings")
+                if type(listings) == "table" then
+                    for uid, v in next, listings do
+                        local key = tostring(ownerId) .. ":" .. tostring(uid)
+                        if not Seen[key] and not Attempted[key] and type(v) == "table" then
+                            Seen[key] = true
+                            ProcessListing(ownerId, uid, v, key)
+                        end
                     end
                 end
             end
@@ -1374,7 +1436,7 @@ ScanBooths = function()
     BusySince = 0
 end
 
-local Broadcast = Network and Network:FindFirstChild("Booths_Broadcast")
+local Broadcast = Network:FindFirstChild("Booths_Broadcast")
 if Broadcast and Broadcast:IsA("RemoteEvent") then
     Track(Broadcast.OnClientEvent:Connect(function()
         Dirty, DirtyAt = true, os.clock()
@@ -1399,7 +1461,10 @@ end)
 task.spawn(function()
     while Alive do
         if not Busy then
-            RefreshDiamonds()
+            local ok, v = pcall(Currency.Get, "Diamonds")
+            if ok and type(v) == "number" then
+                DiamondCount = v
+            end
         end
         task.wait(1)
     end
