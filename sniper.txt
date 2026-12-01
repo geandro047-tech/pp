@@ -1,31 +1,18 @@
 -- ============================================================================
--- PS99 SNIPER v3.9  (Trading Plaza, PlaceId 15502339080)
---
--- Что исправлено относительно v3.8:
---  1) Петля запуска: все телепорты идут через единую точку Net.Go() (не чаще одного
---     за раз, с проверкой "этот экземпляр ещё актуален"); ложные срабатывания
---     автореконнекта во время собственного хопа убраны; queue_on_teleport-пейлоад
---     защищён от повторного исполнения; добавлен детектор "шторма" запусков.
---  2) Сохранения: файл состояния теперь свой для каждого UserId (раньше все аккаунты
---     делили один файл и затирали друг друга), есть резервная копия .bak, проверка
---     повреждённого файла, валидация данных и подробные логи загрузки/сохранения.
---  3) Запуск больше не "умирает молча" на "Запуск...": require/баланс обёрнуты в pcall.
+-- PS99 SNIPER v3.10  (Trading Plaza, PlaceId 15502339080)
 -- ============================================================================
-local SCRIPT_VERSION = "v3.9"
+local SCRIPT_VERSION = "v3.10"
 local DEBUG = false             -- false: чистые логи; true: подробный вывод событий
 local STAY_SECONDS = 30         -- сколько секунд ждать перед сменой сервера
-local AUTO_RECONNECT_DEFAULT = true
+local AUTO_RECONNECT_DEFAULT = false -- включается тумблером в UI или при необходимости
 
--- RAW-ссылка на этот скрипт на GitHub. Нужна для автозапуска после телепорта
--- (queue_on_teleport). Пример: "https://raw.githubusercontent.com/USER/REPO/main/sniper.txt"
--- Можно не заполнять здесь, а задать в своём загрузчике: getgenv().SNIPER_SCRIPT_URL = "..."
+-- RAW-ссылка на этот скрипт (например GitHub raw). Если пусто — автозапуск после
+-- телепорта не ставится в очередь, чтобы не создавать петлю перезапусков.
 local SCRIPT_URL = ""
 
--- Старое общее имя файла состояния (v3.8). Теперь используется только как источник
--- для разового переноса фильтров/настроек. Рабочий файл: ps99_sniper_state_<UserId>.json
 local STATE_FILE = "ps99_sniper_state.json"
-local MAX_HISTORY = 500                      -- сколько покупок хранить в состоянии
-local HISTORY_ROWS = 150                     -- сколько последних покупок рисовать в окне
+local MAX_HISTORY = 500
+local HISTORY_ROWS = 150
 local PLAZA_PLACE_ID = 15502339080
 
 -- ============================================================================
@@ -57,9 +44,29 @@ local function swarn(...)
 end
 
 -- ============================================================================
--- ЗАПУСК ОДНОГО ЭКЗЕМПЛЯРА: новый запуск гасит старый (защита от дублей)
+-- ЗАПУСК ОДНОГО ЭКЗЕМПЛЯРА + АНТИ-ПЕТЛЯ
 -- ============================================================================
 local env = getgenv()
+
+-- Анти-цикл: если скрипт запускается чаще чем раз в 6 секунд подряд на одном JobId
+-- (например из-за автоисполнения инжектора при телепорте), тормозим лишний запуск
+do
+    local nowClock = os.clock()
+    local lastBoot = tonumber(env.SNIPER_LAST_BOOT_CLOCK) or 0
+    local sameJob = (env.SNIPER_LAST_BOOT_JOB == game.JobId) and (game.JobId ~= "")
+    if sameJob and (nowClock - lastBoot) < 6 then
+        local burst = (tonumber(env.SNIPER_BURST_COUNT) or 0) + 1
+        env.SNIPER_BURST_COUNT = burst
+        if burst >= 3 then
+            swarn("Обнаружен частый повторный запуск (" .. burst .. " раз подряд) — остановка лишней копии для защиты от цикла")
+            return
+        end
+    else
+        env.SNIPER_BURST_COUNT = 0
+    end
+    env.SNIPER_LAST_BOOT_CLOCK = nowClock
+    env.SNIPER_LAST_BOOT_JOB = game.JobId
+end
 
 local RunId
 do
@@ -67,12 +74,9 @@ do
     local prev = env.SNIPER_SHUTDOWN
     if type(prev) == "function" then
         swarn(string.format(
-            "Защита от повторного запуска: найден активный экземпляр #%s (версия %s, %s сервер). Останавливаю его, работать продолжит новый экземпляр #%d",
-            tostring(env.SNIPER_RUN_ID), tostring(env.SNIPER_VERSION),
-            (env.SNIPER_JOBID == game.JobId) and "тот же" or "другой", RunId))
+            "Останавливаю предыдущий экземпляр #%s перед запуском #%d",
+            tostring(env.SNIPER_RUN_ID), RunId))
         pcall(prev)
-    else
-        slog("Активных экземпляров нет — чистый запуск, экземпляр #" .. RunId)
     end
     env.SNIPER_SHUTDOWN = nil
     env.SNIPER_RUN_ID = RunId
@@ -100,20 +104,17 @@ local function Shutdown()
         env.SNIPER_SHUTDOWN = nil
         env.SNIPER_RUNNING = nil
     end
-    slog("Экземпляр #" .. RunId .. " остановлен")
 end
 env.SNIPER_SHUTDOWN = Shutdown
 
 env.SNIPER_RUNNING = true
 env.SNIPER_JOBID = game.JobId
 env.SNIPER_VERSION = SCRIPT_VERSION
-env.SNIPER_STARTED_AT = os.clock()
 env.SNIPER_VISITED_JOBS = env.SNIPER_VISITED_JOBS or {}
 if type(game.JobId) == "string" and game.JobId ~= "" then
     env.SNIPER_VISITED_JOBS[game.JobId] = os.clock()
 end
 
--- Сетевая координация: все телепорты проходят через Net.Go
 local Net = {RunId = RunId, TpAt = -1000, FailAt = -1000, Fails = 0, Storm = false}
 
 slog("Запуск " .. SCRIPT_VERSION .. " (экземпляр #" .. RunId .. ") для UserId:", LocalPlayer.UserId)
@@ -123,7 +124,6 @@ slog("Запуск " .. SCRIPT_VERSION .. " (экземпляр #" .. RunId .. "
 -- ============================================================================
 local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf"
 
--- Чёрный список: вписывай точные названия предметов через запятую
 local Blacklist = {
     -- "Пример названия предмета",
 }
@@ -184,27 +184,14 @@ local Config = {
     }
 }
 
--- Синонимы классов/категорий в игре -> ключ в Config
 local ClassAliases = {
-    ["Pet"] = "Pet",
-    ["Pets"] = "Pet",
-    ["Enchant"] = "Enchant",
-    ["Enchants"] = "Enchant",
-    ["Egg"] = "Egg",
-    ["Eggs"] = "Egg",
-    ["Lootbox"] = "Lootbox",
-    ["Lootboxes"] = "Lootbox",
-    ["Gift"] = "Lootbox",
-    ["Gifts"] = "Lootbox",
-    ["Ultimate"] = "Ultimate",
-    ["Ultimates"] = "Ultimate",
-    ["Misc"] = "Misc",
-    ["Consumable"] = "Misc",
-    ["Consumables"] = "Misc",
-    ["Key"] = "Misc",
-    ["Keys"] = "Misc",
-    ["Potion"] = "Potion",
-    ["Potions"] = "Potion"
+    ["Pet"] = "Pet", ["Pets"] = "Pet",
+    ["Enchant"] = "Enchant", ["Enchants"] = "Enchant",
+    ["Egg"] = "Egg", ["Eggs"] = "Egg",
+    ["Lootbox"] = "Lootbox", ["Lootboxes"] = "Lootbox", ["Gift"] = "Lootbox", ["Gifts"] = "Lootbox",
+    ["Ultimate"] = "Ultimate", ["Ultimates"] = "Ultimate",
+    ["Misc"] = "Misc", ["Consumable"] = "Misc", ["Consumables"] = "Misc", ["Key"] = "Misc", ["Keys"] = "Misc",
+    ["Potion"] = "Potion", ["Potions"] = "Potion"
 }
 
 local function NormalizeClass(rawClass)
@@ -220,10 +207,10 @@ if not game:IsLoaded() then
 end
 
 -- ============================================================================
--- ОБЩЕЕ СОСТОЯНИЕ (объявляем заранее: на него ссылаются и UI, и сканер)
+-- ОБЩЕЕ СОСТОЯНИЕ
 -- ============================================================================
-local Seen = {}            -- уже оценённые лоты "UserId:Uid" (сбрасывается при смене фильтров)
-local Attempted = {}       -- лоты, по которым уже была попытка покупки (не сбрасывается)
+local Seen = {}
+local Attempted = {}
 local Dirty, DirtyAt = true, 0
 local Busy = false
 local DiamondCount = 0
@@ -252,7 +239,6 @@ local function SuffixSigned(n)
     return Suffix(r)
 end
 
--- "50m" / "10.5k" -> число, нормализованная строка
 local function ParseMaxPrice(s)
     local clean = tostring(s or ""):gsub("%s", ""):lower()
     local num, suf = clean:match("^(%d+%.?%d*)([kmbt]?)$")
@@ -260,7 +246,6 @@ local function ParseMaxPrice(s)
     return tonumber(num) * (Suffixes[suf] or 1), clean
 end
 
--- "20%" / "20" -> число (0..100); пустая строка = проверка выключена (nil, true)
 local function ParsePct(s)
     local clean = tostring(s or ""):gsub("[%s%%]", "")
     if clean == "" then return nil, true end
@@ -275,14 +260,14 @@ local function FormatPct(n)
 end
 
 -- ============================================================================
--- СОСТОЯНИЕ МЕЖДУ СЕРВЕРАМИ: getgenv() + JSON-файл (отдельный для каждого UserId)
+-- СОСТОЯНИЕ И СОХРАНЕНИЯ (getgenv + JSON-файл)
 -- ============================================================================
 local Persist = {}
 Persist.file = "ps99_sniper_state_" .. tostring(LocalPlayer.UserId) .. ".json"
 Persist.bak = Persist.file .. ".bak"
 Persist.legacy = STATE_FILE
-Persist.diskRaw = nil        -- текст файла, прочитанный при загрузке (для резервной копии)
-Persist.lastJson = nil       -- последний успешно записанный JSON
+Persist.diskRaw = nil
+Persist.lastJson = nil
 Persist.lastBakAt = -1000
 Persist.writes = 0
 Persist.source = "?"
@@ -313,7 +298,6 @@ local function NormalizeState(s)
     end
     if type(s.history) ~= "table" then s.history = {} end
     do
-        -- выкидываем мусорные записи истории (иначе они ломают отрисовку окна)
         local clean = {}
         for _, e in ipairs(s.history) do
             if type(e) == "table" then clean[#clean + 1] = e end
@@ -333,7 +317,6 @@ local function NormalizeState(s)
     return s
 end
 
--- читает JSON-файл: data, причина ("ok"/"missing"/"empty"/"corrupt"/"no-fs"), сырой текст
 function Persist.ReadJson(path)
     if type(isfile) ~= "function" or type(readfile) ~= "function" then return nil, "no-fs", nil end
     local okExists, exists = pcall(isfile, path)
@@ -346,55 +329,31 @@ function Persist.ReadJson(path)
 end
 
 function Persist.Load()
-    local source, s = "по умолчанию (чистое состояние)", nil
+    local source, s = "по умолчанию", nil
 
-    -- 1) память getgenv: переживает телепорт без обращения к диску
     local mem = env.SNIPER_STATE
-    if type(mem) == "table" then
-        if mem.userId == nil or mem.userId == LocalPlayer.UserId then
-            s, source = mem, "память getgenv (между серверами)"
-        else
-            swarn("SNIPER_STATE в памяти принадлежит другому UserId — игнорирую")
-        end
+    if type(mem) == "table" and (mem.userId == nil or mem.userId == LocalPlayer.UserId) then
+        s, source = mem, "getgenv().SNIPER_STATE"
     end
 
-    -- 2) файл состояния этого аккаунта, затем резервная копия
     if not s then
-        local data, why, raw = Persist.ReadJson(Persist.file)
+        local data, _, raw = Persist.ReadJson(Persist.file)
         if data then
-            s, source, Persist.diskRaw = data, "файл " .. Persist.file, raw
+            s, source, Persist.diskRaw = data, Persist.file, raw
         else
-            if why == "corrupt" then
-                swarn("Файл состояния повреждён — сохраняю копию в .corrupt и пробую резервную копию")
-                if type(writefile) == "function" and type(raw) == "string" then
-                    pcall(writefile, Persist.file .. ".corrupt", raw)
-                end
-            elseif why == "empty" then
-                swarn("Файл состояния пустой — пробую резервную копию")
-            elseif why == "missing" then
-                slog("Файл состояния не найден (первый запуск этого аккаунта):", Persist.file)
-            elseif why == "no-fs" then
-                swarn("isfile/readfile недоступны — состояние с диска не читается")
-            end
-            if why ~= "no-fs" then
-                local bdata, _, braw = Persist.ReadJson(Persist.bak)
-                if bdata then
-                    s, source, Persist.diskRaw = bdata, "резервная копия " .. Persist.bak, braw
-                    swarn("Восстановлено из резервной копии")
+            local bdata, _, braw = Persist.ReadJson(Persist.bak)
+            if bdata then
+                s, source, Persist.diskRaw = bdata, Persist.bak, braw
+            else
+                local ldata = Persist.ReadJson(Persist.legacy)
+                if ldata then
+                    s = DefaultState()
+                    if type(ldata.filters) == "table" then s.filters = ldata.filters end
+                    if type(ldata.optimized) == "boolean" then s.optimized = ldata.optimized end
+                    if type(ldata.autoReconnect) == "boolean" then s.autoReconnect = ldata.autoReconnect end
+                    source = Persist.legacy
                 end
             end
-        end
-    end
-
-    -- 3) разовый перенос фильтров и настроек из старого общего файла v3.8
-    if not s then
-        local ldata = Persist.ReadJson(Persist.legacy)
-        if ldata then
-            s = DefaultState()
-            if type(ldata.filters) == "table" then s.filters = ldata.filters end
-            if type(ldata.optimized) == "boolean" then s.optimized = ldata.optimized end
-            if type(ldata.autoReconnect) == "boolean" then s.autoReconnect = ldata.autoReconnect end
-            source = "старый общий файл " .. Persist.legacy .. " (перенесены только фильтры и настройки)"
         end
     end
 
@@ -405,96 +364,41 @@ end
 local State = Persist.Load()
 env.SNIPER_STATE = State
 
-do
-    local S = State.stats
-    slog("Состояние загружено из: " .. Persist.source)
-    slog(string.format("  статистика: куплено %s, потрачено %s, RAP %s, серверов %s | история: %d записей | оптимизация: %s, автореконнект: %s",
-        tostring(S.bought), Suffix(S.spent), Suffix(S.rap), tostring(S.servers), #State.history,
-        tostring(State.optimized), tostring(State.autoReconnect)))
-end
-
-local SavePending = false
 local function SaveState(now, reason)
     env.SNIPER_STATE = State
-    if type(writefile) ~= "function" then
-        if not Persist.warnedNoFs then
-            Persist.warnedNoFs = true
-            swarn("writefile недоступен — состояние хранится только в getgenv().SNIPER_STATE (пропадёт при перезапуске игры)")
-        end
-        return
-    end
-    local why = reason or "изменение настроек"
+    if type(writefile) ~= "function" then return end
     local function write()
         local okEnc, json = pcall(function() return HttpService:JSONEncode(State) end)
-        if not okEnc or type(json) ~= "string" then
-            swarn("Не удалось сериализовать состояние в JSON:", tostring(json))
-            return
-        end
-        if json == Persist.lastJson then return end   -- ничего не изменилось
-        -- резервная копия предыдущей версии (не чаще раза в 20 с)
+        if not okEnc or type(json) ~= "string" then return end
         local prevRaw = Persist.lastJson or Persist.diskRaw
         if prevRaw and prevRaw ~= json and os.clock() - Persist.lastBakAt > 20 then
             Persist.lastBakAt = os.clock()
             pcall(writefile, Persist.bak, prevRaw)
         end
-        local okW, errW = pcall(writefile, Persist.file, json)
+        local okW = pcall(writefile, Persist.file, json)
         if okW then
             Persist.lastJson = json
             Persist.writes = Persist.writes + 1
-            slog(string.format("Состояние сохранено (%s): %d байт, покупок %s, история %d",
-                why, #json, tostring(State.stats.bought), #State.history))
-            if Persist.writes == 1 then
-                local back, backWhy = Persist.ReadJson(Persist.file)
-                if back then
-                    slog("Проверка записи: файл читается обратно — OK")
-                elseif backWhy ~= "no-fs" then
-                    swarn("Файл записан, но не читается обратно (" .. tostring(backWhy) .. ") — проверь права на папку workspace")
-                end
+            if DEBUG then
+                slog("Сохранено (" .. tostring(reason or "state") .. "):", #json, "байт")
             end
-        else
-            swarn("Ошибка записи состояния:", tostring(errW))
         end
     end
     if now then
         write()
         return
     end
-    if SavePending then return end
-    SavePending = true
-    task.delay(1.5, function()
-        SavePending = false
-        write()
-    end)
+    task.defer(write)
 end
 
--- счётчик посещённых серверов за сессию
 if State.lastJob ~= game.JobId then
     State.stats.servers = (State.stats.servers or 0) + 1
     State.lastJob = game.JobId
-end
-
--- Детектор "шторма" запусков: если скрипт стартует слишком часто, это петля перезапуска
-do
-    local now = os.time()
-    local L = {}
-    for _, t in ipairs(State.launches) do
-        if Persist.IsNum(t) and now - t <= 120 then L[#L + 1] = t end
-    end
-    L[#L + 1] = now
-    while #L > 12 do table.remove(L, 1) end
-    State.launches = L
-    local recent = 0
-    for _, t in ipairs(L) do
-        if now - t <= 45 then recent = recent + 1 end
-    end
-    Net.Storm = recent >= 5
-    if Net.Storm then
-        swarn(string.format("Защита от петли запуска: %d запусков за 45 секунд! Автоматические телепорты и автозапуск приостановлены на 30 с", recent))
-    end
+    SaveState(true, "новый сервер")
 end
 
 -- ============================================================================
--- ФИЛЬТРЫ / ПУЛ: рантайм-состояние поверх Config (применяется мгновенно)
+-- ФИЛЬТРЫ / ПУЛ
 -- ============================================================================
 local RT = {disabledCat = {}, disabledRule = {}, disabledItem = {}}
 local RuleKeys, RuleDefaults = {}, {}
@@ -535,21 +439,17 @@ end
 
 local function InitFilters()
     local f = State.filters
-    local applied, dropped = 0, 0
-    local validRule, validItem = {}, {}
     for cat, rules in pairs(Config) do
         if f.cats[cat] then RT.disabledCat[cat] = true end
         for idx, rule in ipairs(rules) do
             local rk = cat .. "#" .. idx .. "#" .. tostring(rule[1])
             RuleKeys[rule] = rk
             RuleDefaults[rule] = {mp = rule.MaxPrice, pct = rule.PercentOffRap}
-            validRule[rk] = true
             if f.rules[rk] then RT.disabledRule[rule] = true end
 
             local disabled = nil
             for _, name in ipairs(rule) do
                 local ik = rk .. "#" .. tostring(name)
-                validItem[ik] = true
                 if f.items[ik] then
                     disabled = disabled or {}
                     disabled[name] = true
@@ -557,7 +457,6 @@ local function InitFilters()
             end
             RT.disabledItem[rule] = disabled
 
-            -- сохранённые правки применяем, только если дефолты в Config не менялись
             local ov = f.ov[rk]
             if type(ov) == "table" and ov.bmp == rule.MaxPrice and ov.bpct == rule.PercentOffRap then
                 if type(ov.mp) == "string" and ParseMaxPrice(ov.mp) then
@@ -569,33 +468,12 @@ local function InitFilters()
                         if n == nil then rule.PercentOffRap = nil else rule.PercentOffRap = FormatPct(n) end
                     end
                 end
-                applied = applied + 1
             else
-                if ov ~= nil then
-                    dropped = dropped + 1
-                    slog("Правка правила " .. rk .. " отброшена: дефолты в Config изменились")
-                end
                 f.ov[rk] = nil
             end
         end
     end
     RecalcCategoryMax()
-
-    local dc, dr, di, orphan = 0, 0, 0, 0
-    for k in pairs(f.cats) do
-        dc = dc + 1
-        if not Config[k] then orphan = orphan + 1 end
-    end
-    for k in pairs(f.rules) do
-        dr = dr + 1
-        if not validRule[k] then orphan = orphan + 1 end
-    end
-    for k in pairs(f.items) do
-        di = di + 1
-        if not validItem[k] then orphan = orphan + 1 end
-    end
-    slog(string.format("Фильтры применены: выключено категорий %d, правил %d, предметов %d | изменённых правил (MaxPrice/%% RAP): %d | отброшено правок: %d | устаревших ключей: %d",
-        dc, dr, di, applied, dropped, orphan))
 end
 InitFilters()
 
@@ -609,8 +487,10 @@ local function SyncFiltersToState()
             if RT.disabledRule[rule] then f.rules[rk] = true end
             local di = RT.disabledItem[rule]
             if di then
-                for name in pairs(di) do
-                    f.items[rk .. "#" .. tostring(name)] = true
+                for name, isOff in pairs(di) do
+                    if isOff then
+                        f.items[rk .. "#" .. tostring(name)] = true
+                    end
                 end
             end
             local d = RuleDefaults[rule]
@@ -624,8 +504,8 @@ end
 local function OnFiltersChanged()
     RecalcCategoryMax()
     SyncFiltersToState()
-    SaveState(false, "фильтры")
-    table.clear(Seen)           -- лоты, отсеянные старыми фильтрами, оцениваются заново
+    SaveState(true, "фильтры")
+    table.clear(Seen)
     Dirty, DirtyAt = true, os.clock()
     RefreshUI()
 end
@@ -633,7 +513,12 @@ end
 local function SetItemEnabled(rule, name, enabled)
     local d = RT.disabledItem[rule]
     if enabled then
-        if d then d[name] = nil end
+        if d then
+            d[name] = nil
+            if next(d) == nil then
+                RT.disabledItem[rule] = nil
+            end
+        end
     else
         if not d then
             d = {}
@@ -660,7 +545,7 @@ end
 local function ApplyOptimization(enable)
     OptimizedEnabled = enable
     State.optimized = enable
-    SaveState(false, "оптимизация")
+    SaveState(true, "оптимизация")
     pcall(function()
         if type(RunService.Set3dRenderingEnabled) == "function" then
             RunService:Set3dRenderingEnabled(not enable)
@@ -698,7 +583,6 @@ local function ApplyOptimization(enable)
     RefreshUI()
 end
 
--- queue_on_teleport: скрипт сам ставит себя в очередь на следующий сервер
 local function GetQueueFn()
     if type(queue_on_teleport) == "function" then return queue_on_teleport end
     if type(syn) == "table" and type(syn.queue_on_teleport) == "function" then return syn.queue_on_teleport end
@@ -713,26 +597,12 @@ local function GetScriptUrl()
     return nil
 end
 
-local QueueWarned = false
 local function QueueSelf()
     if not Alive or env.SNIPER_RUN_ID ~= RunId then return end
     local q, url = GetQueueFn(), GetScriptUrl()
-    if not q or not url then
-        if not QueueWarned then
-            QueueWarned = true
-            if not q then
-                swarn("queue_on_teleport недоступен в этом инжекторе — автозапуск после телепорта выключен")
-            else
-                swarn("SCRIPT_URL не задан — автозапуск после телепорта выключен")
-            end
-        end
-        return
-    end
+    if not q or not url then return end
     local jobKey = (game.JobId ~= "" and game.JobId) or "local"
-    if env.SNIPER_QUEUED_FOR == jobKey then return end   -- с этого сервера уже ставили в очередь
-    -- Уникальная метка пейлоада: если инжектор хранит очередь и проигрывает её повторно,
-    -- пейлоад исполнится только один раз. Если скрипт уже запущен на этом сервере
-    -- (например, автоисполнением инжектора), пейлоад тоже ничего не делает.
+    if env.SNIPER_QUEUED_FOR == jobKey then return end
     local tag = jobKey .. "@" .. tostring(os.time()) .. "#" .. tostring(RunId)
     local payload = string.format([[
 local okEnv, g = pcall(getgenv)
@@ -747,19 +617,20 @@ pcall(function() loadstring(game:HttpGet(%q))() end)
     local ok = pcall(q, payload)
     if ok then
         env.SNIPER_QUEUED_FOR = jobKey
-        slog("Автозапуск поставлен в очередь (queue_on_teleport), метка " .. tag)
     end
 end
 
 local function AutostartInfo()
-    if not GetQueueFn() then return "Автозапуск: queue_on_teleport недоступен" end
-    if not GetScriptUrl() then return "Автозапуск: задай SCRIPT_URL в начале скрипта" end
+    local url = GetScriptUrl()
+    if not url then
+        return "Автозапуск: локальный режим (SCRIPT_URL не задан)"
+    end
+    if not GetQueueFn() then
+        return "Автозапуск: недоступен в инжекторе"
+    end
     return "Автозапуск после телепорта: активен"
 end
 
--- ---- Единая точка телепорта ----
--- Не даёт нескольким механизмам (хоп, реконнект, повтор после ошибки, вход в плазу)
--- одновременно дёргать TeleportService, и не позволяет "мёртвому" экземпляру телепортировать.
 function Net.Current()
     return Alive and env.SNIPER_RUN_ID == RunId
 end
@@ -770,14 +641,10 @@ end
 
 function Net.Go(jobId, why)
     if not Net.Current() then return false end
-    if Net.IsTeleporting() then
-        if DEBUG then slog("Телепорт уже выполняется, пропускаю запрос:", tostring(why)) end
-        return false
-    end
+    if Net.IsTeleporting() then return false end
     Net.TpAt = os.clock()
     SaveState(true, "перед телепортом")
     QueueSelf()
-    slog("Телепорт (" .. tostring(why or "?") .. "):", jobId and ("сервер " .. tostring(jobId)) or "новый сервер Trading Plaza")
     local ok, err = pcall(function()
         if jobId then
             TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, jobId, LocalPlayer)
@@ -792,20 +659,19 @@ function Net.Go(jobId, why)
     return ok
 end
 
--- Автореконнект: ошибки клиента, окно ErrorPrompt, провал телепорта (с повторами)
 local function StartReconnectLoop(reason)
-    if ReconnectLoopStarted or not Alive then return end
+    if ReconnectLoopStarted or not Alive or not AutoReconnectEnabled then return end
     ReconnectLoopStarted = true
     swarn("Автореконнект:", reason or "?")
     task.spawn(function()
         local attempt = 0
-        while Net.Current() and AutoReconnectEnabled and attempt < 40 do
+        while Net.Current() and AutoReconnectEnabled and attempt < 20 do
             if not Net.IsTeleporting() then
                 attempt = attempt + 1
                 SetStatus(string.format("Связь пропала — реконнект #%d...", attempt))
                 Net.Go(nil, "реконнект")
             end
-            task.wait(math.min(4 * (1.4 ^ math.max(attempt - 1, 0)), 30))
+            task.wait(math.min(5 * (1.35 ^ math.max(attempt - 1, 0)), 30))
             local okMsg, msg = pcall(function() return GuiService:GetErrorMessage() end)
             if okMsg and (msg == nil or msg == "") and attempt >= 2 then
                 break
@@ -816,31 +682,15 @@ local function StartReconnectLoop(reason)
     end)
 end
 
--- Ошибка клиента/ErrorPrompt: во время собственного телепорта (или сразу после его
--- провала) это не обрыв связи — реконнект не запускаем, а проверяем позже.
 function Net.OnClientError(src)
     if not AutoReconnectEnabled or not Alive then return end
-    if Net.IsTeleporting() or os.clock() - Net.FailAt < 10 then
-        slog("Автореконнект: игнорирую " .. tostring(src) .. " во время телепорта")
-        if Net.ErrCheck then return end
-        Net.ErrCheck = true
-        task.delay(20, function()
-            Net.ErrCheck = false
-            if not Net.Current() or not AutoReconnectEnabled then return end
-            local ok, m = pcall(function() return GuiService:GetErrorMessage() end)
-            if ok and m and m ~= "" and not Net.IsTeleporting() then
-                StartReconnectLoop(tostring(src) .. " (после паузы)")
-            end
-        end)
-        return
-    end
+    if Net.IsTeleporting() or os.clock() - Net.FailAt < 10 then return end
     StartReconnectLoop(src)
 end
 
 pcall(function()
     Track(GuiService.ErrorMessageChanged:Connect(function(msg)
         if msg and msg ~= "" then
-            swarn("Ошибка клиента:", msg)
             Net.OnClientError("ErrorMessage")
         end
     end))
@@ -867,22 +717,15 @@ pcall(function()
         Net.TpAt = -1000
         Net.FailAt = os.clock()
         Net.Fails = Net.Fails + 1
-        local n = Net.Fails
         swarn("TeleportInitFailed:", tostring(result), tostring(errMsg))
-        if not AutoReconnectEnabled then return end
+        if not AutoReconnectEnabled or Net.Fails > 3 then return end
         if Net.RetryPending then return end
         Net.RetryPending = true
         task.spawn(function()
-            local delay = math.min(2 * n, 15)
-            SetStatus(string.format("Ошибка телепорта (#%d), повтор через %dс", n, delay))
-            task.wait(delay)
+            task.wait(5)
             Net.RetryPending = false
             if not Net.Current() or not AutoReconnectEnabled or Net.IsTeleporting() then return end
-            if n <= 2 and HopServer then
-                HopServer()
-            else
-                Net.Go(nil, "повтор после ошибки телепорта")
-            end
+            Net.Go(nil, "повтор после ошибки телепорта")
         end)
     end))
 end)
@@ -972,16 +815,12 @@ local function Dot(parent, color, x, y, s)
     return d
 end
 
--- ---- координаты курсора / клики / перетаскивание (с учётом GuiInset) ----
 local function GetInset()
     local ok, tl = pcall(function() return (GuiService:GetGuiInset()) end)
     if ok and typeof(tl) == "Vector2" then return tl end
     return Vector2.new(0, 0)
 end
 
--- Позиция курсора/пальца в системе координат нашего ScreenGui.
--- GetMouseLocation даёт координаты экрана С учётом верхней панели; InputObject.Position
--- у касаний — БЕЗ неё. Если ScreenGui не игнорирует инсет, вычитаем его.
 local function PointerPos(input)
     local pos
     if input and input.UserInputType == Enum.UserInputType.Touch then
@@ -1023,24 +862,28 @@ end
 
 local Clickables = {}
 local LastFire = setmetatable({}, {__mode = "k"})
+local ExpandGuardUntil = 0
 
 local function Fire(obj, fn)
     local now = os.clock()
-    if LastFire[obj] and now - LastFire[obj] < 0.25 then return end   -- защита от двойного срабатывания
+    if LastFire[obj] and now - LastFire[obj] < 0.25 then return end
     LastFire[obj] = now
     local ok, err = pcall(fn)
     if not ok then swarn("UI:", err) end
 end
 
-local function RegisterClick(obj, fn)
+local function RegisterClick(obj, fn, opts)
     obj.Active = true
-    table.insert(Clickables, {obj = obj, fn = fn})
+    table.insert(Clickables, {obj = obj, fn = fn, opts = opts})
     pcall(function()
-        Track(obj.Activated:Connect(function() Fire(obj, fn) end))
+        Track(obj.MouseButton1Click:Connect(function()
+            if opts and opts.ignoreDuringExpand and os.clock() < ExpandGuardUntil then return end
+            Fire(obj, fn)
+        end))
     end)
 end
 
-local function Button(parent, text, props, onClick)
+local function Button(parent, text, props, onClick, opts)
     local b = New("TextButton", {
         AutoButtonColor = false, Text = text, Font = Enum.Font.GothamBold, TextSize = 12,
         TextColor3 = Theme.text, BackgroundColor3 = Theme.card2, BorderSizePixel = 0,
@@ -1050,11 +893,11 @@ local function Button(parent, text, props, onClick)
         for k, v in pairs(props) do b[k] = v end
     end
     Round(b, 7)
-    RegisterClick(b, onClick)
+    RegisterClick(b, onClick, opts)
     return b
 end
 
-local function MakeToggle(parent, getState, setState)
+local function MakeToggle(parent, getState, setState, opts)
     local b = New("TextButton", {
         Text = "", AutoButtonColor = false, Size = UDim2.fromOffset(36, 20),
         BackgroundColor3 = Theme.off, BorderSizePixel = 0, Selectable = false
@@ -1073,7 +916,7 @@ local function MakeToggle(parent, getState, setState)
     RegisterClick(b, function()
         setState(not getState())
         Paint()
-    end)
+    end, opts)
     Paint()
     return b, Paint
 end
@@ -1180,7 +1023,6 @@ local function SelectTab(name)
     RefreshUI()
 end
 
--- иконки для боковой панели (рисуются фреймами)
 local function IconCrosshair(p)
     local ring = New("Frame", {
         Size = UDim2.fromOffset(18, 18), Position = UDim2.fromOffset(17, 5),
@@ -1247,7 +1089,6 @@ local function BuildHomePage(page, controls)
     local colR = New("Frame", {Position = UDim2.new(0.5, 4, 0, 0), Size = UDim2.new(0.5, -4, 1, 0), BackgroundTransparency = 1}, page)
     New("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 8)}, colR)
 
-    -- Управление
     local ctl = Card(colL, "УПРАВЛЕНИЕ")
     local _, paintOpt = ToggleRow(ctl, "Оптимизация (без 3D)",
         function() return OptimizedEnabled end,
@@ -1257,7 +1098,7 @@ local function BuildHomePage(page, controls)
         function(v)
             AutoReconnectEnabled = v
             State.autoReconnect = v
-            SaveState(false, "автореконнект")
+            SaveState(true, "автореконнект")
             RefreshUI()
         end)
     local resetArmedAt = -100
@@ -1270,7 +1111,6 @@ local function BuildHomePage(page, controls)
             State.history = {}
             ClearHistoryRows()
             Stats.LastText = "Покупок пока нет"
-            slog("Статистика и история сброшены вручную")
             SaveState(true, "сброс статистики")
         else
             resetArmedAt = os.clock()
@@ -1280,7 +1120,6 @@ local function BuildHomePage(page, controls)
     controls.isResetArmed = function() return os.clock() - resetArmedAt < 3 end
     controls.paintOpt, controls.paintRecon = paintOpt, paintRecon
 
-    -- Статус
     local st = Card(colL, "СТАТУС")
     controls.status = Label(st, "", 12, Theme.accent, Enum.Font.GothamBold, {
         Size = UDim2.new(1, 0, 0, 32), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top,
@@ -1290,7 +1129,6 @@ local function BuildHomePage(page, controls)
     controls.servers = InfoRow(st, "Серверов")
     controls.time = InfoRow(st, "Время сессии")
 
-    -- Сводка
     local sum = Card(colR, "СВОДКА ЗА СЕССИЮ")
     controls.bought = InfoRow(sum, "Куплено")
     controls.spent = InfoRow(sum, "Потрачено")
@@ -1298,7 +1136,6 @@ local function BuildHomePage(page, controls)
     controls.profit = InfoRow(sum, "Профит")
     controls.perHour = InfoRow(sum, "Профит / час")
 
-    -- Последняя покупка
     local last = Card(colR, "ПОСЛЕДНЯЯ ПОКУПКА")
     controls.last = Label(last, "", 12, Theme.text, Enum.Font.Gotham, {
         Size = UDim2.new(1, 0, 0, 30), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top,
@@ -1311,7 +1148,6 @@ local function BuildHomePage(page, controls)
 end
 
 local function BuildFiltersPage(page)
-    -- заголовки колонок (выровнены по строкам правил)
     local header = New("Frame", {Size = UDim2.new(1, 0, 0, 18), BackgroundTransparency = 1}, page)
     Label(header, "ПРАВИЛО  (вкл/выкл, предметы внутри)", 9, Theme.muted, Enum.Font.GothamBold, {
         Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -250, 1, 0)
@@ -1381,7 +1217,7 @@ local function BuildFiltersPage(page)
         catToggle.AnchorPoint = Vector2.new(1, 0.5)
         catToggle.Position = UDim2.new(1, 0, 0.5, 0)
 
-        for idx, rule in ipairs(rules) do
+        for _, rule in ipairs(rules) do
             local row = New("Frame", {
                 Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, LayoutOrder = NextOrder(card)
             }, card)
@@ -1414,7 +1250,6 @@ local function BuildFiltersPage(page)
             ruleToggle.Position = UDim2.new(0, 0, 0.5, 0)
             PaintTitle()
 
-            -- MaxPrice
             local maxBox = MakeBox(row, tostring(rule.MaxPrice or ""), 62, 84)
             maxBox.FocusLost:Connect(function()
                 local val, clean = ParseMaxPrice(maxBox.Text)
@@ -1432,7 +1267,6 @@ local function BuildFiltersPage(page)
                 OnFiltersChanged()
             end)
 
-            -- PercentOffRap
             local pctBox = MakeBox(row, tostring(rule.PercentOffRap or ""), 50, 28)
             pctBox.FocusLost:Connect(function()
                 local n, ok = ParsePct(pctBox.Text)
@@ -1451,34 +1285,36 @@ local function BuildFiltersPage(page)
                 OnFiltersChanged()
             end)
 
-            -- раскрытие списка предметов правила
             local expanded, built = false, false
             local function BuildItems()
-                for i, name in ipairs(rule) do
+                for i, itemName in ipairs(rule) do
+                    local capturedName = itemName
                     local irow = New("Frame", {
                         Size = UDim2.new(1, 0, 0, 24), BackgroundTransparency = 1, LayoutOrder = i
                     }, items)
-                    local ilabel = Label(irow, tostring(name), 11, Theme.text, Enum.Font.Gotham, {
+                    local ilabel = Label(irow, tostring(capturedName), 11, Theme.text, Enum.Font.Gotham, {
                         Size = UDim2.new(1, -46, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd
                     })
                     local function PaintItem()
                         local d = RT.disabledItem[rule]
-                        local off = d and d[name]
+                        local off = d and d[capturedName]
                         ilabel.TextColor3 = off and Theme.muted or Theme.text
                     end
-                    local itg = MakeToggle(irow,
+                    local itg, paintItg = MakeToggle(irow,
                         function()
                             local d = RT.disabledItem[rule]
-                            return not (d and d[name])
+                            return not (d and d[capturedName])
                         end,
                         function(v)
-                            SetItemEnabled(rule, name, v)
+                            SetItemEnabled(rule, capturedName, v)
                             PaintItem()
                             OnFiltersChanged()
-                        end)
+                        end,
+                        {ignoreDuringExpand = true})
                     itg.AnchorPoint = Vector2.new(1, 0.5)
                     itg.Position = UDim2.new(1, 0, 0.5, 0)
                     PaintItem()
+                    paintItg()
                 end
             end
 
@@ -1487,6 +1323,7 @@ local function BuildFiltersPage(page)
                 Size = UDim2.fromOffset(22, 22), AnchorPoint = Vector2.new(1, 0.5),
                 Position = UDim2.new(1, 0, 0.5, 0), TextSize = 13
             }, function()
+                ExpandGuardUntil = os.clock() + 0.3
                 expanded = not expanded
                 if expanded and not built then
                     built = true
@@ -1595,7 +1432,6 @@ local function BuildHUD()
     Round(Window, 14)
     Stroke(Window, Color3.fromRGB(70, 92, 140), 1, 0.35)
 
-    -- ---------- шапка ----------
     TitleBar = New("Frame", {
         Name = "TitleBar", Size = UDim2.new(1, 0, 0, HEADER_H), BackgroundColor3 = Theme.bg,
         BorderSizePixel = 0, Active = true, ZIndex = 12
@@ -1628,12 +1464,11 @@ local function BuildHUD()
         Position = UDim2.new(1, -96, 0.5, 0), TextSize = 16, ZIndex = 14
     }, function() SetMinimized(not Minimized) end)
 
-    local divider = New("Frame", {
+    New("Frame", {
         Size = UDim2.new(1, -28, 0, 1), Position = UDim2.new(0, 14, 0, HEADER_H),
         BackgroundColor3 = Theme.stroke, BorderSizePixel = 0, ZIndex = 12
     }, Window)
 
-    -- ---------- тело ----------
     BodyFrame = New("Frame", {
         Name = "Body", Position = UDim2.fromOffset(0, HEADER_H + 1), Size = UDim2.new(1, 0, 1, -(HEADER_H + 1)),
         BackgroundTransparency = 1, ZIndex = 11
@@ -1664,7 +1499,7 @@ local function BuildHUD()
         RegisterClick(btn, function() SelectTab(t.name) end)
     end
 
-    local sideLine = New("Frame", {
+    New("Frame", {
         Size = UDim2.new(0, 1, 1, -FOOTER_H - 10), Position = UDim2.fromOffset(SIDE_W, 0),
         BackgroundColor3 = Theme.stroke, BorderSizePixel = 0
     }, BodyFrame)
@@ -1685,21 +1520,18 @@ local function BuildHUD()
     BuildFiltersPage(Pages["Фильтры"])
     local histHeader = BuildHistoryPage(Pages["История"])
 
-    -- восстановление истории покупок из сохранённого состояния
     local n = #State.history
     HistSeq = 0
     for i = math.max(1, n - HISTORY_ROWS + 1), n do
         HistSeq = HistSeq + 1
-        local okRow, errRow = pcall(AddHistoryRow, State.history[i], HistSeq)
-        if not okRow then swarn("Не удалось отрисовать запись истории #" .. i .. ":", tostring(errRow)) end
+        pcall(AddHistoryRow, State.history[i], HistSeq)
     end
     if n > 0 then
         local e = State.history[n]
         Stats.LastText = string.format("%s x%d", tostring(e.n), math.floor(tonumber(e.q) or 1))
     end
 
-    -- ---------- подвал ----------
-    local footLine = New("Frame", {
+    New("Frame", {
         Size = UDim2.new(1, -28, 0, 1), Position = UDim2.new(0, 14, 1, -FOOTER_H),
         BackgroundColor3 = Theme.stroke, BorderSizePixel = 0
     }, BodyFrame)
@@ -1716,7 +1548,6 @@ local function BuildHUD()
         TextXAlignment = Enum.TextXAlignment.Right
     })
 
-    -- ---------- обновление данных ----------
     RefreshUI = function()
         if not Alive or not gui.Parent then return end
         pcall(function()
@@ -1758,7 +1589,6 @@ local function BuildHUD()
         end)
     end
 
-    -- ---------- ввод: клики-фолбэк, перетаскивание, горячая клавиша ----------
     Track(TitleBar.InputBegan:Connect(function(input)
         local t = input.UserInputType
         if t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch then
@@ -1783,6 +1613,9 @@ local function BuildHUD()
             if not c.obj.Parent then
                 table.remove(Clickables, i)
             elseif HitTarget(c.obj, pos) then
+                if c.opts and c.opts.ignoreDuringExpand and os.clock() < ExpandGuardUntil then
+                    return
+                end
                 Fire(c.obj, c.fn)
                 return
             end
@@ -1826,40 +1659,27 @@ task.spawn(function()
     if not ok then swarn("Ошибка построения интерфейса:", tostring(err)) end
 end)
 
--- состояние оптимизации переживает смену сервера
 if OptimizedEnabled then
     task.defer(function()
         ApplyOptimization(true)
     end)
 end
 
--- Защита от петли запуска: при "шторме" перезапусков ничего не телепортируем и не ставим в очередь
-if Net.Storm then
-    SetStatus("Защита от петли запуска: пауза 30с...")
-    task.wait(30)
-    if not Net.Current() then return end
-    slog("Пауза защиты от петли завершена, продолжаю работу")
-end
-
-QueueSelf()
-
 -- ============================================================================
 -- ВХОД В TRADING PLAZA
 -- ============================================================================
 if game.PlaceId ~= PLAZA_PLACE_ID then
     SetStatus("Телепорт в Trading Plaza...")
-    slog("Не в Trading Plaza (PlaceId:", tostring(game.PlaceId) .. "), телепортирую...")
     task.spawn(function()
         local tries = 0
         while Net.Current() and game.PlaceId ~= PLAZA_PLACE_ID do
             if not Net.IsTeleporting() then
                 tries = tries + 1
-                if tries > 40 then
-                    swarn("Не удалось попасть в Trading Plaza за 40 попыток — остановлено")
-                    SetStatus("Не удалось попасть в Trading Plaza")
+                if tries > 15 then
+                    SetStatus("Лимит попыток телепорта в Plaza")
                     break
                 end
-                SetStatus(string.format("Телепорт в Trading Plaza (попытка %d)...", tries))
+                SetStatus(string.format("Телепорт в Trading Plaza (%d/15)...", tries))
                 Net.Go(nil, "вход в Trading Plaza")
             end
             task.wait(8)
@@ -1878,17 +1698,12 @@ end
 if not Net.Current() then return end
 
 local HttpRequest = (syn and syn.request) or http_request or request or (http and http.request)
-
 local getUpvals = (type(getupvalues) == "function" and getupvalues)
     or (debug and type(debug.getupvalues) == "function" and debug.getupvalues)
     or nil
 
--- require в pcall: раньше любая ошибка здесь молча убивала скрипт на статусе "Запуск..."
 function Net.Require(inst, label)
-    if not inst then
-        swarn("Модуль не найден:", label)
-        return nil
-    end
+    if not inst then return nil end
     local ok, res = pcall(require, inst)
     if ok then return res end
     swarn("Ошибка require", label .. ":", tostring(res))
@@ -1907,24 +1722,11 @@ local Network = ReplicatedStorage:WaitForChild("Network", 20)
 local PurchaseThing = Network and Network:WaitForChild("Booths_RequestPurchase", 20)
 
 if not BoothCmds or not Currency or not Network or not PurchaseThing then
-    SetStatus("Ошибка загрузки модулей")
-    swarn(string.format("Не загрузились модули/ремоуты: BoothCmds=%s Currency=%s Network=%s Purchase=%s",
-        tostring(BoothCmds ~= nil), tostring(Currency ~= nil), tostring(Network ~= nil), tostring(PurchaseThing ~= nil)))
-    env.SNIPER_BOOT_FAILS = (tonumber(env.SNIPER_BOOT_FAILS) or 0) + 1
-    if env.SNIPER_BOOT_FAILS <= 3 and Net.Current() then
-        SetStatus(string.format("Ошибка загрузки модулей — новый сервер (попытка %d/3)", env.SNIPER_BOOT_FAILS))
-        task.wait(5)
-        Net.Go(nil, "ошибка загрузки модулей")
-    else
-        SetStatus("Ошибка загрузки модулей (см. консоль F9)")
-        swarn("Лимит автоматических перезапусков при ошибке загрузки исчерпан — останавливаюсь, чтобы не зациклиться")
-    end
+    SetStatus("Ошибка загрузки модулей (см. F9)")
     return
 end
-env.SNIPER_BOOT_FAILS = 0
 
 do
-    -- баланс может быть недоступен, пока не прогрузится сейв: пробуем несколько секунд, без падения
     local ok, v = false, nil
     for _ = 1, 20 do
         ok, v = pcall(Currency.Get, "Diamonds")
@@ -1933,11 +1735,8 @@ do
     end
     if ok and type(v) == "number" then
         DiamondCount = v
-    else
-        swarn("Не удалось прочитать баланс гемов:", tostring(v), "— обновится фоновым циклом")
     end
 end
-slog("Баланс гемов:", DiamondCount)
 RefreshUI()
 
 local function SendWebhook(DisplayName, Quantity, Spent, Rap, Icon)
@@ -2017,7 +1816,6 @@ local function GetItemRap(itemObj, className, itemId, data)
     return 0
 end
 
--- запись покупки: статистика + история (в getgenv и файл) + строка в окне
 local function RecordPurchase(name, qty, price, rap, cls)
     qty = math.max(1, math.floor(tonumber(qty) or 1))
     local S = State.stats
@@ -2065,8 +1863,6 @@ local function Purchase(UserId, ListingUid, Quantity, DisplayName, Rap, ItemPric
         return PurchaseThing:InvokeServer(unpack(args))
     end)
 
-    slog("Ответ PurchaseThing:", DisplayName, "Success=", tostring(Success), "Result=", tostring(Result))
-
     if Success and Result then
         slog("КУПЛЕНО:", DisplayName, "x" .. Quantity, "за", Suffix(ItemPrice * Quantity))
         RecordPurchase(DisplayName, Quantity, ItemPrice, Rap, className)
@@ -2077,7 +1873,6 @@ local function Purchase(UserId, ListingUid, Quantity, DisplayName, Rap, ItemPric
     end
 end
 
--- Первое совпадение сверху вниз; выключенные категории/правила/предметы пропускаются
 local function ConfigHelper(i, name, itemObj, className)
     if type(i) ~= "table" then return nil end
     if RT.disabledCat[className] then return nil end
@@ -2143,9 +1938,6 @@ local function TeleportToBooth(UserId)
     return false
 end
 
--- ============================================================================
--- ПОИСК ЛАВОК
--- ============================================================================
 local function IsBoothData(t)
     if type(t) ~= "table" or type(rawget(t, "Listings")) ~= "table" then return false end
     return rawget(t, "Player") ~= nil or type(rawget(t, "PlayerID")) == "number"
@@ -2253,8 +2045,6 @@ local function HandleListing(UserId, Uid, v, key)
     local cost = rawget(v, "DiamondCost")
     if type(cost) ~= "number" or cost <= 0 then return end
 
-    -- Лот пока не по карману: не помечаем как "оценённый", чтобы после обновления
-    -- баланса он был оценён заново (раньше он терялся до конца визита на сервер).
     if cost > DiamondCount then
         Seen[key] = nil
         return
@@ -2293,12 +2083,7 @@ local function HandleListing(UserId, Uid, v, key)
     if Quantity <= 0 then return end
 
     local Icon = (type(itemObj) == "table" and type(itemObj.GetIcon) == "function" and itemObj:GetIcon()) or ""
-    slog("Кандидат:", DisplayName, "x" .. Quantity, "Цена:", cost, "RAP:", rap)
-
-    if not TeleportToBooth(UserId) then
-        swarn("Не нашёл модель лавки для UserId:", UserId)
-        return
-    end
+    if not TeleportToBooth(UserId) then return end
     task.wait(0.2)
 
     local ready = rawget(v, "ReadyTimestamp")
@@ -2362,9 +2147,6 @@ local function Dump(v, depth, maxKeys)
     return "{" .. table.concat(parts, ", ") .. "}"
 end
 
--- ============================================================================
--- СМЕНА СЕРВЕРА
--- ============================================================================
 local function FetchUrl(url)
     if HttpRequest then
         local ok, resp = pcall(function()
@@ -2436,11 +2218,7 @@ local function HopServerInner()
         if #freshGood >= 6 then break end
     end
 
-    -- за время HTTP-запросов этот экземпляр могли остановить (новый запуск) — тогда не телепортируем
-    if not Net.Current() then
-        slog("Хоп отменён: экземпляр #" .. RunId .. " уже не актуален")
-        return
-    end
+    if not Net.Current() then return end
 
     table.sort(freshGood, function(a, b)
         if a.playing == b.playing then return a.free > b.free end
@@ -2452,7 +2230,6 @@ local function HopServerInner()
         pool = freshAny
     end
     if #pool == 0 then
-        slog("Все найденные серверы уже посещались — сбрасываю историю серверов")
         table.clear(visited)
         pool = fallbackGood
     end
@@ -2462,33 +2239,23 @@ local function HopServerInner()
         local chosen = pool[idx]
         visited[chosen.id] = os.clock()
         SetStatus(string.format("Хоп (%d игроков)...", chosen.playing))
-        slog("Прыгаю на новый сервер:", chosen.id, "онлайн:", chosen.playing)
         Net.Go(chosen.id, "хоп")
     else
         SetStatus("Обычный телепорт...")
-        slog("Список серверов пуст — стандартный телепорт...")
-        Net.Go(nil, "хоп (список серверов пуст)")
+        Net.Go(nil, "хоп")
     end
 end
 
 local HopBusy = false
 HopServer = function()
-    if HopBusy or not Net.Current() then return end
-    if Net.IsTeleporting() then
-        slog("Хоп пропущен: телепорт уже выполняется")
-        return
-    end
+    if HopBusy or not Net.Current() or Net.IsTeleporting() then return end
     HopBusy = true
     local ok, err = pcall(HopServerInner)
     HopBusy = false
     if not ok then swarn("Ошибка хопа:", err) end
 end
 
--- ============================================================================
--- ЖИВАЯ ПОДПИСКА НА Booths_Broadcast + ФОНОВЫЙ СКАНЕР
--- ============================================================================
 local DebugShown = 0
-
 local Broadcast = Network:FindFirstChild("Booths_Broadcast")
 if Broadcast and Broadcast:IsA("RemoteEvent") then
     Track(Broadcast.OnClientEvent:Connect(function(...)
@@ -2504,7 +2271,6 @@ if Broadcast and Broadcast:IsA("RemoteEvent") then
             slog("Broadcast #" .. DebugShown .. ":", table.concat(out, " | "))
         end
     end))
-    slog("Подписка на Booths_Broadcast: OK")
 end
 
 task.spawn(function()
@@ -2520,7 +2286,6 @@ task.spawn(function()
     end
 end)
 
--- баланс + данные окна обновляются раз в секунду
 task.spawn(function()
     while Alive do
         if Currency and not Busy then
@@ -2550,19 +2315,15 @@ do
             for _ in next, l do totalListings = totalListings + 1 end
         end
     end
-    slog("Лавок найдено:", #BoothList, "| лотов:", totalListings)
     SetStatus(string.format("Лавок: %d | Лотов: %d | Хоп %ds", #BoothList, totalListings, STAY_SECONDS))
 end
-slog("Слушаю лавки " .. STAY_SECONDS .. " сек до смены сервера... (экземпляр #" .. RunId .. ", один рабочий цикл)")
 
 while Alive do
     task.wait(STAY_SECONDS)
     if not Alive then break end
     while Busy and Alive do task.wait(0.2) end
     if not Net.Current() then break end
-    if Net.IsTeleporting() then
-        slog("Хоп отложен: телепорт уже выполняется")
-    else
+    if not Net.IsTeleporting() then
         HopServer()
     end
     task.wait(5)
