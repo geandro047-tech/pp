@@ -1,4 +1,4 @@
-local SCRIPT_VERSION = "v3.4"
+local SCRIPT_VERSION = "v3.5"
 local DEBUG = false         -- false: чистые логи для долгой работы; true: подробный вывод событий
 local STAY_SECONDS = 30     -- сколько секунд ждать перед сменой сервера
 local AUTO_RECONNECT_DEFAULT = true
@@ -24,7 +24,7 @@ local function swarn(...)
     pcall(warn, msg)
 end
 
-slog("Запуск v3.4 для UserId:", LocalPlayer.UserId)
+slog("Запуск v3.5 для UserId:", LocalPlayer.UserId)
 
 getgenv().SNIPER_RUNNING = true
 getgenv().SNIPER_JOBID = game.JobId
@@ -79,14 +79,17 @@ local Config = {
     },
     ["Misc"] = {
         {"Customer Rarity Boost", "Customer Rarity Boost II", "Box Drops Boost", "Box Drops Boost II", "Booth Slot Voucher", MaxPrice = "5m", PercentOffRap = "99%"},
+        {"Crystal Key", MaxPrice = "10.5k", PercentOffRap = "15%"},
+        {"Crystal Key: Upper Half", "Crystal Key: Lower Half", MaxPrice = "500k", PercentOffRap = "15%"},
         {"Exclusive Ticket", MaxPrice = "18m", PercentOffRap = "15%"},
+        {"Fantasy Key", MaxPrice = "16k", PercentOffRap = "15%"},
+        {"Tech Key", MaxPrice = "500k", PercentOffRap = "15%"},
         {"MVP Key", MaxPrice = "1.2m", PercentOffRap = "10%"},
-        {"All Exclusives", MaxPrice = "20m", PercentOffRap = "20%"},
-        {"All", MaxPrice = "5m", PercentOffRap = "30%"}
+        {"Clan Ticket", MaxPrice = "20m", PercentOffRap = "15%"},
+        {"Mystery Ticket", MaxPrice = "100m", PercentOffRap = "15%"}
     },
     ["Potion"] = {
-        {"Customer Rarity Boost", "Customer Rarity Boost II", "Box Drops Boost", "Box Drops Boost II", "Booth Slot Voucher", MaxPrice = "2m", PercentOffRap = "99%"},
-        {"All", MaxPrice = "2m", PercentOffRap = "30%"}
+        {"Customer Rarity Boost", "Customer Rarity Boost II", "Box Drops Boost", "Box Drops Boost II", "Booth Slot Voucher", MaxPrice = "2m", PercentOffRap = "99%"}
     }
 }
 
@@ -793,9 +796,6 @@ local function HandleListing(UserId, Uid, v)
         or (type(data) == "table" and (rawget(data, "Category") or rawget(data, "Class")))
         or nil
     local className = NormalizeClass(rawClass)
-    if not className and cost <= 100000 then
-        className = "Misc"
-    end
 
     local maxCat = className and CategoryMaxPrice[className]
     if not maxCat or cost > DiamondCount or cost > maxCat then return end
