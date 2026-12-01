@@ -1,4 +1,4 @@
-local SCRIPT_VERSION = "v3.3"
+local SCRIPT_VERSION = "v3.4"
 local DEBUG = false         -- false: чистые логи для долгой работы; true: подробный вывод событий
 local STAY_SECONDS = 30     -- сколько секунд ждать перед сменой сервера
 local AUTO_RECONNECT_DEFAULT = true
@@ -24,7 +24,7 @@ local function swarn(...)
     pcall(warn, msg)
 end
 
-slog("Запуск v3.3 для UserId:", LocalPlayer.UserId)
+slog("Запуск v3.4 для UserId:", LocalPlayer.UserId)
 
 getgenv().SNIPER_RUNNING = true
 getgenv().SNIPER_JOBID = game.JobId
@@ -78,14 +78,14 @@ local Config = {
         {"All Exclusives", MaxPrice = "50m", PercentOffRap = "40%"}
     },
     ["Misc"] = {
-        {"Customer Rarity Boost", "Customer Rarity Boost II", "Box Drops Boost", "Box Drops Boost II", MaxPrice = "5m", PercentOffRap = "99%"},
+        {"Customer Rarity Boost", "Customer Rarity Boost II", "Box Drops Boost", "Box Drops Boost II", "Booth Slot Voucher", MaxPrice = "5m", PercentOffRap = "99%"},
         {"Exclusive Ticket", MaxPrice = "18m", PercentOffRap = "15%"},
         {"MVP Key", MaxPrice = "1.2m", PercentOffRap = "10%"},
         {"All Exclusives", MaxPrice = "20m", PercentOffRap = "20%"},
         {"All", MaxPrice = "5m", PercentOffRap = "30%"}
     },
     ["Potion"] = {
-        {"Customer Rarity Boost", "Customer Rarity Boost II", "Box Drops Boost", "Box Drops Boost II", MaxPrice = "2m", PercentOffRap = "99%"},
+        {"Customer Rarity Boost", "Customer Rarity Boost II", "Box Drops Boost", "Box Drops Boost II", "Booth Slot Voucher", MaxPrice = "2m", PercentOffRap = "99%"},
         {"All", MaxPrice = "2m", PercentOffRap = "30%"}
     }
 }
@@ -228,14 +228,6 @@ local function ApplyOptimization(enable)
     RefreshUI()
 end
 
-local function IsPointInGui(guiObj, pos)
-    if not guiObj or not guiObj.Visible then return false end
-    local absPos = guiObj.AbsolutePosition
-    local absSize = guiObj.AbsoluteSize
-    return pos.X >= absPos.X and pos.X <= (absPos.X + absSize.X)
-        and pos.Y >= absPos.Y and pos.Y <= (absPos.Y + absSize.Y)
-end
-
 local function BuildHUD()
     local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10)
     if not playerGui then return end
@@ -247,7 +239,8 @@ local function BuildHUD()
     gui.Name = "Ps99SniperHUD"
     gui.ResetOnSpawn = false
     gui.IgnoreGuiInset = true
-    gui.DisplayOrder = 2147483647
+    gui.DisplayOrder = 999999
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     gui.Parent = playerGui
 
     local frame = Instance.new("Frame")
@@ -258,7 +251,8 @@ local function BuildHUD()
     frame.BackgroundTransparency = 0.05
     frame.BorderSizePixel = 0
     frame.Active = true
-    frame.ZIndex = 100
+    frame.Selectable = false
+    frame.ZIndex = 10
     frame.Parent = gui
 
     local corner = Instance.new("UICorner")
@@ -270,17 +264,21 @@ local function BuildHUD()
     stroke.Thickness = 1
     stroke.Parent = frame
 
-    local title = Instance.new("TextLabel")
-    title.Size = UDim2.new(1, -16, 0, 24)
-    title.Position = UDim2.new(0, 8, 0, 6)
-    title.BackgroundTransparency = 1
-    title.Font = Enum.Font.GothamBold
-    title.TextSize = 13
-    title.TextXAlignment = Enum.TextXAlignment.Left
-    title.TextColor3 = Color3.fromRGB(240, 245, 255)
-    title.Text = "PS99 SNIPER " .. SCRIPT_VERSION
-    title.ZIndex = 101
-    title.Parent = frame
+    local dragBar = Instance.new("TextButton")
+    dragBar.Name = "DragBar"
+    dragBar.Size = UDim2.new(1, -16, 0, 24)
+    dragBar.Position = UDim2.new(0, 8, 0, 6)
+    dragBar.BackgroundTransparency = 1
+    dragBar.Font = Enum.Font.GothamBold
+    dragBar.TextSize = 13
+    dragBar.TextXAlignment = Enum.TextXAlignment.Left
+    dragBar.TextColor3 = Color3.fromRGB(240, 245, 255)
+    dragBar.Text = "PS99 SNIPER " .. SCRIPT_VERSION .. "  [тяни]"
+    dragBar.Active = true
+    dragBar.Selectable = false
+    dragBar.Modal = false
+    dragBar.ZIndex = 20
+    dragBar.Parent = frame
 
     local optBtn = Instance.new("TextButton")
     optBtn.Name = "OptButton"
@@ -291,9 +289,11 @@ local function BuildHUD()
     optBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
     optBtn.BackgroundColor3 = Color3.fromRGB(50, 62, 90)
     optBtn.BorderSizePixel = 0
-    optBtn.AutoButtonColor = false
+    optBtn.Active = true
+    optBtn.Selectable = false
+    optBtn.Modal = false
     optBtn.Text = "Оптимизация (без 3D): ВЫКЛ"
-    optBtn.ZIndex = 102
+    optBtn.ZIndex = 25
     optBtn.Parent = frame
 
     local optCorner = Instance.new("UICorner")
@@ -309,9 +309,11 @@ local function BuildHUD()
     reconBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
     reconBtn.BackgroundColor3 = Color3.fromRGB(36, 124, 76)
     reconBtn.BorderSizePixel = 0
-    reconBtn.AutoButtonColor = false
+    reconBtn.Active = true
+    reconBtn.Selectable = false
+    reconBtn.Modal = false
     reconBtn.Text = "Автореконнект: ВКЛ"
-    reconBtn.ZIndex = 102
+    reconBtn.ZIndex = 25
     reconBtn.Parent = frame
 
     local reconCorner = Instance.new("UICorner")
@@ -329,7 +331,7 @@ local function BuildHUD()
     statsLabel.TextYAlignment = Enum.TextTop
     statsLabel.TextColor3 = Color3.fromRGB(170, 230, 185)
     statsLabel.Text = "Куплено: 0 | Профит: +0.0%\nСтатус: запуск..."
-    statsLabel.ZIndex = 101
+    statsLabel.ZIndex = 15
     statsLabel.Parent = frame
 
     local listLabel = Instance.new("TextLabel")
@@ -345,7 +347,7 @@ local function BuildHUD()
     listLabel.TextYAlignment = Enum.TextTop
     listLabel.TextColor3 = Color3.fromRGB(215, 224, 242)
     listLabel.Text = "Покупок пока нет"
-    listLabel.ZIndex = 101
+    listLabel.ZIndex = 15
     listLabel.Parent = frame
 
     local listCorner = Instance.new("UICorner")
@@ -358,54 +360,47 @@ local function BuildHUD()
     listPad.PaddingRight = UDim.new(0, 6)
     listPad.Parent = listLabel
 
-    local lastClickAt = 0
-    local function ToggleOpt()
-        if os.clock() - lastClickAt < 0.2 then return end
-        lastClickAt = os.clock()
+    local lastOpt = 0
+    local lastRecon = 0
+
+    local function TriggerOpt()
+        if os.clock() - lastOpt < 0.25 then return end
+        lastOpt = os.clock()
         ApplyOptimization(not OptimizedEnabled)
     end
 
-    local function ToggleRecon()
-        if os.clock() - lastClickAt < 0.2 then return end
-        lastClickAt = os.clock()
+    local function TriggerRecon()
+        if os.clock() - lastRecon < 0.25 then return end
+        lastRecon = os.clock()
         AutoReconnectEnabled = not AutoReconnectEnabled
         RefreshUI()
     end
 
-    optBtn.MouseButton1Down:Connect(ToggleOpt)
-    reconBtn.MouseButton1Down:Connect(ToggleRecon)
+    optBtn.MouseButton1Click:Connect(TriggerOpt)
+    optBtn.MouseButton1Down:Connect(TriggerOpt)
+
+    reconBtn.MouseButton1Click:Connect(TriggerRecon)
+    reconBtn.MouseButton1Down:Connect(TriggerRecon)
 
     local dragging = false
-    local dragStart, startPos
+    local dragOffset = Vector2.zero
 
-    UserInputService.InputBegan:Connect(function(input)
-        if not gui.Parent then return end
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            local pos = input.Position
-            if IsPointInGui(optBtn, pos) then
-                ToggleOpt()
-                return
-            elseif IsPointInGui(reconBtn, pos) then
-                ToggleRecon()
-                return
-            elseif IsPointInGui(title, pos) then
-                dragging = true
-                dragStart = pos
-                startPos = frame.Position
-            end
-        end
-    end)
-
-    UserInputService.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            local delta = input.Position - dragStart
-            frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-        end
+    dragBar.MouseButton1Down:Connect(function()
+        dragging = true
+        local m = UserInputService:GetMouseLocation()
+        dragOffset = Vector2.new(m.X - frame.AbsolutePosition.X, m.Y - frame.AbsolutePosition.Y)
     end)
 
     UserInputService.InputEnded:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             dragging = false
+        end
+    end)
+
+    RunService.RenderStepped:Connect(function()
+        if dragging and gui.Parent then
+            local m = UserInputService:GetMouseLocation()
+            frame.Position = UDim2.new(0, m.X - dragOffset.X, 0, m.Y - dragOffset.Y)
         end
     end)
 
