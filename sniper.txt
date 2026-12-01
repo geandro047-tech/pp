@@ -1,129 +1,93 @@
 -- ============================================================================
--- PS99 SNIPER v3.9 (Distinct / Half-Full Servers + Persistent JobId Memory)
+-- PS99 SNIPER v4.14 Lite (v4.13 Lite + v3.8 Server Hop & Visited JobId Logic)
 -- ============================================================================
-local SCRIPT_VERSION = "v3.9"
-local DEBUG = false         -- false: чистые логи для долгой работы; true: подробный вывод событий
-local STAY_SECONDS = 30     -- сколько секунд ждать перед сменой сервера
-local AUTO_RECONNECT_DEFAULT = true
-
--- Настройки отбора полузабитых серверов
-local MIN_PLAYERS = 8
-local MAX_PLAYERS = 28
-local VISITED_TTL = 1500    -- через сколько сек (25 мин) разрешать повторный заход в старый JobId
-
--- Числовой UserId твоего аккаунта: скрипт будет работать только в этом окне,
--- а фарм-акки с другим UserId сразу выйдут без действий.
-local TARGET_USER_ID = 12094900053
+local SCRIPT_VERSION = "v4.14 Lite"
+local PLAZA_PLACE_ID = 15502339080
+local DEFAULT_HOP_SECONDS = 30
+local DEFAULT_AUTO_HOP = true
+local SCAN_INTERVAL = 1.2
+local MAX_HISTORY = 300
+local HISTORY_ROWS = 120
+local VISITED_TTL = 1500 -- 25 минут до повторного разрешения старого JobId
 
 local Players = game:GetService("Players")
-local LocalPlayer = Players.LocalPlayer or Players:GetPropertyChangedSignal("LocalPlayer"):Wait() and Players.LocalPlayer
-
-if TARGET_USER_ID and LocalPlayer.UserId ~= tonumber(TARGET_USER_ID) then
-    return
-end
-
-local function slog(...)
-    local msg = "[SNIPER " .. SCRIPT_VERSION .. "] " .. table.concat({...}, " ")
-    pcall(print, msg)
-end
-
-local function swarn(...)
-    local msg = "[SNIPER " .. SCRIPT_VERSION .. "] " .. table.concat({...}, " ")
-    pcall(warn, msg)
-end
-
-local function dlog(...)
-    if DEBUG then
-        slog(...)
-    end
-end
-
-if getgenv().SNIPER_BOOTING then
-    return
-end
-getgenv().SNIPER_BOOTING = true
-
-slog("Запуск " .. SCRIPT_VERSION .. " для UserId:", LocalPlayer.UserId, "PlaceId:", tostring(game.PlaceId), "JobId:", tostring(game.JobId))
-
 local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
-local GuiService = game:GetService("GuiService")
 local UserInputService = game:GetService("UserInputService")
 local Lighting = game:GetService("Lighting")
 local TeleportService = game:GetService("TeleportService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ReplicatedFirst = game:GetService("ReplicatedFirst")
+local CoreGui = game:GetService("CoreGui")
 
-local PLAZA_PLACE_ID = 15502339080
-local VisitedFile = "ps99_visited_jobs_" .. tostring(LocalPlayer.UserId) .. ".json"
-
-getgenv().SNIPER_RUNNING = true
-getgenv().SNIPER_JOBID = game.JobId
-getgenv().SNIPER_VERSION = SCRIPT_VERSION
-getgenv().SNIPER_VISITED_JOBS = getgenv().SNIPER_VISITED_JOBS or {}
-
-local function LoadVisitedJobs()
-    local map = getgenv().SNIPER_VISITED_JOBS
-    if type(isfile) == "function" and type(readfile) == "function" then
-        local okEx, ex = pcall(isfile, VisitedFile)
-        if okEx and ex then
-            local okR, txt = pcall(readfile, VisitedFile)
-            if okR and type(txt) == "string" and #txt > 0 then
-                local okD, dec = pcall(function() return HttpService:JSONDecode(txt) end)
-                if okD and type(dec) == "table" then
-                    for jid, ts in pairs(dec) do
-                        if type(jid) == "string" and jid ~= "" and type(ts) == "number" then
-                            if not map[jid] or map[jid] < ts then
-                                map[jid] = ts
-                            end
-                        end
-                    end
-                end
+-- Срезаем стандартный экран загрузки Roblox и лишний шум на входе
+pcall(function()
+    ReplicatedFirst:RemoveDefaultLoadingScreen()
+end)
+pcall(function()
+    local pg = (Players.LocalPlayer or Players:GetPropertyChangedSignal("LocalPlayer"):Wait()) and Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if pg then
+        for _, g in ipairs(pg:GetChildren()) do
+            local n = g.Name:lower()
+            if n:find("load") or n:find("teleport") or n:find("transition") then
+                g.Enabled = false
             end
         end
     end
-    getgenv().SNIPER_VISITED_JOBS = map
-    return map
+end)
+
+local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
+if not game:IsLoaded() then
+    game.Loaded:Wait()
 end
 
-local function SaveVisitedJobs()
-    if type(writefile) == "function" then
-        pcall(function()
-            writefile(VisitedFile, HttpService:JSONEncode(getgenv().SNIPER_VISITED_JOBS))
-        end)
+local env = getgenv()
+if type(env.SNIPER_LITE_STOP) == "function" then
+    pcall(env.SNIPER_LITE_STOP)
+end
+
+local Alive = true
+local Connections = {}
+local GuiRoot = nil
+local Teleporting = false
+local HopElapsed = 0
+local BusySince = 0
+local LastHopJobId = nil
+
+local function Track(conn)
+    if conn then
+        Connections[#Connections + 1] = conn
+    end
+    return conn
+end
+
+local function StopScript()
+    Alive = false
+    for _, c in ipairs(Connections) do
+        pcall(function() c:Disconnect() end)
+    end
+    Connections = {}
+    if GuiRoot then
+        pcall(function() GuiRoot:Destroy() end)
+        GuiRoot = nil
     end
 end
+env.SNIPER_LITE_STOP = StopScript
 
-local function MarkVisitedJob(jobId)
-    if type(jobId) ~= "string" or jobId == "" then return end
-    local now = os.clock()
-    local map = getgenv().SNIPER_VISITED_JOBS
-    map[jobId] = now
-    for k, ts in pairs(map) do
-        if type(ts) == "number" and (now - ts) > VISITED_TTL then
-            map[k] = nil
-        end
-    end
-    SaveVisitedJobs()
+local function slog(...)
+    pcall(print, "[SNIPER " .. SCRIPT_VERSION .. "] " .. table.concat({...}, " "))
 end
 
-local function IsRecentlyVisited(jobId)
-    if type(jobId) ~= "string" or jobId == "" then return true end
-    local ts = getgenv().SNIPER_VISITED_JOBS[jobId]
-    if type(ts) ~= "number" then return false end
-    return (os.clock() - ts) < VISITED_TTL
+local function swarn(...)
+    pcall(warn, "[SNIPER " .. SCRIPT_VERSION .. "] " .. table.concat({...}, " "))
 end
 
-LoadVisitedJobs()
-if type(game.JobId) == "string" and game.JobId ~= "" then
-    MarkVisitedJob(game.JobId)
-end
-
+-- ============================================================================
+-- НАСТРОЙКИ И ПРЕДМЕТЫ
+-- ============================================================================
 local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf"
 
--- Чёрный список: вписывай точные названия предметов через запятую
-local Blacklist = {
-    -- "Пример названия предмета",
-}
+local Blacklist = {}
 
 local function IsBlacklisted(name)
     for _, badName in ipairs(Blacklist) do
@@ -152,15 +116,15 @@ local Config = {
         "Exclusive Matryoshka Egg", "Exclusive Meme Egg", "Exclusive Midnight Egg", "Exclusive Neon Egg", "Exclusive Neon Twilight Egg", "Exclusive Nightmare Egg", "Exclusive Original Egg", "Exclusive Patchwork Egg", "Exclusive Sad Egg",
         "Exclusive Sketch Egg", "Exclusive Snow Globe Egg", "Exclusive Snowflake Egg", "Exclusive Soul Egg", "Exclusive Spirit Egg", "Exclusive SpongeBob Egg", "Exclusive Stargazing Egg", "Exclusive Super Coral Egg", "Exclusive Super Jelly Egg",
         "Exclusive Superhero Egg", "Exclusive Totem Egg", "Exclusive Treasure Egg", "Exclusive Valentine's Egg", "Exclusive Valkyrie Egg", "Exclusive Xmas Egg", "Exclusive Yin-Yang Egg", "Gargantuan Machine Grim Reaper Egg", "Grinch Egg", "Gym Egg",
-        "Huge Machine Angelus Egg", "Huge Machine Blurred Dominus Egg", "Huge Machine Butterfly Egg", "Huge Machine Kraken Egg", "Magma Unit Egg", "Valentine's Present", MaxPrice = "50m", PercentOffRap = "40%"}
+        "Huge Machine Angelus Egg", "Huge Machine Blurred Dominus Egg", "Huge Machine Butterfly Egg", "Huge Machine Kraken Egg", "Magma Unit Egg", "Valentine's Present", MaxPrice = "170m", PercentOffRap = "30%"}
     },
     ["Lootbox"] = {
         {"Hype Egg", "Hype Egg#2", "Hype Egg #3", "2026 New Year's Gift", "Adventurer's Lootbox", "Global Event Gift", "Halloween Lucky Block Gift", "Titanic Easter Gift", "Time Trial Gift", "2023 Titanic Christmas Present", "2024 Anniversary Gift", "2024 Gargantuan Christmas Present",
         "2024 New Year's Gift", "2025 New Year's Gift", "Adoption Gift", "Autumn Gift", "Basketball Gift", "Buff Gym Gift", "Candy Corn Gift", "Clan Gift", "Clan Gift #2", "Color Gift", "Cosmic Basketball Gift", "Dino Gift", "Doodle Gift",
         "Elemental Gift", "Evil Gift", "Ghostface Gift", "Glitched Gift", "Good Gift", "Good vs. Evil Gift", "Graffiti Gift", "Gym Gift", "Hellfire Gift", "Huge Easter Gift", "Jolly Gift", "Love Gift", "Lucky Gift", "Magma Tower Defense Gift",
         "Matrix Tower Defense Gift", "Meteor Gift", "Pet Games Gift", "Pumpkin Gift", "Rave Gift", "School Gift", "Slime Gift", "Snowflake Gift", "Spider Gift", "Summer Gift", "Sun Angelus Gift", "Tower Defense Gift", "Tropical Gift",
-        "Turkey Gift", "Wooden Gift", MaxPrice = "50m", PercentOffRap = "50%"},
-        {"All Exclusives", MaxPrice = "50m", PercentOffRap = "50%"}
+        "Turkey Gift", "Wooden Gift", MaxPrice = "100m", PercentOffRap = "25%"},
+        {"All Exclusives", MaxPrice = "100m", PercentOffRap = "30%"}
     },
     ["Ultimate"] = {
         {"All Exclusives", MaxPrice = "50m", PercentOffRap = "40%"}
@@ -199,504 +163,1112 @@ local function NormalizeClass(rawClass)
     return ClassAliases[rawClass] or rawClass
 end
 
-if not game:IsLoaded() then
-    game.Loaded:Wait()
+-- ============================================================================
+-- ФОРМАТЫ И ПАРСИНГ
+-- ============================================================================
+local Suffixes = {k = 1e3, m = 1e6, b = 1e9, t = 1e12}
+
+local function Suffix(v)
+    v = tonumber(v) or 0
+    if v >= 1e12 then local x = v/1e12 return x % 1 == 0 and ("%.0ft"):format(x) or ("%.1ft"):format(x)
+    elseif v >= 1e9 then local x = v/1e9 return x % 1 == 0 and ("%.0fb"):format(x) or ("%.1fb"):format(x)
+    elseif v >= 1e6 then local x = v/1e6 return x % 1 == 0 and ("%.0fm"):format(x) or ("%.1fm"):format(x)
+    elseif v >= 1e3 then local x = v/1e3 return x % 1 == 0 and ("%.0fk"):format(x) or ("%.1fk"):format(x)
+    else return tostring(math.floor(v)) end
 end
 
-local Stats = {
-    BoughtCount = 0,
-    TotalSpent = 0,
-    TotalRap = 0,
-    StatusText = "Запуск...",
-    LogLines = {}
-}
+local function SuffixSigned(n)
+    n = tonumber(n) or 0
+    if n < 0 then return "-" .. Suffix(-n) end
+    return Suffix(n)
+end
 
-local AutoReconnectEnabled = AUTO_RECONNECT_DEFAULT
-local ReconnectLoopStarted = false
-local HopInProgress = false
-local LastAttemptedJobId = nil
-local RefreshUI = function() end
+local function ParseMaxPrice(s)
+    local clean = tostring(s or ""):gsub("%s", ""):lower()
+    local num, suf = clean:match("^(%d+%.?%d*)([kmbt]?)$")
+    if not num then return nil, nil end
+    return tonumber(num) * (Suffixes[suf] or 1), clean
+end
 
-local HttpRequest = (syn and syn.request) or http_request or request or (http and http.request)
+local function ParsePct(s)
+    local clean = tostring(s or ""):gsub("[%s%%]", "")
+    if clean == "" then return nil, true end
+    local n = tonumber(clean)
+    if not n or n < 0 or n > 100 then return nil, false end
+    return n, true
+end
 
-local function HttpGetJson(url)
-    if type(HttpRequest) == "function" then
-        local ok, res = pcall(function()
-            return HttpRequest({
-                Url = url,
-                Method = "GET",
-                Headers = {["Accept"] = "application/json"}
-            })
-        end)
-        if ok and type(res) == "table" and type(res.Body) == "string" and #res.Body > 0 then
-            local okD, dec = pcall(function() return HttpService:JSONDecode(res.Body) end)
-            if okD and type(dec) == "table" then
-                return dec
+local function FormatPct(n)
+    if n % 1 == 0 then return string.format("%d%%", n) end
+    return tostring(n) .. "%"
+end
+
+-- ============================================================================
+-- СОХРАНЕНИЯ (JSON + getgenv) И ПАМЯТЬ СЕРВЕРОВ (JobId)
+-- ============================================================================
+local SavePath = "ps99_sniper_lite_" .. tostring(LocalPlayer.UserId) .. ".json"
+
+local function DefaultState()
+    return {
+        stats = {bought = 0, spent = 0, rap = 0, startedAt = os.time()},
+        history = {},
+        filters = {cats = {}, rules = {}, items = {}, ov = {}},
+        visitedJobs = {},
+        optimized = false,
+        autoHop = DEFAULT_AUTO_HOP,
+        hopInterval = DEFAULT_HOP_SECONDS,
+    }
+end
+
+local function LoadState()
+    local d = DefaultState()
+    local rawData = nil
+
+    if type(env.SNIPER_LITE_STATE) == "table" then
+        rawData = env.SNIPER_LITE_STATE
+    elseif type(isfile) == "function" and type(readfile) == "function" then
+        local okEx, ex = pcall(isfile, SavePath)
+        if okEx and ex then
+            local okR, txt = pcall(readfile, SavePath)
+            if okR and type(txt) == "string" and #txt > 0 then
+                local okJ, dec = pcall(function() return HttpService:JSONDecode(txt) end)
+                if okJ and type(dec) == "table" then
+                    rawData = dec
+                end
             end
         end
     end
-    local okG, raw = pcall(function() return game:HttpGet(url) end)
-    if okG and type(raw) == "string" and #raw > 0 then
-        local okD, dec = pcall(function() return HttpService:JSONDecode(raw) end)
-        if okD and type(dec) == "table" then
-            return dec
+
+    if type(rawData) ~= "table" then return d end
+    if type(rawData.stats) == "table" then
+        for k, v in pairs(d.stats) do
+            if type(rawData.stats[k]) == "number" then d.stats[k] = rawData.stats[k] end
         end
     end
-    return nil
-end
-
-local function PushLogLine(text)
-    table.insert(Stats.LogLines, 1, text)
-    while #Stats.LogLines > 6 do
-        table.remove(Stats.LogLines)
-    end
-    RefreshUI()
-end
-
-local function SetStatus(text)
-    Stats.StatusText = tostring(text)
-    RefreshUI()
-end
-
-local function FetchServerList(placeId, cursor)
-    local url = string.format(
-        "https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100&excludeFullGames=true",
-        placeId
-    )
-    if type(cursor) == "string" and cursor ~= "" then
-        url = url .. "&cursor=" .. HttpService:UrlEncode(cursor)
-    end
-    return HttpGetJson(url)
-end
-
-local function PickDistinctHalfFullServer(placeId)
-    local candidates = {}
-    local fallbackUnvisited = {}
-    local cursor = nil
-
-    for _ = 1, 4 do
-        local page = FetchServerList(placeId, cursor)
-        if not page or type(page.data) ~= "table" then
-            break
+    if type(rawData.history) == "table" then
+        for _, item in ipairs(rawData.history) do
+            if type(item) == "table" then
+                d.history[#d.history + 1] = item
+                if #d.history > MAX_HISTORY then table.remove(d.history, 1) end
+            end
         end
-        for _, srv in ipairs(page.data) do
-            local jid = srv and srv.id
-            local playing = tonumber(srv and srv.playing) or 0
-            local maxPlayers = tonumber(srv and srv.maxPlayers) or 50
-            if type(jid) == "string" and jid ~= "" and jid ~= game.JobId and playing > 0 and playing < maxPlayers then
-                if not IsRecentlyVisited(jid) then
-                    table.insert(fallbackUnvisited, {id = jid, playing = playing, maxPlayers = maxPlayers})
-                    local upper = math.min(MAX_PLAYERS, maxPlayers - 2)
-                    if playing >= MIN_PLAYERS and playing <= upper then
-                        table.insert(candidates, {id = jid, playing = playing, maxPlayers = maxPlayers})
+    end
+    if type(rawData.filters) == "table" then
+        for _, k in ipairs({"cats", "rules", "items", "ov"}) do
+            if type(rawData.filters[k]) == "table" then d.filters[k] = rawData.filters[k] end
+        end
+    end
+    if type(rawData.visitedJobs) == "table" then
+        for jid, ts in pairs(rawData.visitedJobs) do
+            if type(jid) == "string" and jid ~= "" and type(ts) == "number" then
+                d.visitedJobs[jid] = ts
+            end
+        end
+    end
+    if type(rawData.optimized) == "boolean" then
+        d.optimized = rawData.optimized
+    end
+    if type(rawData.autoHop) == "boolean" then
+        d.autoHop = rawData.autoHop
+    end
+    if type(rawData.hopInterval) == "number" and rawData.hopInterval >= 10 and rawData.hopInterval <= 3600 then
+        d.hopInterval = math.floor(rawData.hopInterval)
+    end
+    return d
+end
+
+local State = LoadState()
+env.SNIPER_LITE_STATE = State
+
+env.SNIPER_VISITED_JOBS = env.SNIPER_VISITED_JOBS or {}
+for jid, ts in pairs(State.visitedJobs) do
+    if type(jid) == "string" and jid ~= "" and type(ts) == "number" then
+        if not env.SNIPER_VISITED_JOBS[jid] or env.SNIPER_VISITED_JOBS[jid] < ts then
+            env.SNIPER_VISITED_JOBS[jid] = ts
+        end
+    end
+end
+
+local function SyncVisitedJobs()
+    local now = os.clock()
+    local gmap = env.SNIPER_VISITED_JOBS
+    local smap = State.visitedJobs
+    for jid, ts in pairs(gmap) do
+        if type(jid) ~= "string" or jid == "" or type(ts) ~= "number" or (now - ts) > VISITED_TTL then
+            gmap[jid] = nil
+        else
+            smap[jid] = ts
+        end
+    end
+    for jid, ts in pairs(smap) do
+        if gmap[jid] == nil and type(jid) == "string" and jid ~= "" and type(ts) == "number" and (now - ts) <= VISITED_TTL then
+            gmap[jid] = ts
+        elseif gmap[jid] == nil then
+            smap[jid] = nil
+        end
+    end
+end
+
+local function SaveNow()
+    SyncVisitedJobs()
+    env.SNIPER_LITE_STATE = State
+    if type(writefile) == "function" then
+        pcall(function()
+            writefile(SavePath, HttpService:JSONEncode(State))
+        end)
+    end
+end
+
+local function MarkJobVisited(jobId)
+    if type(jobId) ~= "string" or jobId == "" then return end
+    local now = os.clock()
+    env.SNIPER_VISITED_JOBS[jobId] = now
+    State.visitedJobs[jobId] = now
+    SaveNow()
+end
+
+if type(game.JobId) == "string" and game.JobId ~= "" then
+    MarkJobVisited(game.JobId)
+end
+
+-- ============================================================================
+-- ФИЛЬТРЫ И СОСТОЯНИЕ РАБОТЫ
+-- ============================================================================
+local RT = {disabledCat = {}, disabledRule = {}, disabledItem = {}}
+local RuleKeys, RuleDefaults = {}, {}
+local CategoryMaxPrice = {}
+local Seen = {}
+local Attempted = {}
+local Dirty, DirtyAt = true, 0
+local Busy = false
+local DiamondCount = 0
+local Currency = nil
+local StatusLine = "Запуск..."
+local RefreshUI = function() end
+local AddHistoryRow = function() end
+local ClearHistoryRows = function() end
+local ScanBooths = function() end
+
+local function SetStatus(msg)
+    StatusLine = tostring(msg)
+    pcall(RefreshUI)
+end
+
+local function CategoryList()
+    local list = {}
+    for _, c in ipairs({"Pet", "Enchant", "Egg", "Lootbox", "Ultimate", "Misc", "Potion"}) do
+        if Config[c] then list[#list + 1] = c end
+    end
+    return list
+end
+
+local function RecalcCategoryMax()
+    for cat, entries in pairs(Config) do
+        local best = 0
+        if not RT.disabledCat[cat] then
+            for _, entry in ipairs(entries) do
+                if not RT.disabledRule[entry] then
+                    local val = ParseMaxPrice(entry.MaxPrice)
+                    if val and val > best then best = val end
+                end
+            end
+        end
+        CategoryMaxPrice[cat] = best
+    end
+end
+
+local function InitFilters()
+    local f = State.filters
+    for cat, rules in pairs(Config) do
+        if f.cats[cat] then RT.disabledCat[cat] = true end
+        for idx, rule in ipairs(rules) do
+            local rk = cat .. "#" .. idx .. "#" .. tostring(rule[1])
+            RuleKeys[rule] = rk
+            RuleDefaults[rule] = {mp = rule.MaxPrice, pct = rule.PercentOffRap}
+            if f.rules[rk] then RT.disabledRule[rule] = true end
+
+            for _, itemName in ipairs(rule) do
+                if f.items[rk .. "#" .. tostring(itemName)] then
+                    RT.disabledItem[rule] = RT.disabledItem[rule] or {}
+                    RT.disabledItem[rule][itemName] = true
+                end
+            end
+
+            local ov = f.ov[rk]
+            if type(ov) == "table" then
+                if cat == "Egg" or cat == "Lootbox" then
+                    f.ov[rk] = nil
+                elseif ov.bmp == rule.MaxPrice and ov.bpct == rule.PercentOffRap then
+                    if type(ov.mp) == "string" and ParseMaxPrice(ov.mp) then
+                        rule.MaxPrice = ov.mp
+                    end
+                    if type(ov.pct) == "string" then
+                        local n, ok = ParsePct(ov.pct)
+                        if ok then
+                            rule.PercentOffRap = (n == nil) and nil or FormatPct(n)
+                        end
                     end
                 end
             end
         end
-        cursor = page.nextPageCursor
-        if not cursor or cursor == "" then
-            break
-        end
     end
-
-    if #candidates > 0 then
-        local pick = candidates[math.random(1, #candidates)]
-        dlog("Выбран полузабитый сервер:", pick.id, string.format("(%d/%d)", pick.playing, pick.maxPlayers))
-        return pick.id, pick.playing, pick.maxPlayers
-    end
-
-    if #fallbackUnvisited > 0 then
-        local pick = fallbackUnvisited[math.random(1, #fallbackUnvisited)]
-        dlog("Выбран непосещённый сервер (вне диапазона):", pick.id, string.format("(%d/%d)", pick.playing, pick.maxPlayers))
-        return pick.id, pick.playing, pick.maxPlayers
-    end
-
-    return nil
+    RecalcCategoryMax()
 end
+InitFilters()
 
-local function ForceTeleportPlaza(preferNewServer)
-    if preferNewServer ~= false then
-        local targetJobId, playing, maxPlayers = PickDistinctHalfFullServer(PLAZA_PLACE_ID)
-        if targetJobId then
-            LastAttemptedJobId = targetJobId
-            MarkVisitedJob(targetJobId)
-            SetStatus(string.format("Хоп на сервер (%d/%d)...", playing or 0, maxPlayers or 0))
-            local ok = pcall(function()
-                TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, targetJobId, LocalPlayer)
-            end)
-            if ok then
-                return true
+local function SyncFilters()
+    local f = State.filters
+    f.cats, f.rules, f.items, f.ov = {}, {}, {}, {}
+    for cat, rules in pairs(Config) do
+        if RT.disabledCat[cat] then f.cats[cat] = true end
+        for _, rule in ipairs(rules) do
+            local rk = RuleKeys[rule]
+            if RT.disabledRule[rule] then f.rules[rk] = true end
+            if RT.disabledItem[rule] then
+                for itemName, isDisabled in pairs(RT.disabledItem[rule]) do
+                    if isDisabled then
+                        f.items[rk .. "#" .. tostring(itemName)] = true
+                    end
+                end
+            end
+            local d = RuleDefaults[rule]
+            if rule.MaxPrice ~= d.mp or rule.PercentOffRap ~= d.pct then
+                f.ov[rk] = {mp = rule.MaxPrice, pct = rule.PercentOffRap or "", bmp = d.mp, bpct = d.pct}
             end
         end
     end
+end
 
-    SetStatus("Хоп на новый сервер Plaza...")
+local function CommitFilters()
+    RecalcCategoryMax()
+    SyncFilters()
+    SaveNow()
+    table.clear(Seen)
+    Dirty, DirtyAt = true, os.clock()
+    pcall(RefreshUI)
+end
+
+local function ApplyOptimization(enable)
+    State.optimized = enable
+    SaveNow()
+    pcall(function()
+        if type(RunService.Set3dRenderingEnabled) == "function" then
+            RunService:Set3dRenderingEnabled(not enable)
+        end
+        Lighting.GlobalShadows = not enable
+    end)
+    pcall(RefreshUI)
+end
+
+-- ============================================================================
+-- СМЕНА СЕРВЕРА (ЛОГИКА ИЗ v3.8 + УЧЁТ JobId)
+-- ============================================================================
+local HttpRequest = (syn and syn.request) or http_request or request or (http and http.request)
+
+local function FetchUrl(url)
+    if type(HttpRequest) == "function" then
+        local ok, resp = pcall(function()
+            return HttpRequest({Url = url, Method = "GET"})
+        end)
+        if ok and type(resp) == "table" and type(resp.Body) == "string" and #resp.Body > 0 then
+            return resp.Body
+        end
+    end
+    local ok, body = pcall(function()
+        return game:HttpGet(url)
+    end)
+    if ok and type(body) == "string" and #body > 0 then
+        return body
+    end
+    return nil
+end
+
+local function PickNextPlazaServer()
+    SyncVisitedJobs()
+    local visited = env.SNIPER_VISITED_JOBS
+    local freshGood = {}
+    local freshAny = {}
+    local fallbackGood = {}
+
+    for _, sortOrder in ipairs({"Desc", "Asc"}) do
+        local cursor = ""
+        for _ = 1, 3 do
+            local url = string.format(
+                "https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=%s&limit=100%s",
+                PLAZA_PLACE_ID,
+                sortOrder,
+                cursor ~= "" and ("&cursor=" .. HttpService:UrlEncode(cursor)) or ""
+            )
+            local raw = FetchUrl(url)
+            if not raw then break end
+
+            local decodedOk, data = pcall(function() return HttpService:JSONDecode(raw) end)
+            if not decodedOk or type(data) ~= "table" or type(data.data) ~= "table" then break end
+
+            for _, v in ipairs(data.data) do
+                if type(v.id) == "string" and v.id ~= "" and v.id ~= game.JobId then
+                    local playing = tonumber(v.playing) or 0
+                    local maxPlayers = tonumber(v.maxPlayers) or 40
+                    local freeSlots = maxPlayers - playing
+
+                    if freeSlots > 0 then
+                        local entry = {id = v.id, playing = playing, free = freeSlots}
+                        if not visited[v.id] then
+                            table.insert(freshAny, entry)
+                            if freeSlots >= 2 and playing >= 4 then
+                                table.insert(freshGood, entry)
+                            end
+                        elseif freeSlots >= 2 and playing >= 4 then
+                            table.insert(fallbackGood, entry)
+                        end
+                    end
+                end
+            end
+
+            if #freshGood >= 12 then break end
+            if type(data.nextPageCursor) == "string" and data.nextPageCursor ~= "" then
+                cursor = data.nextPageCursor
+            else
+                break
+            end
+        end
+        if #freshGood >= 6 then break end
+    end
+
+    table.sort(freshGood, function(a, b)
+        if a.playing == b.playing then return a.free > b.free end
+        return a.playing > b.playing
+    end)
+
+    local pool = freshGood
+    if #pool == 0 then
+        pool = freshAny
+    end
+    if #pool == 0 then
+        slog("Все найденные серверы уже посещались — сбрасываю историю серверов")
+        table.clear(visited)
+        table.clear(State.visitedJobs)
+        pool = fallbackGood
+    end
+
+    if #pool > 0 then
+        local idx = math.random(math.min(#pool, 10))
+        return pool[idx]
+    end
+    return nil
+end
+
+local function ForceTeleportPlaza()
+    local chosen = PickNextPlazaServer()
+    if chosen and type(chosen.id) == "string" and chosen.id ~= "" then
+        LastHopJobId = chosen.id
+        MarkJobVisited(chosen.id)
+        SetStatus(string.format("Хоп на сервер (%d игроков)...", chosen.playing or 0))
+        slog("Прыгаю на новый сервер:", chosen.id, "онлайн:", chosen.playing)
+        local ok = pcall(function()
+            TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, chosen.id, LocalPlayer)
+        end)
+        if ok then
+            return true
+        end
+    end
+
+    LastHopJobId = nil
+    SetStatus("Обычный телепорт в Plaza...")
     pcall(function()
         TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
     end)
     return false
 end
 
-local function DoServerHop()
-    if HopInProgress then return end
-    HopInProgress = true
-    SetStatus("Подбор нового сервера...")
-    ForceTeleportPlaza(true)
-    task.delay(8, function()
-        HopInProgress = false
-    end)
-end
-
-TeleportService.TeleportInitFailed:Connect(function(player, result, errorMessage)
+Track(TeleportService.TeleportInitFailed:Connect(function(player, result)
     if player == LocalPlayer then
-        HopInProgress = false
-        swarn("Сбой телепорта:", tostring(result), tostring(errorMessage or ""))
-        if type(LastAttemptedJobId) == "string" and LastAttemptedJobId ~= "" then
-            getgenv().SNIPER_VISITED_JOBS[LastAttemptedJobId] = os.clock() + VISITED_TTL
-            SaveVisitedJobs()
-            LastAttemptedJobId = nil
+        Teleporting = false
+        HopElapsed = 0
+        if type(LastHopJobId) == "string" and LastHopJobId ~= "" then
+            env.SNIPER_VISITED_JOBS[LastHopJobId] = os.clock() + VISITED_TTL
+            State.visitedJobs[LastHopJobId] = env.SNIPER_VISITED_JOBS[LastHopJobId]
+            SaveNow()
+            LastHopJobId = nil
         end
-        SetStatus("Сбой телепорта — повтор через 5с...")
-        task.delay(5, function()
-            if AutoReconnectEnabled and not HopInProgress then
-                DoServerHop()
-            end
-        end)
+        SetStatus("Телепорт отклонён (" .. tostring(result) .. ")")
     end
-end)
+end))
 
-local function StartReconnectLoop()
-    if ReconnectLoopStarted then return end
-    ReconnectLoopStarted = true
-
-    task.spawn(function()
-        while true do
-            if AutoReconnectEnabled and not HopInProgress then
-                SetStatus("Связь пропала — смена сервера...")
-                DoServerHop()
-            end
-            task.wait(6)
+local function DoServerHop()
+    if not Alive or Teleporting then return end
+    Busy = false
+    BusySince = 0
+    Teleporting = true
+    HopElapsed = 0
+    SaveNow()
+    SetStatus("Подбираю новый сервер...")
+    ForceTeleportPlaza()
+    task.delay(8, function()
+        if Alive and Teleporting then
+            Teleporting = false
+            SetStatus("Ожидание смены сервера...")
+            pcall(RefreshUI)
         end
     end)
 end
 
-pcall(function()
-    GuiService.ErrorMessageChanged:Connect(function(msg)
-        if msg and msg ~= "" then
-            swarn("Ошибка клиента:", msg)
-            if AutoReconnectEnabled then
-                StartReconnectLoop()
-            end
-        end
-    end)
-end)
-
-local OptimizedEnabled = false
-local SavedLighting = {}
-
-local function ApplyOptimization(enable)
-    OptimizedEnabled = enable
-    pcall(function()
-        if type(RunService.Set3dRenderingEnabled) == "function" then
-            RunService:Set3dRenderingEnabled(not enable)
-        end
-    end)
-    pcall(function()
-        local rs = settings() and settings():FindFirstChildOfClass("RenderSettings")
-        if rs then
-            rs.QualityLevel = enable and Enum.QualityLevel.Level01 or Enum.QualityLevel.Automatic
-        end
-    end)
-    pcall(function()
-        if enable then
-            SavedLighting.GlobalShadows = Lighting.GlobalShadows
-            Lighting.GlobalShadows = false
-            for _, obj in ipairs(Lighting:GetChildren()) do
-                if obj:IsA("PostEffect") then
-                    if SavedLighting[obj] == nil then
-                        SavedLighting[obj] = obj.Enabled
-                    end
-                    obj.Enabled = false
-                end
-            end
-        else
-            if SavedLighting.GlobalShadows ~= nil then
-                Lighting.GlobalShadows = SavedLighting.GlobalShadows
-            end
-            for obj, prev in pairs(SavedLighting) do
-                if typeof(obj) == "Instance" and obj.Parent and obj:IsA("PostEffect") then
-                    obj.Enabled = prev
-                end
-            end
-        end
-    end)
-    RefreshUI()
-end
-
-local function GetGuiParent()
-    local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10)
+-- ============================================================================
+-- БЕЗОПАСНЫЙ UI (2 ВКЛАДКИ: ФИЛЬТРЫ И СТАТИСТИКА)
+-- ============================================================================
+local function GetSafeGuiParent()
+    local okCore, core = pcall(function() return CoreGui end)
+    if okCore and core then
+        return core
+    end
     if type(gethui) == "function" then
-        local ok, hui = pcall(gethui)
-        if ok and typeof(hui) == "Instance" then
-            return hui
-        end
+        local okH, h = pcall(gethui)
+        if okH and h then return h end
     end
-    return playerGui
+    return LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10)
 end
 
-local function IsInsideGuiObject(obj, pos)
-    if not obj or not obj.Visible then return false end
-    local ap = obj.AbsolutePosition
-    local as = obj.AbsoluteSize
-    return pos.X >= ap.X and pos.X <= (ap.X + as.X) and pos.Y >= ap.Y and pos.Y <= (ap.Y + as.Y)
-end
+local function BuildUI()
+    local parentGui = GetSafeGuiParent()
+    if not parentGui or not Alive then return end
 
-local function BuildHUD()
-    local parentGui = GetGuiParent()
-    if not parentGui then return end
-
-    for _, container in ipairs({parentGui, LocalPlayer:FindFirstChildOfClass("PlayerGui")}) do
-        if container then
-            local old = container:FindFirstChild("Ps99SniperHUD")
+    for _, oldName in ipairs({"Ps99SniperHUD", "Ps99SniperLiteUI"}) do
+        pcall(function()
+            local old = parentGui:FindFirstChild(oldName)
             if old then old:Destroy() end
-        end
+        end)
     end
 
     local gui = Instance.new("ScreenGui")
-    gui.Name = "Ps99SniperHUD"
+    gui.Name = "Ps99SniperLiteUI"
     gui.ResetOnSpawn = false
-    gui.IgnoreGuiInset = true
-    gui.DisplayOrder = 2147483647
-    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-
-    if type(syn) == "table" and type(syn.protect_gui) == "function" then
-        pcall(syn.protect_gui, gui)
-    end
+    gui.DisplayOrder = 999999
     gui.Parent = parentGui
+    GuiRoot = gui
 
-    local frame = Instance.new("Frame")
-    frame.Name = "MainPanel"
-    frame.Size = UDim2.new(0, 300, 0, 252)
-    frame.Position = UDim2.new(0, 16, 0.5, -126)
-    frame.BackgroundColor3 = Color3.fromRGB(18, 20, 27)
-    frame.BackgroundTransparency = 0.05
-    frame.BorderSizePixel = 0
-    frame.Active = true
-    frame.Selectable = false
-    frame.ZIndex = 10
-    frame.Parent = gui
+    local win = Instance.new("Frame")
+    win.Size = UDim2.fromOffset(550, 410)
+    win.Position = UDim2.new(0.5, -275, 0.5, -205)
+    win.BackgroundColor3 = Color3.fromRGB(16, 19, 24)
+    win.BorderSizePixel = 0
+    win.Active = true
+    win.Parent = gui
+    Instance.new("UICorner", win).CornerRadius = UDim.new(0, 10)
 
-    local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(0, 10)
-    corner.Parent = frame
+    local top = Instance.new("Frame")
+    top.Size = UDim2.new(1, 0, 0, 42)
+    top.BackgroundColor3 = Color3.fromRGB(22, 26, 33)
+    top.BorderSizePixel = 0
+    top.Parent = win
+    Instance.new("UICorner", top).CornerRadius = UDim.new(0, 10)
 
-    local stroke = Instance.new("UIStroke")
-    stroke.Color = Color3.fromRGB(70, 82, 110)
-    stroke.Thickness = 1
-    stroke.Parent = frame
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -130, 1, 0)
+    title.Position = UDim2.fromOffset(14, 0)
+    title.BackgroundTransparency = 1
+    title.Text = "PS99 SNIPER  " .. SCRIPT_VERSION
+    title.TextColor3 = Color3.fromRGB(235, 240, 248)
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 13
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Parent = top
 
-    local dragBar = Instance.new("TextButton")
-    dragBar.Name = "DragBar"
-    dragBar.Size = UDim2.new(1, -16, 0, 24)
-    dragBar.Position = UDim2.new(0, 8, 0, 6)
-    dragBar.BackgroundTransparency = 1
-    dragBar.Font = Enum.Font.GothamBold
-    dragBar.TextSize = 13
-    dragBar.TextXAlignment = Enum.TextXAlignment.Left
-    dragBar.TextColor3 = Color3.fromRGB(240, 245, 255)
-    dragBar.Text = "PS99 SNIPER " .. SCRIPT_VERSION .. "  [тяни]"
-    dragBar.Active = true
-    dragBar.Selectable = false
-    dragBar.Modal = false
-    dragBar.ZIndex = 20
-    dragBar.Parent = frame
-
-    local optBtn = Instance.new("TextButton")
-    optBtn.Name = "OptButton"
-    optBtn.Size = UDim2.new(1, -16, 0, 28)
-    optBtn.Position = UDim2.new(0, 8, 0, 32)
-    optBtn.Font = Enum.Font.GothamBold
-    optBtn.TextSize = 12
-    optBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    optBtn.BackgroundColor3 = Color3.fromRGB(50, 62, 90)
-    optBtn.BorderSizePixel = 0
-    optBtn.Active = true
-    optBtn.Selectable = false
-    optBtn.Modal = false
-    optBtn.Text = "Оптимизация (без 3D): ВЫКЛ"
-    optBtn.ZIndex = 25
-    optBtn.Parent = frame
-
-    local optCorner = Instance.new("UICorner")
-    optCorner.CornerRadius = UDim.new(0, 7)
-    optCorner.Parent = optBtn
-
-    local reconBtn = Instance.new("TextButton")
-    reconBtn.Name = "ReconnectButton"
-    reconBtn.Size = UDim2.new(1, -16, 0, 28)
-    reconBtn.Position = UDim2.new(0, 8, 0, 64)
-    reconBtn.Font = Enum.Font.GothamBold
-    reconBtn.TextSize = 12
-    reconBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    reconBtn.BackgroundColor3 = Color3.fromRGB(36, 124, 76)
-    reconBtn.BorderSizePixel = 0
-    reconBtn.Active = true
-    reconBtn.Selectable = false
-    reconBtn.Modal = false
-    reconBtn.Text = "Автореконнект: ВКЛ"
-    reconBtn.ZIndex = 25
-    reconBtn.Parent = frame
-
-    local reconCorner = Instance.new("UICorner")
-    reconCorner.CornerRadius = UDim.new(0, 7)
-    reconCorner.Parent = reconBtn
-
-    local statsLabel = Instance.new("TextLabel")
-    statsLabel.Size = UDim2.new(1, -16, 0, 38)
-    statsLabel.Position = UDim2.new(0, 8, 0, 96)
-    statsLabel.BackgroundTransparency = 1
-    statsLabel.Font = Enum.Font.Gotham
-    statsLabel.TextSize = 11
-    statsLabel.TextWrapped = true
-    statsLabel.TextXAlignment = Enum.TextXAlignment.Left
-    statsLabel.TextYAlignment = Enum.TextTop
-    statsLabel.TextColor3 = Color3.fromRGB(170, 230, 185)
-    statsLabel.Text = "Куплено: 0 | Профит: +0.0%\nСтатус: запуск..."
-    statsLabel.ZIndex = 15
-    statsLabel.Parent = frame
-
-    local listLabel = Instance.new("TextLabel")
-    listLabel.Size = UDim2.new(1, -16, 0, 102)
-    listLabel.Position = UDim2.new(0, 8, 0, 138)
-    listLabel.BackgroundColor3 = Color3.fromRGB(12, 14, 20)
-    listLabel.BackgroundTransparency = 0.2
-    listLabel.BorderSizePixel = 0
-    listLabel.Font = Enum.Font.Code
-    listLabel.TextSize = 10
-    listLabel.TextWrapped = true
-    listLabel.TextXAlignment = Enum.TextXAlignment.Left
-    listLabel.TextYAlignment = Enum.TextTop
-    listLabel.TextColor3 = Color3.fromRGB(215, 224, 242)
-    listLabel.Text = "Покупок пока нет"
-    listLabel.ZIndex = 15
-    listLabel.Parent = frame
-
-    local listCorner = Instance.new("UICorner")
-    listCorner.CornerRadius = UDim.new(0, 6)
-    listCorner.Parent = listLabel
-
-    local listPad = Instance.new("UIPadding")
-    listPad.PaddingTop = UDim.new(0, 4)
-    listPad.PaddingLeft = UDim.new(0, 6)
-    listPad.PaddingRight = UDim.new(0, 6)
-    listPad.Parent = listLabel
-
-    local lastOpt = 0
-    local lastRecon = 0
-
-    local function TriggerOpt()
-        if os.clock() - lastOpt < 0.2 then return end
-        lastOpt = os.clock()
-        ApplyOptimization(not OptimizedEnabled)
+    local function MakeTopBtn(text, offsetX, onClick)
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.fromOffset(28, 24)
+        b.Position = UDim2.new(1, offsetX, 0.5, -12)
+        b.BackgroundColor3 = Color3.fromRGB(36, 42, 52)
+        b.Text = text
+        b.TextColor3 = Color3.fromRGB(235, 240, 248)
+        b.Font = Enum.Font.GothamBold
+        b.TextSize = 13
+        b.Parent = top
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+        Track(b.MouseButton1Click:Connect(onClick))
+        return b
     end
 
-    local function TriggerRecon()
-        if os.clock() - lastRecon < 0.2 then return end
-        lastRecon = os.clock()
-        AutoReconnectEnabled = not AutoReconnectEnabled
-        RefreshUI()
-    end
+    local body = Instance.new("Frame")
+    body.Size = UDim2.new(1, 0, 1, -42)
+    body.Position = UDim2.fromOffset(0, 42)
+    body.BackgroundTransparency = 1
+    body.Parent = win
 
-    optBtn.Activated:Connect(TriggerOpt)
-    optBtn.MouseButton1Click:Connect(TriggerOpt)
-    reconBtn.Activated:Connect(TriggerRecon)
-    reconBtn.MouseButton1Click:Connect(TriggerRecon)
+    local minState = false
+    MakeTopBtn("-", -68, function()
+        minState = not minState
+        body.Visible = not minState
+        win.Size = minState and UDim2.fromOffset(550, 42) or UDim2.fromOffset(550, 410)
+    end)
+
+    MakeTopBtn("X", -34, function()
+        StopScript()
+    end)
 
     local dragging = false
-    local dragOffset = Vector2.zero
-
-    local function BeginDrag(pos)
-        dragging = true
-        dragOffset = Vector2.new(pos.X - frame.AbsolutePosition.X, pos.Y - frame.AbsolutePosition.Y)
-    end
-
-    dragBar.MouseButton1Down:Connect(function()
-        BeginDrag(UserInputService:GetMouseLocation())
-    end)
-
-    UserInputService.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            local pos = UserInputService:GetMouseLocation()
-            if IsInsideGuiObject(optBtn, pos) then
-                TriggerOpt()
-            elseif IsInsideGuiObject(reconBtn, pos) then
-                TriggerRecon()
-            elseif IsInsideGuiObject(dragBar, pos) then
-                BeginDrag(pos)
-            end
+    local dragStart, winStart
+    Track(top.InputBegan:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true
+            dragStart = inp.Position
+            winStart = win.Position
         end
-    end)
-
-    UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+    end))
+    Track(UserInputService.InputChanged:Connect(function(inp)
+        if dragging and inp.UserInputType == Enum.UserInputType.MouseMovement then
+            local delta = inp.Position - dragStart
+            win.Position = UDim2.fromOffset(winStart.X.Offset + delta.X, winStart.Y.Offset + delta.Y)
+        end
+    end))
+    Track(UserInputService.InputEnded:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 then
             dragging = false
         end
-    end)
+    end))
 
-    RunService.RenderStepped:Connect(function()
-        if dragging and gui.Parent then
-            local m = UserInputService:GetMouseLocation()
-            frame.Position = UDim2.new(0, m.X - dragOffset.X, 0, m.Y - dragOffset.Y)
+    local tabBar = Instance.new("Frame")
+    tabBar.Size = UDim2.new(1, -20, 0, 30)
+    tabBar.Position = UDim2.fromOffset(10, 8)
+    tabBar.BackgroundTransparency = 1
+    tabBar.Parent = body
+
+    local filtersPage = Instance.new("Frame")
+    filtersPage.Size = UDim2.new(1, -20, 1, -48)
+    filtersPage.Position = UDim2.fromOffset(10, 42)
+    filtersPage.BackgroundTransparency = 1
+    filtersPage.Visible = true
+    filtersPage.Parent = body
+
+    local statsPage = Instance.new("Frame")
+    statsPage.Size = UDim2.new(1, -20, 1, -48)
+    statsPage.Position = UDim2.fromOffset(10, 42)
+    statsPage.BackgroundTransparency = 1
+    statsPage.Visible = false
+    statsPage.Parent = body
+
+    local tabF = Instance.new("TextButton")
+    tabF.Size = UDim2.new(0.5, -4, 1, 0)
+    tabF.BackgroundColor3 = Color3.fromRGB(46, 160, 100)
+    tabF.Text = "Фильтры предметов"
+    tabF.TextColor3 = Color3.new(1, 1, 1)
+    tabF.Font = Enum.Font.GothamBold
+    tabF.TextSize = 12
+    tabF.Parent = tabBar
+    Instance.new("UICorner", tabF).CornerRadius = UDim.new(0, 6)
+
+    local tabS = Instance.new("TextButton")
+    tabS.Size = UDim2.new(0.5, -4, 1, 0)
+    tabS.Position = UDim2.new(0.5, 4, 0, 0)
+    tabS.BackgroundColor3 = Color3.fromRGB(30, 35, 44)
+    tabS.Text = "Статистика и покупки"
+    tabS.TextColor3 = Color3.fromRGB(180, 190, 205)
+    tabS.Font = Enum.Font.GothamBold
+    tabS.TextSize = 12
+    tabS.Parent = tabBar
+    Instance.new("UICorner", tabS).CornerRadius = UDim.new(0, 6)
+
+    Track(tabF.MouseButton1Click:Connect(function()
+        filtersPage.Visible = true
+        statsPage.Visible = false
+        tabF.BackgroundColor3 = Color3.fromRGB(46, 160, 100)
+        tabF.TextColor3 = Color3.new(1, 1, 1)
+        tabS.BackgroundColor3 = Color3.fromRGB(30, 35, 44)
+        tabS.TextColor3 = Color3.fromRGB(180, 190, 205)
+        pcall(RefreshUI)
+    end))
+
+    Track(tabS.MouseButton1Click:Connect(function()
+        filtersPage.Visible = false
+        statsPage.Visible = true
+        tabS.BackgroundColor3 = Color3.fromRGB(46, 160, 100)
+        tabS.TextColor3 = Color3.new(1, 1, 1)
+        tabF.BackgroundColor3 = Color3.fromRGB(30, 35, 44)
+        tabF.TextColor3 = Color3.fromRGB(180, 190, 205)
+        pcall(RefreshUI)
+    end))
+
+    local fScroll = Instance.new("ScrollingFrame")
+    fScroll.Size = UDim2.fromScale(1, 1)
+    fScroll.BackgroundTransparency = 1
+    fScroll.BorderSizePixel = 0
+    fScroll.ScrollBarThickness = 4
+    fScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    fScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    fScroll.Parent = filtersPage
+
+    local fLayout = Instance.new("UIListLayout")
+    fLayout.Padding = UDim.new(0, 6)
+    fLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    fLayout.Parent = fScroll
+
+    local function MakeSwitch(parent, getVal, onToggle)
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.fromOffset(46, 20)
+        btn.Font = Enum.Font.GothamBold
+        btn.TextSize = 10
+        btn.TextColor3 = Color3.new(1, 1, 1)
+        btn.Parent = parent
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 10)
+
+        local function Paint()
+            local enabled = getVal()
+            btn.Text = enabled and "ВКЛ" or "ВЫКЛ"
+            btn.BackgroundColor3 = enabled and Color3.fromRGB(42, 145, 88) or Color3.fromRGB(68, 74, 86)
         end
-    end)
 
-    RefreshUI = function()
-        pcall(function()
-            local pct = 0
-            if Stats.TotalSpent > 0 then
-                pct = ((Stats.TotalRap - Stats.TotalSpent) / Stats.TotalSpent) * 100
+        Track(btn.MouseButton1Click:Connect(function()
+            onToggle(not getVal())
+            Paint()
+        end))
+        Paint()
+        return btn, Paint
+    end
+
+    local order = 0
+    local function NextOrd()
+        order += 1
+        return order
+    end
+
+    for _, cat in ipairs(CategoryList()) do
+        local catBlock = Instance.new("Frame")
+        catBlock.Size = UDim2.new(1, -6, 0, 28)
+        catBlock.BackgroundColor3 = Color3.fromRGB(24, 28, 36)
+        catBlock.BorderSizePixel = 0
+        catBlock.LayoutOrder = NextOrd()
+        catBlock.Parent = fScroll
+        Instance.new("UICorner", catBlock).CornerRadius = UDim.new(0, 6)
+
+        local catLbl = Instance.new("TextLabel")
+        catLbl.Size = UDim2.new(1, -66, 1, 0)
+        catLbl.Position = UDim2.fromOffset(10, 0)
+        catLbl.BackgroundTransparency = 1
+        catLbl.Text = cat .. " (" .. #Config[cat] .. ")"
+        catLbl.TextColor3 = Color3.fromRGB(235, 240, 248)
+        catLbl.Font = Enum.Font.GothamBold
+        catLbl.TextSize = 12
+        catLbl.TextXAlignment = Enum.TextXAlignment.Left
+        catLbl.Parent = catBlock
+
+        local catSw = MakeSwitch(catBlock,
+            function() return not RT.disabledCat[cat] end,
+            function(v)
+                RT.disabledCat[cat] = (not v) or nil
+                CommitFilters()
+            end)
+        catSw.Position = UDim2.new(1, -54, 0.5, -10)
+
+        for _, rule in ipairs(Config[cat]) do
+            local rRow = Instance.new("Frame")
+            rRow.Size = UDim2.new(1, -6, 0, 26)
+            rRow.BackgroundColor3 = Color3.fromRGB(20, 23, 30)
+            rRow.BorderSizePixel = 0
+            rRow.LayoutOrder = NextOrd()
+            rRow.Parent = fScroll
+            Instance.new("UICorner", rRow).CornerRadius = UDim.new(0, 6)
+
+            local rSw = MakeSwitch(rRow,
+                function() return not RT.disabledRule[rule] end,
+                function(v)
+                    RT.disabledRule[rule] = (not v) or nil
+                    CommitFilters()
+                end)
+            rSw.Position = UDim2.fromOffset(8, 3)
+
+            local rName = tostring(rule[1]) .. (#rule > 1 and (" +" .. (#rule - 1)) or "")
+            local rLbl = Instance.new("TextLabel")
+            rLbl.Size = UDim2.new(1, -185, 1, 0)
+            rLbl.Position = UDim2.fromOffset(60, 0)
+            rLbl.BackgroundTransparency = 1
+            rLbl.Text = rName
+            rLbl.TextColor3 = Color3.fromRGB(215, 222, 232)
+            rLbl.Font = Enum.Font.Gotham
+            rLbl.TextSize = 11
+            rLbl.TextXAlignment = Enum.TextXAlignment.Left
+            rLbl.TextTruncate = Enum.TextTruncate.AtEnd
+            rLbl.Parent = rRow
+
+            local mpBox = Instance.new("TextBox")
+            mpBox.Size = UDim2.fromOffset(56, 20)
+            mpBox.Position = UDim2.new(1, -122, 0.5, -10)
+            mpBox.BackgroundColor3 = Color3.fromRGB(13, 15, 20)
+            mpBox.Text = tostring(rule.MaxPrice or "")
+            mpBox.TextColor3 = Color3.fromRGB(235, 240, 248)
+            mpBox.Font = Enum.Font.Code
+            mpBox.TextSize = 11
+            mpBox.ClearTextOnFocus = false
+            mpBox.Parent = rRow
+            Instance.new("UICorner", mpBox).CornerRadius = UDim.new(0, 4)
+
+            Track(mpBox.FocusLost:Connect(function()
+                local val, clean = ParseMaxPrice(mpBox.Text)
+                if val then
+                    rule.MaxPrice = clean
+                    mpBox.Text = clean
+                    CommitFilters()
+                else
+                    mpBox.Text = tostring(rule.MaxPrice or "")
+                end
+            end))
+
+            local pctBox = Instance.new("TextBox")
+            pctBox.Size = UDim2.fromOffset(44, 20)
+            pctBox.Position = UDim2.new(1, -62, 0.5, -10)
+            pctBox.BackgroundColor3 = Color3.fromRGB(13, 15, 20)
+            pctBox.Text = tostring(rule.PercentOffRap or "")
+            pctBox.TextColor3 = Color3.fromRGB(235, 240, 248)
+            pctBox.Font = Enum.Font.Code
+            pctBox.TextSize = 11
+            pctBox.ClearTextOnFocus = false
+            pctBox.Parent = rRow
+            Instance.new("UICorner", pctBox).CornerRadius = UDim.new(0, 4)
+
+            Track(pctBox.FocusLost:Connect(function()
+                local n, ok = ParsePct(pctBox.Text)
+                if ok then
+                    rule.PercentOffRap = (n == nil) and nil or FormatPct(n)
+                    pctBox.Text = rule.PercentOffRap or ""
+                    CommitFilters()
+                else
+                    pctBox.Text = tostring(rule.PercentOffRap or "")
+                end
+            end))
+
+            local expBtn = Instance.new("TextButton")
+            expBtn.Size = UDim2.fromOffset(14, 20)
+            expBtn.Position = UDim2.new(1, -16, 0.5, -10)
+            expBtn.BackgroundColor3 = Color3.fromRGB(36, 42, 52)
+            expBtn.Text = ">"
+            expBtn.TextColor3 = Color3.fromRGB(235, 240, 248)
+            expBtn.Font = Enum.Font.GothamBold
+            expBtn.TextSize = 11
+            expBtn.Parent = rRow
+            Instance.new("UICorner", expBtn).CornerRadius = UDim.new(0, 4)
+
+            local itemsHolder = Instance.new("Frame")
+            itemsHolder.Size = UDim2.new(1, -14, 0, #rule * 24)
+            itemsHolder.Position = UDim2.fromOffset(14, 0)
+            itemsHolder.BackgroundTransparency = 1
+            itemsHolder.Visible = false
+            itemsHolder.LayoutOrder = NextOrd()
+            itemsHolder.Parent = fScroll
+
+            local iList = Instance.new("UIListLayout")
+            iList.Padding = UDim.new(0, 2)
+            iList.Parent = itemsHolder
+
+            for _, itemName in ipairs(rule) do
+                local iRow = Instance.new("Frame")
+                iRow.Size = UDim2.new(1, 0, 0, 22)
+                iRow.BackgroundColor3 = Color3.fromRGB(17, 20, 26)
+                iRow.BorderSizePixel = 0
+                iRow.Parent = itemsHolder
+                Instance.new("UICorner", iRow).CornerRadius = UDim.new(0, 4)
+
+                local iLbl = Instance.new("TextLabel")
+                iLbl.Size = UDim2.new(1, -60, 1, 0)
+                iLbl.Position = UDim2.fromOffset(8, 0)
+                iLbl.BackgroundTransparency = 1
+                iLbl.Text = tostring(itemName)
+                iLbl.TextColor3 = Color3.fromRGB(205, 212, 224)
+                iLbl.Font = Enum.Font.Gotham
+                iLbl.TextSize = 11
+                iLbl.TextXAlignment = Enum.TextXAlignment.Left
+                iLbl.TextTruncate = Enum.TextTruncate.AtEnd
+                iLbl.Parent = iRow
+
+                local iSw = MakeSwitch(iRow,
+                    function()
+                        local d = RT.disabledItem[rule]
+                        return not (d and d[itemName])
+                    end,
+                    function(v)
+                        if v then
+                            if RT.disabledItem[rule] then
+                                RT.disabledItem[rule][itemName] = nil
+                                if next(RT.disabledItem[rule]) == nil then
+                                    RT.disabledItem[rule] = nil
+                                end
+                            end
+                        else
+                            RT.disabledItem[rule] = RT.disabledItem[rule] or {}
+                            RT.disabledItem[rule][itemName] = true
+                        end
+                        CommitFilters()
+                    end)
+                iSw.Position = UDim2.new(1, -50, 0.5, -10)
             end
-            optBtn.Text = OptimizedEnabled and "Оптимизация (без 3D): ВКЛ" or "Оптимизация (без 3D): ВЫКЛ"
-            optBtn.BackgroundColor3 = OptimizedEnabled and Color3.fromRGB(36, 124, 76) or Color3.fromRGB(50, 62, 90)
 
-            reconBtn.Text = AutoReconnectEnabled and "Автореконнект: ВКЛ" or "Автореконнект: ВЫКЛ"
-            reconBtn.BackgroundColor3 = AutoReconnectEnabled and Color3.fromRGB(36, 124, 76) or Color3.fromRGB(95, 45, 52)
+            local isOpen = false
+            Track(expBtn.MouseButton1Click:Connect(function()
+                isOpen = not isOpen
+                itemsHolder.Visible = isOpen
+                expBtn.Text = isOpen and "v" or ">"
+            end))
+        end
+    end
 
-            statsLabel.Text = string.format("Куплено: %d | Профит: %+.1f%%\n%s", Stats.BoughtCount, pct, Stats.StatusText)
-            listLabel.Text = (#Stats.LogLines > 0) and table.concat(Stats.LogLines, "\n") or "Покупок пока нет"
+    local summaryLbl = Instance.new("TextLabel")
+    summaryLbl.Size = UDim2.new(1, 0, 0, 50)
+    summaryLbl.BackgroundColor3 = Color3.fromRGB(24, 28, 36)
+    summaryLbl.TextColor3 = Color3.fromRGB(235, 240, 248)
+    summaryLbl.Font = Enum.Font.GothamBold
+    summaryLbl.TextSize = 11
+    summaryLbl.TextWrapped = true
+    summaryLbl.Parent = statsPage
+    Instance.new("UICorner", summaryLbl).CornerRadius = UDim.new(0, 6)
+
+    local hopBar = Instance.new("Frame")
+    hopBar.Size = UDim2.new(1, 0, 0, 28)
+    hopBar.Position = UDim2.fromOffset(0, 56)
+    hopBar.BackgroundTransparency = 1
+    hopBar.Parent = statsPage
+
+    local autoHopBtn = Instance.new("TextButton")
+    autoHopBtn.Size = UDim2.new(0.46, 0, 1, 0)
+    autoHopBtn.BackgroundColor3 = Color3.fromRGB(42, 145, 88)
+    autoHopBtn.TextColor3 = Color3.new(1, 1, 1)
+    autoHopBtn.Font = Enum.Font.GothamBold
+    autoHopBtn.TextSize = 11
+    autoHopBtn.Parent = hopBar
+    Instance.new("UICorner", autoHopBtn).CornerRadius = UDim.new(0, 6)
+
+    local intervalLbl = Instance.new("TextLabel")
+    intervalLbl.Size = UDim2.new(0.28, -4, 1, 0)
+    intervalLbl.Position = UDim2.new(0.46, 4, 0, 0)
+    intervalLbl.BackgroundColor3 = Color3.fromRGB(22, 26, 33)
+    intervalLbl.Text = "Хоп (сек):"
+    intervalLbl.TextColor3 = Color3.fromRGB(205, 212, 224)
+    intervalLbl.Font = Enum.Font.GothamBold
+    intervalLbl.TextSize = 11
+    intervalLbl.Parent = hopBar
+    Instance.new("UICorner", intervalLbl).CornerRadius = UDim.new(0, 6)
+
+    local intervalBox = Instance.new("TextBox")
+    intervalBox.Size = UDim2.new(0.14, -4, 1, 0)
+    intervalBox.Position = UDim2.new(0.74, 2, 0, 0)
+    intervalBox.BackgroundColor3 = Color3.fromRGB(13, 15, 20)
+    intervalBox.Text = tostring(State.hopInterval or DEFAULT_HOP_SECONDS)
+    intervalBox.TextColor3 = Color3.fromRGB(235, 240, 248)
+    intervalBox.Font = Enum.Font.Code
+    intervalBox.TextSize = 11
+    intervalBox.ClearTextOnFocus = false
+    intervalBox.Parent = hopBar
+    Instance.new("UICorner", intervalBox).CornerRadius = UDim.new(0, 6)
+
+    local hopNowBtn = Instance.new("TextButton")
+    hopNowBtn.Size = UDim2.new(0.12, -2, 1, 0)
+    hopNowBtn.Position = UDim2.new(0.88, 2, 0, 0)
+    hopNowBtn.BackgroundColor3 = Color3.fromRGB(52, 88, 145)
+    hopNowBtn.Text = "Hop"
+    hopNowBtn.TextColor3 = Color3.new(1, 1, 1)
+    hopNowBtn.Font = Enum.Font.GothamBold
+    hopNowBtn.TextSize = 11
+    hopNowBtn.Parent = hopBar
+    Instance.new("UICorner", hopNowBtn).CornerRadius = UDim.new(0, 6)
+
+    Track(autoHopBtn.MouseButton1Click:Connect(function()
+        State.autoHop = not State.autoHop
+        HopElapsed = 0
+        SaveNow()
+        pcall(RefreshUI)
+    end))
+
+    Track(intervalBox.FocusLost:Connect(function()
+        local sec = tonumber((intervalBox.Text:gsub("%D", "")))
+        if sec and sec >= 10 and sec <= 3600 then
+            State.hopInterval = math.floor(sec)
+            intervalBox.Text = tostring(State.hopInterval)
+            HopElapsed = 0
+            SaveNow()
+        else
+            intervalBox.Text = tostring(State.hopInterval or DEFAULT_HOP_SECONDS)
+        end
+        pcall(RefreshUI)
+    end))
+
+    Track(hopNowBtn.MouseButton1Click:Connect(function()
+        task.spawn(DoServerHop)
+    end))
+
+    local optBtn = Instance.new("TextButton")
+    optBtn.Size = UDim2.new(0.5, -4, 0, 26)
+    optBtn.Position = UDim2.fromOffset(0, 90)
+    optBtn.BackgroundColor3 = Color3.fromRGB(36, 42, 52)
+    optBtn.TextColor3 = Color3.new(1, 1, 1)
+    optBtn.Font = Enum.Font.GothamBold
+    optBtn.TextSize = 11
+    optBtn.Parent = statsPage
+    Instance.new("UICorner", optBtn).CornerRadius = UDim.new(0, 6)
+
+    local resetBtn = Instance.new("TextButton")
+    resetBtn.Size = UDim2.new(0.5, -4, 0, 26)
+    resetBtn.Position = UDim2.new(0.5, 4, 0, 90)
+    resetBtn.BackgroundColor3 = Color3.fromRGB(130, 45, 52)
+    resetBtn.Text = "Сбросить статистику"
+    resetBtn.TextColor3 = Color3.new(1, 1, 1)
+    resetBtn.Font = Enum.Font.GothamBold
+    resetBtn.TextSize = 11
+    resetBtn.Parent = statsPage
+    Instance.new("UICorner", resetBtn).CornerRadius = UDim.new(0, 6)
+
+    local hScroll = Instance.new("ScrollingFrame")
+    hScroll.Size = UDim2.new(1, 0, 1, -124)
+    hScroll.Position = UDim2.fromOffset(0, 124)
+    hScroll.BackgroundTransparency = 1
+    hScroll.BorderSizePixel = 0
+    hScroll.ScrollBarThickness = 4
+    hScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    hScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    hScroll.Parent = statsPage
+
+    local hLayout = Instance.new("UIListLayout")
+    hLayout.Padding = UDim.new(0, 4)
+    hLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    hLayout.Parent = hScroll
+
+    local rows = {}
+    local seq = 0
+
+    ClearHistoryRows = function()
+        pcall(function()
+            for _, r in ipairs(rows) do r:Destroy() end
+            rows = {}
+            seq = 0
         end)
     end
 
-    RefreshUI()
+    AddHistoryRow = function(e)
+        pcall(function()
+            if not hScroll or not hScroll.Parent then return end
+            seq += 1
+            local q = math.max(1, math.floor(tonumber(e.q) or 1))
+            local p = tonumber(e.p) or 0
+            local rap = tonumber(e.r) or p
+            local profit = (rap - p) * q
+
+            local r = Instance.new("Frame")
+            r.Size = UDim2.new(1, -6, 0, 26)
+            r.BackgroundColor3 = Color3.fromRGB(22, 26, 33)
+            r.BorderSizePixel = 0
+            r.LayoutOrder = -seq
+            r.Parent = hScroll
+            Instance.new("UICorner", r).CornerRadius = UDim.new(0, 5)
+
+            local l = Instance.new("TextLabel")
+            l.Size = UDim2.new(1, -12, 1, 0)
+            l.Position = UDim2.fromOffset(6, 0)
+            l.BackgroundTransparency = 1
+            l.Text = string.format("%s x%d | Цена: %s | RAP: %s | Профит: %s",
+                tostring(e.n), q, Suffix(p * q), Suffix(rap * q), SuffixSigned(profit))
+            l.TextColor3 = profit >= 0 and Color3.fromRGB(80, 220, 130) or Color3.fromRGB(235, 95, 105)
+            l.Font = Enum.Font.Gotham
+            l.TextSize = 11
+            l.TextXAlignment = Enum.TextXAlignment.Left
+            l.TextTruncate = Enum.TextTruncate.AtEnd
+            l.Parent = r
+
+            rows[#rows + 1] = r
+            while #rows > HISTORY_ROWS do
+                local old = table.remove(rows, 1)
+                old:Destroy()
+            end
+        end)
+    end
+
+    for i = math.max(1, #State.history - HISTORY_ROWS + 1), #State.history do
+        AddHistoryRow(State.history[i])
+    end
+
+    Track(optBtn.MouseButton1Click:Connect(function()
+        ApplyOptimization(not State.optimized)
+    end))
+
+    Track(resetBtn.MouseButton1Click:Connect(function()
+        State.stats = {bought = 0, spent = 0, rap = 0, startedAt = os.time()}
+        State.history = {}
+        ClearHistoryRows()
+        SaveNow()
+        pcall(RefreshUI)
+    end))
+
+    RefreshUI = function()
+        pcall(function()
+            if not Alive or not gui.Parent then return end
+            local s = State.stats
+            local profit = (s.rap or 0) - (s.spent or 0)
+            local interval = tonumber(State.hopInterval) or DEFAULT_HOP_SECONDS
+            local left = math.max(0, math.ceil(interval - HopElapsed))
+            local hopInfo = State.autoHop and ("Хоп через " .. tostring(left) .. "с") or "Авто-хоп выкл"
+            summaryLbl.Text = string.format(
+                "%s (%s)\nБаланс: %s | Куплено: %d шт | Потрачено: %s | RAP: %s | Профит: %s",
+                StatusLine, hopInfo, Suffix(DiamondCount), s.bought or 0, Suffix(s.spent or 0), Suffix(s.rap or 0), SuffixSigned(profit)
+            )
+            optBtn.Text = State.optimized and "Оптимизация 3D: ВКЛ" or "Оптимизация 3D: ВЫКЛ"
+            autoHopBtn.Text = State.autoHop and ("Авто-хоп: ВКЛ (" .. tostring(interval) .. "с)") or "Авто-хоп: ВЫКЛ"
+            autoHopBtn.BackgroundColor3 = State.autoHop and Color3.fromRGB(42, 145, 88) or Color3.fromRGB(68, 74, 86)
+        end)
+    end
+
+    pcall(RefreshUI)
 end
 
-task.spawn(BuildHUD)
+task.spawn(function()
+    local ok, err = pcall(BuildUI)
+    if not ok then
+        swarn("UI пропущен:", tostring(err))
+    end
+end)
 
+if State.optimized then
+    task.defer(function() ApplyOptimization(true) end)
+end
+
+local lastUiTick = 0
+Track(RunService.Heartbeat:Connect(function(dt)
+    if not Alive then return end
+    if Busy and BusySince > 0 and (os.clock() - BusySince) > 8 then
+        Busy = false
+        BusySince = 0
+    end
+
+    local interval = tonumber(State.hopInterval) or DEFAULT_HOP_SECONDS
+    if State.autoHop and not Teleporting then
+        HopElapsed += dt
+        if HopElapsed >= interval then
+            HopElapsed = 0
+            task.spawn(DoServerHop)
+        end
+    else
+        HopElapsed = 0
+    end
+
+    local now = os.clock()
+    if now - lastUiTick >= 0.5 then
+        lastUiTick = now
+        pcall(RefreshUI)
+    end
+end))
+
+-- ============================================================================
+-- ЛОГИКА СКАНИРОВАНИЯ И ПОКУПКИ В TRADING PLAZA
+-- ============================================================================
 if game.PlaceId ~= PLAZA_PLACE_ID then
-    SetStatus("В другом мире — увожу в Trading Plaza...")
-    slog("Не в Trading Plaza (PlaceId:", tostring(game.PlaceId) .. "), телепортирую на", PLAZA_PLACE_ID)
-
-    LocalPlayer.CharacterAdded:Connect(function()
-        if game.PlaceId ~= PLAZA_PLACE_ID then
-            task.wait(1.5)
-            DoServerHop()
-        end
-    end)
-
+    SetStatus("Не в Trading Plaza — телепортирую...")
     task.spawn(function()
-        while game.PlaceId ~= PLAZA_PLACE_ID do
-            DoServerHop()
-            task.wait(6)
+        while Alive and game.PlaceId ~= PLAZA_PLACE_ID do
+            ForceTeleportPlaza()
+            task.wait(4)
         end
     end)
-    getgenv().SNIPER_BOOTING = nil
     return
 end
 
+-- Не ждём долго __LOADED — стартуем как только доступны модули
 local loadWait = 0
-while not LocalPlayer:GetAttribute("__LOADED") and loadWait < 5 do
-    task.wait(0.25)
-    loadWait = loadWait + 0.25
+while not LocalPlayer:GetAttribute("__LOADED") and loadWait < 2.5 do
+    task.wait(0.15)
+    loadWait += 0.15
 end
 
 local getUpvals = (type(getupvalues) == "function" and getupvalues)
@@ -708,45 +1280,20 @@ local ClientLib = Library and Library:WaitForChild("Client", 15)
 local ItemsModule = Library and Library:FindFirstChild("Items")
 local ItemsLib = ItemsModule and require(ItemsModule) or nil
 local BoothCmds = ClientLib and require(ClientLib:WaitForChild("BoothCmds", 15))
-local Currency = ClientLib and require(ClientLib:WaitForChild("CurrencyCmds", 15))
+Currency = ClientLib and require(ClientLib:WaitForChild("CurrencyCmds", 15))
 local RAPCmds = ClientLib and ClientLib:FindFirstChild("RAPCmds") and require(ClientLib:FindFirstChild("RAPCmds")) or nil
 local Network = ReplicatedStorage:WaitForChild("Network", 15)
 local PurchaseThing = Network and Network:WaitForChild("Booths_RequestPurchase", 15)
 
 if not BoothCmds or not Currency or not Network or not PurchaseThing then
-    SetStatus("Ошибка загрузки модулей — реконнект...")
-    swarn("Не загрузились модули/ремоуты")
-    getgenv().SNIPER_BOOTING = nil
-    if AutoReconnectEnabled then
-        StartReconnectLoop()
-    end
+    SetStatus("Ошибка модулей Plaza")
+    swarn("Не найдены модули/ремоуты")
     return
 end
 
-local Suffixes = {k = 1e3, m = 1e6, b = 1e9, t = 1e12}
-local CategoryMaxPrice = {}
-for className, entries in pairs(Config) do
-    local best = 0
-    for _, entry in ipairs(entries) do
-        local num, suf = tostring(entry.MaxPrice or ""):match("^(%d+%.?%d*)([kmbtKMBT]?)$")
-        if num then
-            local val = tonumber(num) * (Suffixes[suf and suf:lower() or ""] or 1)
-            if val > best then best = val end
-        end
-    end
-    CategoryMaxPrice[className] = best
-end
-
-local DiamondCount = Currency.Get("Diamonds")
+DiamondCount = Currency.Get("Diamonds") or 0
 slog("Баланс гемов:", DiamondCount)
-
-local function Suffix(Info)
-    if Info >= 1e12 then local v = Info/1e12 return v % 1 == 0 and ("%.0ft"):format(v) or ("%.2ft"):format(v):gsub("%.0*t", "t"):gsub("0*t", "t")
-    elseif Info >= 1e9 then local v = Info/1e9 return v % 1 == 0 and ("%.0fb"):format(v) or ("%.2fb"):format(v):gsub("%.0*b", "b"):gsub("0*b", "b")
-    elseif Info >= 1e6 then local v = Info/1e6 return v % 1 == 0 and ("%.0fm"):format(v) or ("%.1fm"):format(v):gsub("%.0*m", "m"):gsub("0*m", "m")
-    elseif Info >= 1e3 then local v = Info/1e3 return v % 1 == 0 and ("%.0fk"):format(v) or ("%.1fk"):format(v):gsub("%.0*k", "k"):gsub("0*k", "k")
-    else return tostring(Info) end
-end
+SetStatus("Снайпер активен")
 
 local function SendWebhook(DisplayName, Quantity, Spent, Rap, Icon)
     if not HttpRequest or Webhook == "Webhook Here" or Webhook == "" then return end
@@ -764,9 +1311,9 @@ local function SendWebhook(DisplayName, Quantity, Spent, Rap, Icon)
                 embeds = {{
                     title = "**Sniped An Item**",
                     description = string.format("**Received** `%s x%d`\n%s\n%s\n**Profit** `%s`",
-                    DisplayName, Quantity, SpentInfo, RapInfo, Profit),
+                        DisplayName, Quantity, SpentInfo, RapInfo, Profit),
                     color = math.random(0, 0xFFFFFF),
-                    thumbnail = {url = HttpService:JSONDecode(game:HttpGet("https://thumbnails.roblox.com/v1/assets?assetIds=" .. tostring(Icon):gsub("rbxassetid://", "") .. "&size=250x250&format=Png")).data[1].imageUrl},
+                    thumbnail = {url = HttpService:JSONDecode(game:HttpGet("https://thumbnails.roblox.com/v1/assets?assetIds=" .. tostring(Icon or ""):gsub("rbxassetid://", "") .. "&size=250x250&format=Png")).data[1].imageUrl},
                     footer = {text = "Ps99 Booth Sniper | Made By Turt"}
                 }}
             })
@@ -818,17 +1365,33 @@ local function GetItemRap(itemObj, className, itemId, data)
     end
     if RAPCmds and type(RAPCmds.Get) == "function" then
         local ok, r = pcall(function()
-            return RAPCmds.Get({ Class = { Name = className }, GetId = function() return itemId end, _data = data or {} })
+            return RAPCmds.Get({Class = {Name = className}, GetId = function() return itemId end, _data = data or {}})
         end)
         if ok and type(r) == "number" then return r end
     end
     return 0
 end
 
+local function RecordBuy(DisplayName, Quantity, ItemPrice, Rap)
+    local totalCost = ItemPrice * Quantity
+    local totalRap = (Rap and Rap > 0 and Rap or ItemPrice) * Quantity
+    local s = State.stats
+    s.bought = (s.bought or 0) + Quantity
+    s.spent = (s.spent or 0) + totalCost
+    s.rap = (s.rap or 0) + totalRap
+
+    local rec = {t = os.time(), n = tostring(DisplayName), q = Quantity, p = ItemPrice, r = (Rap and Rap > 0 and Rap or ItemPrice)}
+    State.history[#State.history + 1] = rec
+    while #State.history > MAX_HISTORY do table.remove(State.history, 1) end
+    AddHistoryRow(rec)
+    SaveNow()
+    pcall(RefreshUI)
+end
+
 local function Purchase(UserId, ListingUid, Quantity, DisplayName, Rap, ItemPrice, Icon)
     local args = {
         UserId,
-        { [ListingUid] = Quantity },
+        {[ListingUid] = Quantity},
         {
             Caller = {
                 LineNumber = 527,
@@ -849,59 +1412,59 @@ local function Purchase(UserId, ListingUid, Quantity, DisplayName, Rap, ItemPric
         return PurchaseThing:InvokeServer(unpack(args))
     end)
 
-    slog("Ответ PurchaseThing:", DisplayName, "Success=", tostring(Success), "Result=", tostring(Result))
+    slog("PurchaseThing:", DisplayName, "x" .. tostring(Quantity), "Success=", tostring(Success), "Result=", tostring(Result))
 
     if Success and Result then
-        local totalCost = ItemPrice * Quantity
-        local totalRap = (Rap and Rap > 0 and Rap or ItemPrice) * Quantity
-        local itemPct = totalCost > 0 and (((totalRap - totalCost) / totalCost) * 100) or 0
-
-        Stats.BoughtCount = Stats.BoughtCount + Quantity
-        Stats.TotalSpent = Stats.TotalSpent + totalCost
-        Stats.TotalRap = Stats.TotalRap + totalRap
-
-        slog("КУПЛЕНО:", DisplayName, "x" .. Quantity, "за", Suffix(totalCost))
-        PushLogLine(string.format("%s x%d (%+.0f%%)", DisplayName, Quantity, itemPct))
+        RecordBuy(DisplayName, Quantity, ItemPrice, Rap)
         SendWebhook(DisplayName, Quantity, ItemPrice, Rap, Icon)
         return true
-    else
-        return false
     end
+    return false
 end
 
-local function ConfigHelper(i, name, itemObj)
-    if type(i) ~= "table" then return nil end
-    for _, v2 in ipairs(i) do
-        for _, v3 in ipairs(v2) do
-            if v3 == name or v3 == "All" then return v2
-            elseif v3 == "All Huges" and itemObj and itemObj.IsHuge and itemObj:IsHuge() then return v2
-            elseif v3 == "All Titanics" and itemObj and itemObj.IsTitanic and itemObj:IsTitanic() then return v2
-            elseif v3 == "All Gargantuans" and itemObj and itemObj.IsGargantuan and itemObj:IsGargantuan() then return v2
-            elseif v3 == "All Exclusives" and itemObj and itemObj.GetRarity and itemObj:GetRarity() and itemObj:GetRarity()._id == "Exclusive" then return v2
-            elseif v3 == "All Non Big Exclusives" and itemObj and itemObj.GetRarity and itemObj:GetRarity() and itemObj:GetRarity()._id == "Exclusive" and not (itemObj.IsHuge and itemObj:IsHuge()) and not (itemObj.IsTitanic and itemObj:IsTitanic()) and not (itemObj.IsGargantuan and itemObj:IsGargantuan()) then return v2
-            end
-        end
-    end
-end
-
-local function CheckVariants(i, itemObj)
+local function CheckVariants(rule, itemObj)
     if not itemObj then return true end
-    if not i.AllowGolden and itemObj.IsGolden and itemObj:IsGolden() then return false end
-    if not i.AllowRainbow and itemObj.IsRainbow and itemObj:IsRainbow() then return false end
-    if not i.AllowShiny and itemObj.IsShiny and itemObj:IsShiny() then return false end
+    if rule.AllowGolden == false and itemObj.IsGolden and itemObj:IsGolden() then return false end
+    if rule.AllowRainbow == false and itemObj.IsRainbow and itemObj:IsRainbow() then return false end
+    if rule.AllowShiny == false and itemObj.IsShiny and itemObj:IsShiny() then return false end
     return true
 end
 
-local function MaxPrice(i, cost)
-    local Number, Suf = tostring(i.MaxPrice):match("^(%d+%.?%d*)([kmbtKMBT]?)$")
+local function ConfigHelper(entries, name, itemObj)
+    if type(entries) ~= "table" then return nil end
+    for _, rule in ipairs(entries) do
+        if not RT.disabledRule[rule] and CheckVariants(rule, itemObj) then
+            local dis = RT.disabledItem[rule]
+            for _, entry in ipairs(rule) do
+                if not (dis and dis[entry]) then
+                    if entry == name or entry == "All" then return rule
+                    elseif entry == "All Huges" and itemObj and itemObj.IsHuge and itemObj:IsHuge() then return rule
+                    elseif entry == "All Titanics" and itemObj and itemObj.IsTitanic and itemObj:IsTitanic() then return rule
+                    elseif entry == "All Gargantuans" and itemObj and itemObj.IsGargantuan and itemObj:IsGargantuan() then return rule
+                    elseif entry == "All Exclusives" and itemObj and itemObj.GetRarity and itemObj:GetRarity() and itemObj:GetRarity()._id == "Exclusive" then return rule
+                    elseif entry == "All Non Big Exclusives" and itemObj and itemObj.GetRarity and itemObj:GetRarity() and itemObj:GetRarity()._id == "Exclusive"
+                        and not (itemObj.IsHuge and itemObj:IsHuge())
+                        and not (itemObj.IsTitanic and itemObj:IsTitanic())
+                        and not (itemObj.IsGargantuan and itemObj:IsGargantuan()) then
+                        return rule
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function MaxPrice(rule, cost)
+    local Number, Suf = tostring(rule.MaxPrice or ""):match("^(%d+%.?%d*)([kmbtKMBT]?)$")
     if not Number then return false end
     if cost > (tonumber(Number) * (Suffixes[Suf and Suf:lower() or ""] or 1)) then return false end
     return true
 end
 
-local function PercentOffRap(i, cost, rap)
-    if not i.PercentOffRap then return true end
-    local minPct = tonumber((tostring(i.PercentOffRap):gsub("%%", ""))) or 0
+local function PercentOffRap(rule, cost, rap)
+    if not rule.PercentOffRap then return true end
+    local minPct = tonumber((tostring(rule.PercentOffRap):gsub("%%", ""))) or 0
     if not rap or rap <= 0 then
         return false
     end
@@ -921,7 +1484,7 @@ local function TeleportToBooth(UserId)
     for _, v in pairs(folder:GetChildren()) do
         if tostring(v:GetAttribute("Owner")) == tostring(UserId) then
             local BoothCFrame = v:GetPivot()
-            Hrp.CFrame = CFrame.new(BoothCFrame.Position + BoothCFrame.LookVector * 5 + Vector3.new(0, 3, 0), BoothCFrame.Position)
+            Hrp.CFrame = CFrame.new(BoothCFrame.Position + BoothCFrame.LookVector * 4 + Vector3.new(0, 2.5, 0), BoothCFrame.Position)
             return true
         end
     end
@@ -929,14 +1492,20 @@ local function TeleportToBooth(UserId)
 end
 
 local function IsBoothData(t)
-    if type(t) ~= "table" or type(rawget(t, "Listings")) ~= "table" then return false end
-    return rawget(t, "Player") ~= nil or type(rawget(t, "PlayerID")) == "number"
+    if type(t) ~= "table" then return false end
+    local listings = rawget(t, "Listings")
+    if type(listings) ~= "table" then return false end
+    return rawget(t, "Player") ~= nil or type(rawget(t, "PlayerID")) == "number" or rawget(t, "Owner") ~= nil
 end
 
 local function OwnerOf(b)
-    local pid = rawget(b, "PlayerID")
+    local pid = rawget(b, "PlayerID") or rawget(b, "Owner")
     if type(pid) == "number" then
         return pid, Players:GetPlayerByUserId(pid)
+    end
+    if type(pid) == "string" and tonumber(pid) then
+        local numId = tonumber(pid)
+        return numId, Players:GetPlayerByUserId(numId)
     end
     local p = rawget(b, "Player")
     local ok, id = pcall(function() return p.UserId end)
@@ -1001,79 +1570,127 @@ local function CollectBooths()
     return out
 end
 
-local SeenListings = {}
-local function ScanOnce()
-    local curGems = tonumber(Currency.Get("Diamonds"))
-    if curGems then DiamondCount = curGems end
+local function ProcessListing(ownerId, uid, v, key)
+    local okCur, curGems = pcall(Currency.Get, "Diamonds")
+    if okCur and type(curGems) == "number" then
+        DiamondCount = curGems
+    end
 
-    local booths = CollectBooths()
-    for _, b in ipairs(booths) do
-        local ownerId = OwnerOf(b)
-        if ownerId and ownerId ~= LocalPlayer.UserId then
-            local listings = rawget(b, "Listings")
-            if type(listings) == "table" then
-                for uid, v in next, listings do
-                    local key = tostring(ownerId) .. ":" .. tostring(uid)
-                    if not SeenListings[key] and type(v) == "table" then
-                        SeenListings[key] = true
-                        local ItemPrice = rawget(v, "DiamondCost")
-                        if type(ItemPrice) == "number" and ItemPrice > 0 and ItemPrice <= DiamondCount then
-                            local itemObj, resolvedData = ResolveItemObj(v)
-                            local data = resolvedData or rawget(v, "ItemData") or (type(itemObj) == "table" and rawget(itemObj, "_data")) or {}
-                            local rawClass = (type(itemObj) == "table" and itemObj.Class) or (type(data) == "table" and (rawget(data, "Category") or rawget(data, "Class")))
-                            local cls = NormalizeClass(rawClass)
-                            local maxCat = cls and CategoryMaxPrice[cls]
-                            if maxCat and ItemPrice <= maxCat then
-                                local name = (type(itemObj) == "table" and type(itemObj.GetName) == "function" and itemObj:GetName())
-                                    or (type(data) == "table" and (rawget(data, "id") or rawget(data, "Name")))
-                                if name and not IsBlacklisted(name) then
-                                    local rule = ConfigHelper(Config[cls], name, itemObj)
-                                    if rule and CheckVariants(rule, itemObj) then
-                                        local itemId = (type(itemObj) == "table" and type(itemObj.GetId) == "function" and itemObj:GetId())
-                                            or (type(data) == "table" and rawget(data, "id")) or name
-                                        local rap = GetItemRap(itemObj, cls, itemId, data)
-                                        if MaxPrice(rule, ItemPrice) and PercentOffRap(rule, ItemPrice, rap) then
-                                            local am = (type(data) == "table" and (rawget(data, "_am") or rawget(data, "Amount"))) or rawget(v, "Amount") or 1
-                                            local qty = math.min(tonumber(am) or 1, math.floor(DiamondCount / ItemPrice))
-                                            if qty > 0 then
-                                                TeleportToBooth(ownerId)
-                                                task.wait(0.08)
-                                                local icon = (type(itemObj) == "table" and type(itemObj.GetIcon) == "function" and select(2, pcall(function() return itemObj:GetIcon() end))) or ""
-                                                if Purchase(ownerId, uid, qty, name, rap, ItemPrice, icon) then
-                                                    DiamondCount = math.max(0, DiamondCount - ItemPrice * qty)
-                                                    RefreshUI()
-                                                end
-                                            end
-                                        end
-                                    end
-                                end
-                            end
+    local ItemPrice = rawget(v, "DiamondCost")
+    if type(ItemPrice) ~= "number" or ItemPrice <= 0 then return end
+    if ItemPrice > DiamondCount then
+        return
+    end
+
+    local itemObj, resolvedData = ResolveItemObj(v)
+    local data = resolvedData or rawget(v, "ItemData") or (type(itemObj) == "table" and rawget(itemObj, "_data")) or {}
+    local rawClass = (type(itemObj) == "table" and itemObj.Class) or (type(data) == "table" and (rawget(data, "Category") or rawget(data, "Class")))
+    local cls = NormalizeClass(rawClass)
+    if not cls or RT.disabledCat[cls] then return end
+
+    local maxCat = CategoryMaxPrice[cls]
+    if not maxCat or ItemPrice > maxCat then return end
+
+    local name = (type(itemObj) == "table" and type(itemObj.GetName) == "function" and itemObj:GetName())
+        or (type(data) == "table" and (rawget(data, "id") or rawget(data, "Name")))
+    if not name or IsBlacklisted(name) then return end
+
+    local rule = ConfigHelper(Config[cls], name, itemObj)
+    if not rule then return end
+
+    local itemId = (type(itemObj) == "table" and type(itemObj.GetId) == "function" and itemObj:GetId())
+        or (type(data) == "table" and rawget(data, "id")) or name
+    local rap = GetItemRap(itemObj, cls, itemId, data)
+
+    if not MaxPrice(rule, ItemPrice) then return end
+    if not PercentOffRap(rule, ItemPrice, rap) then return end
+
+    local am = (type(data) == "table" and (rawget(data, "_am") or rawget(data, "Amount"))) or rawget(v, "Amount") or 1
+    local qty = math.min(tonumber(am) or 1, math.floor(DiamondCount / ItemPrice))
+    if qty <= 0 then return end
+
+    TeleportToBooth(ownerId)
+    task.wait(0.08)
+
+    local icon = (type(itemObj) == "table" and type(itemObj.GetIcon) == "function" and select(2, pcall(function() return itemObj:GetIcon() end))) or ""
+    Attempted[key] = true
+    if Purchase(ownerId, uid, qty, name, rap, ItemPrice, icon) then
+        DiamondCount = math.max(0, DiamondCount - ItemPrice * qty)
+        pcall(RefreshUI)
+    end
+end
+
+ScanBooths = function()
+    if Busy or not Alive or Teleporting then return end
+    Busy = true
+    BusySince = os.clock()
+    table.clear(Seen)
+    pcall(function()
+        local booths = CollectBooths()
+        if #booths == 0 then
+            SetStatus("Лавки не найдены (ожидание/хоп)")
+        else
+            SetStatus("Сканирую лавок: " .. tostring(#booths))
+        end
+        for _, b in ipairs(booths) do
+            if not Alive or Teleporting then break end
+            local ownerId = OwnerOf(b)
+            if ownerId and ownerId ~= LocalPlayer.UserId then
+                local listings = rawget(b, "Listings")
+                if type(listings) == "table" then
+                    for uid, v in next, listings do
+                        if not Alive or Teleporting then break end
+                        local key = tostring(ownerId) .. ":" .. tostring(uid)
+                        if not Seen[key] and not Attempted[key] and type(v) == "table" then
+                            Seen[key] = true
+                            ProcessListing(ownerId, uid, v, key)
                         end
                     end
                 end
             end
         end
-    end
+    end)
+    Busy = false
+    BusySince = 0
 end
 
-SetStatus("Сканирование...")
-getgenv().SNIPER_BOOTING = nil
+local Broadcast = Network:FindFirstChild("Booths_Broadcast")
+if Broadcast and Broadcast:IsA("RemoteEvent") then
+    Track(Broadcast.OnClientEvent:Connect(function()
+        Dirty, DirtyAt = true, os.clock()
+    end))
+end
+
+task.defer(ScanBooths)
 
 task.spawn(function()
-    local elapsed = 0
-    while true do
-        if not HopInProgress then
-            pcall(ScanOnce)
-            local left = math.max(0, math.ceil(STAY_SECONDS - elapsed))
-            SetStatus("Скан | Хоп через " .. tostring(left) .. "с")
-            if AutoReconnectEnabled and elapsed >= STAY_SECONDS then
-                elapsed = 0
-                DoServerHop()
+    local last = 0
+    while Alive do
+        if not Teleporting then
+            local now = os.clock()
+            if (Dirty and now - DirtyAt >= 0.1) or (now - last >= SCAN_INTERVAL) then
+                Dirty = false
+                last = now
+                ScanBooths()
+            end
+        end
+        task.wait(0.1)
+    end
+end)
+
+task.spawn(function()
+    while Alive do
+        if not Busy then
+            local ok, v = pcall(Currency.Get, "Diamonds")
+            if ok and type(v) == "number" then
+                DiamondCount = v
             end
         end
         task.wait(1)
-        if not HopInProgress then
-            elapsed = elapsed + 1
-        end
     end
 end)
+```[cite: 2, 3]
+
+### Что проверить после запуска
+1. **Разрешение HTTP-запросов в экзекуторе:** для получения списка серверов используется `HttpRequest` / `game:HttpGet`; если в экзекуторе отключён HTTP, скрипт автоматически переключится на обычный `TeleportService:Teleport`[cite: 2, 3].
+2. **Сохранение между хопами:** при наличии `writefile`/`readfile` список посещённых `JobId` и статистика сохраняются на диск и в `getgenv()`, поэтому при повторном запуске скрипт не кидает на тот же сервер по кругу[cite: 2, 3].
