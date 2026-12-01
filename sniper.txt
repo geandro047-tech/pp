@@ -1,10 +1,11 @@
 -- ============================================================================
--- PS99 SNIPER v4.10 Lite (Expanded Booth Finder + Scan Trace + v3.8 Purchase)
+-- PS99 SNIPER v4.11 Lite (Periodic Rescan Until Hop + v3.8 Purchase)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.10 Lite"
+local SCRIPT_VERSION = "v4.11 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
+local SCAN_INTERVAL = 1.5
 local MAX_HISTORY = 300
 local HISTORY_ROWS = 120
 
@@ -371,6 +372,7 @@ local function CommitFilters()
     SyncFilters()
     SaveNow()
     table.clear(Seen)
+    table.clear(Attempted)
     table.clear(LoggedSkip)
     Dirty, DirtyAt = true, os.clock()
     pcall(RefreshUI)
@@ -1381,12 +1383,6 @@ local function CollectBooths()
     return out
 end
 
-local function LogSkipOnce(key, reason)
-    if LoggedSkip[key] then return end
-    LoggedSkip[key] = true
-    slog("Пропуск лота:", key, "->", reason)
-end
-
 local function ProcessListing(ownerId, uid, v, key)
     local okCur, curGems = pcall(Currency.Get, "Diamonds")
     if okCur and type(curGems) == "number" then
@@ -1396,7 +1392,6 @@ local function ProcessListing(ownerId, uid, v, key)
     local ItemPrice = rawget(v, "DiamondCost")
     if type(ItemPrice) ~= "number" or ItemPrice <= 0 then return end
     if ItemPrice > DiamondCount then
-        Seen[key] = nil
         return
     end
 
@@ -1420,20 +1415,13 @@ local function ProcessListing(ownerId, uid, v, key)
         or (type(data) == "table" and rawget(data, "id")) or name
     local rap = GetItemRap(itemObj, cls, itemId, data)
 
-    if not MaxPrice(rule, ItemPrice) then
-        LogSkipOnce(key, "MaxPrice (" .. tostring(ItemPrice) .. " > " .. tostring(rule.MaxPrice) .. ")")
-        return
-    end
-    if not PercentOffRap(rule, ItemPrice, rap) then
-        LogSkipOnce(key, "PercentOffRap (price=" .. tostring(ItemPrice) .. ", rap=" .. tostring(rap) .. ", need=" .. tostring(rule.PercentOffRap) .. ")")
-        return
-    end
+    if not MaxPrice(rule, ItemPrice) then return end
+    if not PercentOffRap(rule, ItemPrice, rap) then return end
 
     local am = (type(data) == "table" and (rawget(data, "_am") or rawget(data, "Amount"))) or rawget(v, "Amount") or 1
     local qty = math.min(tonumber(am) or 1, math.floor(DiamondCount / ItemPrice))
     if qty <= 0 then return end
 
-    slog("Кандидат на покупку:", name, "cls=", cls, "price=", ItemPrice, "rap=", rap, "qty=", qty, "owner=", ownerId)
     TeleportToBooth(ownerId)
     task.wait(0.2)
 
@@ -1445,28 +1433,26 @@ local function ProcessListing(ownerId, uid, v, key)
     end
 end
 
-local lastBoothCountLog = -1
 ScanBooths = function()
     if Busy or not Alive or Teleporting then return end
     Busy = true
     BusySince = os.clock()
+    table.clear(Seen)
     pcall(function()
         local booths = CollectBooths()
-        if #booths ~= lastBoothCountLog then
-            lastBoothCountLog = #booths
-            slog("Найдено лавок в памяти:", #booths)
-        end
         if #booths == 0 then
             SetStatus("Лавки не найдены (ожидание/хоп)")
         else
             SetStatus("Сканирую лавок: " .. tostring(#booths))
         end
         for _, b in ipairs(booths) do
+            if not Alive or Teleporting then break end
             local ownerId = OwnerOf(b)
             if ownerId and ownerId ~= LocalPlayer.UserId then
                 local listings = rawget(b, "Listings")
                 if type(listings) == "table" then
                     for uid, v in next, listings do
+                        if not Alive or Teleporting then break end
                         local key = tostring(ownerId) .. ":" .. tostring(uid)
                         if not Seen[key] and not Attempted[key] and type(v) == "table" then
                             Seen[key] = true
@@ -1493,11 +1479,13 @@ task.defer(ScanBooths)
 task.spawn(function()
     local last = 0
     while Alive do
-        local now = os.clock()
-        if (Dirty and now - DirtyAt >= 0.15) or (now - last >= 1.5) then
-            Dirty = false
-            last = now
-            ScanBooths()
+        if not Teleporting then
+            local now = os.clock()
+            if (Dirty and now - DirtyAt >= 0.15) or (now - last >= SCAN_INTERVAL) then
+                Dirty = false
+                last = now
+                ScanBooths()
+            end
         end
         task.wait(0.15)
     end
