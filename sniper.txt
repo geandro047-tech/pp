@@ -1,10 +1,10 @@
 -- ============================================================================
--- PS99 SNIPER v4.11 Lite (Periodic Rescan Until Hop + v3.8 Purchase)
+-- PS99 SNIPER v4.13 Lite (No Forced Auto-Hop Loop + v3.8 Purchase + v4.12 Rules)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.11 Lite"
+local SCRIPT_VERSION = "v4.13 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
-local DEFAULT_AUTO_HOP = true
+local DEFAULT_AUTO_HOP = false
 local SCAN_INTERVAL = 1.5
 local MAX_HISTORY = 300
 local HISTORY_ROWS = 120
@@ -97,15 +97,15 @@ local Config = {
         "Exclusive Matryoshka Egg", "Exclusive Meme Egg", "Exclusive Midnight Egg", "Exclusive Neon Egg", "Exclusive Neon Twilight Egg", "Exclusive Nightmare Egg", "Exclusive Original Egg", "Exclusive Patchwork Egg", "Exclusive Sad Egg",
         "Exclusive Sketch Egg", "Exclusive Snow Globe Egg", "Exclusive Snowflake Egg", "Exclusive Soul Egg", "Exclusive Spirit Egg", "Exclusive SpongeBob Egg", "Exclusive Stargazing Egg", "Exclusive Super Coral Egg", "Exclusive Super Jelly Egg",
         "Exclusive Superhero Egg", "Exclusive Totem Egg", "Exclusive Treasure Egg", "Exclusive Valentine's Egg", "Exclusive Valkyrie Egg", "Exclusive Xmas Egg", "Exclusive Yin-Yang Egg", "Gargantuan Machine Grim Reaper Egg", "Grinch Egg", "Gym Egg",
-        "Huge Machine Angelus Egg", "Huge Machine Blurred Dominus Egg", "Huge Machine Butterfly Egg", "Huge Machine Kraken Egg", "Magma Unit Egg", "Valentine's Present", MaxPrice = "50m", PercentOffRap = "40%"}
+        "Huge Machine Angelus Egg", "Huge Machine Blurred Dominus Egg", "Huge Machine Butterfly Egg", "Huge Machine Kraken Egg", "Magma Unit Egg", "Valentine's Present", MaxPrice = "170m", PercentOffRap = "30%"}
     },
     ["Lootbox"] = {
         {"Hype Egg", "Hype Egg#2", "Hype Egg #3", "2026 New Year's Gift", "Adventurer's Lootbox", "Global Event Gift", "Halloween Lucky Block Gift", "Titanic Easter Gift", "Time Trial Gift", "2023 Titanic Christmas Present", "2024 Anniversary Gift", "2024 Gargantuan Christmas Present",
         "2024 New Year's Gift", "2025 New Year's Gift", "Adoption Gift", "Autumn Gift", "Basketball Gift", "Buff Gym Gift", "Candy Corn Gift", "Clan Gift", "Clan Gift #2", "Color Gift", "Cosmic Basketball Gift", "Dino Gift", "Doodle Gift",
         "Elemental Gift", "Evil Gift", "Ghostface Gift", "Glitched Gift", "Good Gift", "Good vs. Evil Gift", "Graffiti Gift", "Gym Gift", "Hellfire Gift", "Huge Easter Gift", "Jolly Gift", "Love Gift", "Lucky Gift", "Magma Tower Defense Gift",
         "Matrix Tower Defense Gift", "Meteor Gift", "Pet Games Gift", "Pumpkin Gift", "Rave Gift", "School Gift", "Slime Gift", "Snowflake Gift", "Spider Gift", "Summer Gift", "Sun Angelus Gift", "Tower Defense Gift", "Tropical Gift",
-        "Turkey Gift", "Wooden Gift", MaxPrice = "50m", PercentOffRap = "50%"},
-        {"All Exclusives", MaxPrice = "50m", PercentOffRap = "50%"}
+        "Turkey Gift", "Wooden Gift", MaxPrice = "100m", PercentOffRap = "25%"},
+        {"All Exclusives", MaxPrice = "100m", PercentOffRap = "30%"}
     },
     ["Ultimate"] = {
         {"All Exclusives", MaxPrice = "50m", PercentOffRap = "40%"}
@@ -251,6 +251,7 @@ local function LoadState()
 end
 
 local State = LoadState()
+State.autoHop = false
 env.SNIPER_LITE_STATE = State
 
 local function SaveNow()
@@ -261,6 +262,7 @@ local function SaveNow()
         end)
     end
 end
+SaveNow()
 
 -- ============================================================================
 -- ФИЛЬТРЫ И СОСТОЯНИЕ РАБОТЫ
@@ -270,7 +272,6 @@ local RuleKeys, RuleDefaults = {}, {}
 local CategoryMaxPrice = {}
 local Seen = {}
 local Attempted = {}
-local LoggedSkip = {}
 local Dirty, DirtyAt = true, 0
 local Busy = false
 local DiamondCount = 0
@@ -327,14 +328,18 @@ local function InitFilters()
             end
 
             local ov = f.ov[rk]
-            if type(ov) == "table" and ov.bmp == rule.MaxPrice and ov.bpct == rule.PercentOffRap then
-                if type(ov.mp) == "string" and ParseMaxPrice(ov.mp) then
-                    rule.MaxPrice = ov.mp
-                end
-                if type(ov.pct) == "string" then
-                    local n, ok = ParsePct(ov.pct)
-                    if ok then
-                        rule.PercentOffRap = (n == nil) and nil or FormatPct(n)
+            if type(ov) == "table" then
+                if cat == "Egg" or cat == "Lootbox" then
+                    f.ov[rk] = nil
+                elseif ov.bmp == rule.MaxPrice and ov.bpct == rule.PercentOffRap then
+                    if type(ov.mp) == "string" and ParseMaxPrice(ov.mp) then
+                        rule.MaxPrice = ov.mp
+                    end
+                    if type(ov.pct) == "string" then
+                        local n, ok = ParsePct(ov.pct)
+                        if ok then
+                            rule.PercentOffRap = (n == nil) and nil or FormatPct(n)
+                        end
                     end
                 end
             end
@@ -372,8 +377,6 @@ local function CommitFilters()
     SyncFilters()
     SaveNow()
     table.clear(Seen)
-    table.clear(Attempted)
-    table.clear(LoggedSkip)
     Dirty, DirtyAt = true, os.clock()
     pcall(RefreshUI)
 end
@@ -391,7 +394,7 @@ local function ApplyOptimization(enable)
 end
 
 -- ============================================================================
--- СМЕНА СЕРВЕРА
+-- СМЕНА СЕРВЕРА (ТОЛЬКО ПО ЗАПРОСУ / КНОПКЕ)
 -- ============================================================================
 local function ForceTeleportPlaza()
     pcall(function()
@@ -415,12 +418,12 @@ local function DoServerHop()
     HopElapsed = 0
     SaveNow()
     SetStatus("Смена сервера...")
-    slog("Хоп на PlaceId:", PLAZA_PLACE_ID)
+    slog("Ручной/включённый хоп на PlaceId:", PLAZA_PLACE_ID)
     ForceTeleportPlaza()
     task.delay(6, function()
         if Alive and Teleporting then
             Teleporting = false
-            SetStatus("Ожидание смены сервера...")
+            SetStatus("Снайпер активен")
             pcall(RefreshUI)
         end
     end)
@@ -839,7 +842,7 @@ local function BuildUI()
 
     local autoHopBtn = Instance.new("TextButton")
     autoHopBtn.Size = UDim2.new(0.46, 0, 1, 0)
-    autoHopBtn.BackgroundColor3 = Color3.fromRGB(42, 145, 88)
+    autoHopBtn.BackgroundColor3 = Color3.fromRGB(68, 74, 86)
     autoHopBtn.TextColor3 = Color3.new(1, 1, 1)
     autoHopBtn.Font = Enum.Font.GothamBold
     autoHopBtn.TextSize = 11
@@ -1441,7 +1444,7 @@ ScanBooths = function()
     pcall(function()
         local booths = CollectBooths()
         if #booths == 0 then
-            SetStatus("Лавки не найдены (ожидание/хоп)")
+            SetStatus("Лавки не найдены")
         else
             SetStatus("Сканирую лавок: " .. tostring(#booths))
         end
