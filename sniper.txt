@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.15 Lite (Anti-Full Server + Visited TTL + Stuck Load Watchdog)
+-- PS99 SNIPER v4.16 Lite (v3.8 Flow + Ready-After-Scan Hop + Anti-Full + Load Watchdog)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.15 Lite"
+local SCRIPT_VERSION = "v4.16 Lite"
 local DEBUG = false
 local STAY_SECONDS = 30
 local AUTO_RECONNECT_DEFAULT = true
@@ -50,6 +50,7 @@ if env.SNIPER_BOOTING and (os.clock() - (env.SNIPER_BOOT_STARTED or 0)) < LOAD_S
 end
 env.SNIPER_BOOTING = true
 env.SNIPER_BOOT_STARTED = os.clock()
+env.SNIPER_FULLY_LOADED = false
 
 if type(env.SNIPER_LITE_STOP) == "function" then
     pcall(env.SNIPER_LITE_STOP)
@@ -76,8 +77,10 @@ local Alive = true
 local Connections = {}
 local GuiRoot = nil
 local Teleporting = false
+local ReadyToHop = false
 local HopElapsed = 0
 local BusySince = 0
+local LastHopTargetJobId = nil
 local AutoReconnectEnabled = AUTO_RECONNECT_DEFAULT
 
 local function Track(conn)
@@ -89,6 +92,7 @@ end
 
 local function StopScript()
     Alive = false
+    ReadyToHop = false
     env.SNIPER_BOOTING = nil
     for _, c in ipairs(Connections) do
         pcall(function() c:Disconnect() end)
@@ -312,7 +316,7 @@ local Dirty, DirtyAt = true, 0
 local Busy = false
 local DiamondCount = 0
 local Currency = nil
-local StatusLine = "Запуск..."
+local StatusLine = "Загрузка..."
 local RefreshUI = function() end
 local AddHistoryRow = function() end
 local ClearHistoryRows = function() end
@@ -541,7 +545,6 @@ local function FetchPopulatedServer()
             local jobId = srv.id
             local playing = tonumber(srv.playing) or 0
             local maxPlayers = tonumber(srv.maxPlayers) or 0
-            -- Берём наполненные серверы, но гарантированно не забитые до отказа
             local safeMax = maxPlayers > 2 and (maxPlayers - 2) or (maxPlayers > 0 and (maxPlayers - 1) or 45)
             if type(jobId) == "string" and jobId ~= "" and jobId ~= game.JobId then
                 if not visited[jobId] and playing >= 12 and playing <= safeMax then
@@ -574,11 +577,15 @@ Track(TeleportService.TeleportInitFailed:Connect(function(player, result, errorM
     if player == LocalPlayer then
         Teleporting = false
         HopElapsed = 0
+        if type(LastHopTargetJobId) == "string" and LastHopTargetJobId ~= "" then
+            env.SNIPER_VISITED_JOBS[LastHopTargetJobId] = os.clock()
+            LastHopTargetJobId = nil
+        end
         dlog("TeleportInitFailed:", tostring(result), tostring(errorMessage))
-        SetStatus("Телепорт не удался — новый сервер...")
+        SetStatus("Сервер недоступен — ищу другой...")
         task.defer(function()
             task.wait(1.5)
-            if Alive and State.autoHop and not Teleporting then
+            if Alive and State.autoHop and ReadyToHop and not Teleporting then
                 DoServerHop()
             end
         end)
@@ -586,7 +593,7 @@ Track(TeleportService.TeleportInitFailed:Connect(function(player, result, errorM
 end))
 
 function DoServerHop()
-    if not Alive or Teleporting then return end
+    if not Alive or Teleporting or not ReadyToHop then return end
     Busy = false
     BusySince = 0
     Teleporting = true
@@ -596,6 +603,7 @@ function DoServerHop()
     SetStatus("Поиск наполненного сервера...")
     local target = FetchPopulatedServer()
     if target and target.id then
+        LastHopTargetJobId = target.id
         env.SNIPER_VISITED_JOBS[target.id] = os.clock()
         SetStatus(string.format("Хоп (%d/%d чел)...", target.playing, target.maxPlayers > 0 and target.maxPlayers or 50))
         slog("Хоп на сервер:", target.id, "игроков:", target.playing .. "/" .. tostring(target.maxPlayers))
@@ -603,7 +611,7 @@ function DoServerHop()
             TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, target.id, LocalPlayer)
         end)
         if not okTp then
-            env.SNIPER_VISITED_JOBS[target.id] = nil
+            LastHopTargetJobId = nil
             Teleporting = false
             SetStatus("Ошибка телепорта — повтор...")
         end
@@ -613,7 +621,7 @@ function DoServerHop()
         Teleporting = false
     end
 
-    task.delay(7, function()
+    task.delay(8, function()
         if Alive and Teleporting then
             Teleporting = false
             SetStatus("Снайпер активен")
@@ -1098,7 +1106,11 @@ local function BuildUI()
     end))
 
     Track(hopNowBtn.MouseButton1Click:Connect(function()
-        task.spawn(DoServerHop)
+        if ReadyToHop then
+            task.spawn(DoServerHop)
+        else
+            SetStatus("Жду загрузку и 1-й скан...")
+        end
     end))
 
     local optBtn = Instance.new("TextButton")
@@ -1209,7 +1221,8 @@ local function BuildUI()
             local profit = (s.rap or 0) - (s.spent or 0)
             local interval = tonumber(State.hopInterval) or STAY_SECONDS
             local left = math.max(0, math.ceil(interval - HopElapsed))
-            local hopInfo = State.autoHop and ("Хоп через " .. tostring(left) .. "с") or "Авто-хоп выкл"
+            local hopInfo = not State.autoHop and "Авто-хоп выкл"
+                or (not ReadyToHop and "Загрузка / скан..." or ("Хоп через " .. tostring(left) .. "с"))
             summaryLbl.Text = string.format(
                 "%s (%s)\nБаланс: %s | Куплено: %d шт | Потрачено: %s | RAP: %s | Профит: %s",
                 StatusLine, hopInfo, Suffix(DiamondCount), s.bought or 0, Suffix(s.spent or 0), Suffix(s.rap or 0), SuffixSigned(profit)
@@ -1243,13 +1256,13 @@ Track(RunService.Heartbeat:Connect(function(dt)
     end
 
     local interval = tonumber(State.hopInterval) or STAY_SECONDS
-    if State.autoHop and not Teleporting then
+    if State.autoHop and ReadyToHop and not Busy and not Teleporting then
         HopElapsed += dt
         if HopElapsed >= interval then
             HopElapsed = 0
             task.spawn(DoServerHop)
         end
-    else
+    elseif not ReadyToHop or Teleporting then
         HopElapsed = 0
     end
 
@@ -1261,9 +1274,10 @@ Track(RunService.Heartbeat:Connect(function(dt)
 end))
 
 -- ============================================================================
--- ЛОГИКА СКАНИРОВАНИЯ И ПОКУПКИ В TRADING PLAZA
+-- ЛОГИКА СКАНИРОВАНИЯ И ПОКУПКИ В TRADING PLAZA (СТРОГО ПОСЛЕ ЗАГРУЗКИ)
 -- ============================================================================
 if not game:IsLoaded() then
+    SetStatus("Жду загрузку клиента...")
     game.Loaded:Wait()
 end
 
@@ -1288,8 +1302,9 @@ if game.PlaceId ~= PLAZA_PLACE_ID then
     return
 end
 
+SetStatus("Жду загрузку персонажа и данных...")
 local loadWait = 0
-while not LocalPlayer:GetAttribute("__LOADED") and loadWait < 5 do
+while (not LocalPlayer:GetAttribute("__LOADED") or not LocalPlayer.Character) and loadWait < 10 do
     task.wait(0.25)
     loadWait += 0.25
 end
@@ -1298,15 +1313,16 @@ local getUpvals = (type(getupvalues) == "function" and getupvalues)
     or (debug and type(debug.getupvalues) == "function" and debug.getupvalues)
     or nil
 
-local Library = ReplicatedStorage:WaitForChild("Library", 15)
-local ClientLib = Library and Library:WaitForChild("Client", 15)
+SetStatus("Загрузка модулей Plaza...")
+local Library = ReplicatedStorage:WaitForChild("Library", 20)
+local ClientLib = Library and Library:WaitForChild("Client", 20)
 local ItemsModule = Library and Library:FindFirstChild("Items")
 local ItemsLib = ItemsModule and require(ItemsModule) or nil
-local BoothCmds = ClientLib and require(ClientLib:WaitForChild("BoothCmds", 15))
-Currency = ClientLib and require(ClientLib:WaitForChild("CurrencyCmds", 15))
+local BoothCmds = ClientLib and require(ClientLib:WaitForChild("BoothCmds", 20))
+Currency = ClientLib and require(ClientLib:WaitForChild("CurrencyCmds", 20))
 local RAPCmds = ClientLib and ClientLib:FindFirstChild("RAPCmds") and require(ClientLib:FindFirstChild("RAPCmds")) or nil
-local Network = ReplicatedStorage:WaitForChild("Network", 15)
-local PurchaseThing = Network and Network:WaitForChild("Booths_RequestPurchase", 15)
+local Network = ReplicatedStorage:WaitForChild("Network", 20)
+local PurchaseThing = Network and Network:WaitForChild("Booths_RequestPurchase", 20)
 
 if not BoothCmds or not Currency or not Network or not PurchaseThing then
     SetStatus("Ошибка загрузки модулей — реконнект...")
@@ -1323,7 +1339,7 @@ env.SNIPER_BOOTING = nil
 
 DiamondCount = Currency.Get("Diamonds") or 0
 slog("Баланс гемов:", DiamondCount)
-SetStatus("Снайпер активен")
+SetStatus("Первый скан лавок...")
 
 local function SendWebhook(DisplayName, Quantity, Spent, Rap, Icon)
     if not HttpRequest or Webhook == "Webhook Here" or Webhook == "" then return end
@@ -1678,6 +1694,12 @@ ScanBooths = function()
                     end
                 end
             end
+        end
+        if not ReadyToHop then
+            ReadyToHop = true
+            HopElapsed = 0
+            SetStatus("Снайпер активен")
+            slog("Загрузка и 1-й скан завершены — автохоп разрешён")
         end
     end)
     Busy = false
