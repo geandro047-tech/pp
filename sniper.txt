@@ -1,9 +1,9 @@
 -- ============================================================================
--- PS99 SNIPER v4.4 Lite (Fixed Buy + Timer Hop + Filters + Stats + Save)
+-- PS99 SNIPER v4.5 Lite (v3.8 Purchase & Hop + Simple UI + Filters + Save)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.4 Lite"
+local SCRIPT_VERSION = "v4.5 Lite"
 local PLAZA_PLACE_ID = 15502339080
-local DEFAULT_HOP_SECONDS = 60
+local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
 local MAX_HISTORY = 300
 local HISTORY_ROWS = 120
@@ -52,11 +52,11 @@ end
 env.SNIPER_LITE_STOP = StopScript
 
 local function slog(...)
-    pcall(print, "[SNIPER] " .. table.concat({...}, " "))
+    pcall(print, "[SNIPER " .. SCRIPT_VERSION .. "] " .. table.concat({...}, " "))
 end
 
 local function swarn(...)
-    pcall(warn, "[SNIPER] " .. table.concat({...}, " "))
+    pcall(warn, "[SNIPER " .. SCRIPT_VERSION .. "] " .. table.concat({...}, " "))
 end
 
 -- ============================================================================
@@ -374,29 +374,21 @@ local function ApplyOptimization(enable)
 end
 
 -- ============================================================================
--- НАДЁЖНЫЙ АВТОХОП С ПОВТОРОМ И ЛОГАМИ
+-- СМЕНА СЕРВЕРА (КАК В v3.8)
 -- ============================================================================
-Track(TeleportService.TeleportInitFailed:Connect(function(player, result, errMsg)
+local function ForceTeleportPlaza()
+    pcall(function()
+        TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
+    end)
+end
+
+Track(TeleportService.TeleportInitFailed:Connect(function(player, result)
     if player == LocalPlayer then
         Teleporting = false
         HopElapsed = 0
-        swarn("TeleportInitFailed:", tostring(result), tostring(errMsg))
-        SetStatus("Телепорт отклонён (" .. tostring(result) .. "), повтор...")
+        SetStatus("Телепорт отклонён (" .. tostring(result) .. ")")
     end
 end))
-
-Track(LocalPlayer.OnTeleport:Connect(function(tpState)
-    if tpState == Enum.TeleportState.Started or tpState == Enum.TeleportState.InProgress then
-        Teleporting = true
-        SaveNow()
-    elseif tpState == Enum.TeleportState.Failed then
-        Teleporting = false
-        HopElapsed = 0
-        SetStatus("OnTeleport Failed — повтор через таймер")
-    end
-end))
-
-local HopAttemptToken = 0
 
 local function DoServerHop()
     if not Alive or Teleporting then return end
@@ -404,48 +396,14 @@ local function DoServerHop()
     BusySince = 0
     Teleporting = true
     HopElapsed = 0
-    HopAttemptToken += 1
-    local myToken = HopAttemptToken
     SaveNow()
-
-    slog("Старт хопа на PlaceId:", PLAZA_PLACE_ID, "токен:", myToken)
-    SetStatus("Выполняю хоп...")
-
-    local done = false
-    local function tryMethod(label, fn)
-        if done or not Alive then return false end
-        local ok, err = pcall(fn)
-        slog("Метод", label, "-> ok:", tostring(ok), "err:", tostring(err))
-        if ok then
-            done = true
-            return true
-        end
-        return false
-    end
-
-    tryMethod("TeleportAsync", function()
-        local opts = Instance.new("TeleportOptions")
-        opts.ShouldReserveServer = false
-        TeleportService:TeleportAsync(PLAZA_PLACE_ID, {LocalPlayer}, opts)
-    end)
-
-    if not done then
-        tryMethod("Teleport", function()
-            TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
-        end)
-    end
-
-    if not done then
-        Teleporting = false
-        SetStatus("Не удалось вызвать телепорт (см. F9)")
-        return
-    end
-
-    task.delay(5, function()
-        if Alive and myToken == HopAttemptToken and Teleporting then
+    SetStatus("Смена сервера...")
+    slog("Хоп на PlaceId:", PLAZA_PLACE_ID)
+    ForceTeleportPlaza()
+    task.delay(6, function()
+        if Alive and Teleporting then
             Teleporting = false
-            HopElapsed = math.max(0, (tonumber(State.hopInterval) or DEFAULT_HOP_SECONDS) - 4)
-            SetStatus("Сервер не сменил — повтор через 4с")
+            SetStatus("Ожидание смены сервера...")
             RefreshUI()
         end
     end)
@@ -1069,42 +1027,43 @@ Track(RunService.Heartbeat:Connect(function(dt)
 end))
 
 -- ============================================================================
--- ЛОГИКА СКАНИРОВАНИЯ И ПОКУПКИ В TRADING PLAZA
+-- ЛОГИКА СКАНИРОВАНИЯ И ПОКУПКИ В TRADING PLAZA (КАК В v3.8)
 -- ============================================================================
 if game.PlaceId ~= PLAZA_PLACE_ID then
-    SetStatus("Не Trading Plaza — ждём хоп/смену плейса")
+    SetStatus("Не в Trading Plaza — телепортирую...")
+    task.spawn(function()
+        while Alive and game.PlaceId ~= PLAZA_PLACE_ID do
+            ForceTeleportPlaza()
+            task.wait(4)
+        end
+    end)
     return
 end
 
-local function SafeRequire(inst)
-    if not inst then return nil end
-    local ok, mod = pcall(require, inst)
-    return ok and mod or nil
+local loadWait = 0
+while not LocalPlayer:GetAttribute("__LOADED") and loadWait < 5 do
+    task.wait(0.25)
+    loadWait += 0.25
 end
+
+local HttpRequest = (syn and syn.request) or http_request or request or (http and http.request)
+local getUpvals = (type(getupvalues) == "function" and getupvalues)
+    or (debug and type(debug.getupvalues) == "function" and debug.getupvalues)
+    or nil
 
 local Library = ReplicatedStorage:WaitForChild("Library", 20)
 local ClientLib = Library and Library:WaitForChild("Client", 20)
-local BoothCmds = SafeRequire(ClientLib and ClientLib:FindFirstChild("BoothCmds"))
-Currency = SafeRequire(ClientLib and ClientLib:FindFirstChild("CurrencyCmds"))
-local RAPCmds = SafeRequire(ClientLib and ClientLib:FindFirstChild("RAPCmds"))
+local ItemsModule = Library and Library:FindFirstChild("Items")
+local ItemsLib = ItemsModule and require(ItemsModule) or nil
+local BoothCmds = ClientLib and require(ClientLib:WaitForChild("BoothCmds", 20))
+Currency = ClientLib and require(ClientLib:WaitForChild("CurrencyCmds", 20))
+local RAPCmds = ClientLib and ClientLib:FindFirstChild("RAPCmds") and require(ClientLib:FindFirstChild("RAPCmds")) or nil
 local Network = ReplicatedStorage:WaitForChild("Network", 20)
+local PurchaseThing = Network and Network:WaitForChild("Booths_RequestPurchase", 20)
 
-local PurchaseThing = nil
-if Network then
-    PurchaseThing = Network:FindFirstChild("Booths_RequestPurchase")
-    if not PurchaseThing then
-        for _, d in ipairs(Network:GetDescendants()) do
-            if (d:IsA("RemoteFunction") or d:IsA("RemoteEvent")) and tostring(d.Name):lower():find("purchase", 1, true) then
-                PurchaseThing = d
-                break
-            end
-        end
-    end
-end
-
-if not Currency or not PurchaseThing then
-    SetStatus("Модули/ремот покупки не найдены")
-    swarn("Не найдены Currency или ремонт покупки.")
+if not BoothCmds or not Currency or not Network or not PurchaseThing then
+    SetStatus("Ошибка модулей Plaza")
+    swarn("Не найдены модули/ремоуты")
     return
 end
 
@@ -1121,13 +1080,72 @@ local function IsBlacklisted(name)
     return false
 end
 
+local function ResolveItemObj(rawListing)
+    local item = type(rawListing) == "table" and (rawget(rawListing, "Item") or rawget(rawListing, "item")) or nil
+    if type(item) == "table" and type(item.GetName) == "function" then
+        return item
+    end
+    local data = type(rawListing) == "table" and (rawget(rawListing, "ItemData") or rawget(rawListing, "itemData") or rawget(rawListing, "_data") or rawListing) or nil
+    if type(data) == "table" and ItemsLib then
+        local rawCat = rawget(data, "Category") or rawget(data, "Class") or (type(rawget(data, "_data")) == "table" and (rawget(rawget(data, "_data"), "Category") or rawget(rawget(data, "_data"), "Class"))) or nil
+        local normCat = NormalizeClass(rawCat)
+        local id = rawget(data, "id") or (type(rawget(data, "_data")) == "table" and rawget(rawget(data, "_data"), "id")) or nil
+        if id and type(ItemsLib) == "table" then
+            local candidates = {}
+            if type(rawCat) == "string" then table.insert(candidates, rawCat) end
+            if normCat and normCat ~= rawCat then table.insert(candidates, normCat) end
+            if normCat == "Misc" then
+                table.insert(candidates, "Consumable")
+                table.insert(candidates, "Misc")
+            elseif normCat == "Potion" then
+                table.insert(candidates, "Potion")
+            elseif normCat == "Lootbox" then
+                table.insert(candidates, "Lootbox")
+            end
+            for _, cName in ipairs(candidates) do
+                local ok, built = pcall(function()
+                    if ItemsLib[cName] and type(ItemsLib[cName]) == "function" then
+                        return ItemsLib[cName](id, rawget(data, "_data") or data)
+                    end
+                end)
+                if ok and type(built) == "table" then
+                    return built, data
+                end
+            end
+        end
+    end
+    return item, data
+end
+
+local function GetItemRap(itemObj, className, itemId, data)
+    if type(itemObj) == "table" and type(itemObj.GetRAP) == "function" then
+        local ok, r = pcall(function() return itemObj:GetRAP() end)
+        if ok and type(r) == "number" then return r end
+    end
+    if RAPCmds and type(RAPCmds.Get) == "function" then
+        local ok, r = pcall(function()
+            return RAPCmds.Get({Class = {Name = className}, GetId = function() return itemId end, _data = data or {}})
+        end)
+        if ok and type(r) == "number" then return r end
+    end
+    return 0
+end
+
+local function CheckVariants(rule, itemObj)
+    if not itemObj then return true end
+    if rule.AllowGolden == false and itemObj.IsGolden and itemObj:IsGolden() then return false end
+    if rule.AllowRainbow == false and itemObj.IsRainbow and itemObj:IsRainbow() then return false end
+    if rule.AllowShiny == false and itemObj.IsShiny and itemObj:IsShiny() then return false end
+    return true
+end
+
 local function MatchRule(className, name, itemObj)
     if RT.disabledCat[className] then return nil end
     local entries = Config[className]
     if type(entries) ~= "table" then return nil end
 
     for _, rule in ipairs(entries) do
-        if not RT.disabledRule[rule] then
+        if not RT.disabledRule[rule] and CheckVariants(rule, itemObj) then
             local dis = RT.disabledItem[rule]
             for _, entry in ipairs(rule) do
                 if not (dis and dis[entry]) then
@@ -1152,8 +1170,9 @@ end
 local function CheckPriceAndRap(rule, cost, rap)
     local maxVal = ParseMaxPrice(rule.MaxPrice)
     if not maxVal or cost > maxVal then return false end
-    if rule.PercentOffRap and rap and rap > 0 then
+    if rule.PercentOffRap then
         local minPct = tonumber((tostring(rule.PercentOffRap):gsub("%%", ""))) or 0
+        if not rap or rap <= 0 then return false end
         if ((rap - cost) / rap) * 100 < minPct then return false end
     end
     return true
@@ -1162,20 +1181,18 @@ end
 local function TeleportToBooth(ownerId)
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    local booths = workspace:FindFirstChild("__THINGS") and workspace.__THINGS:FindFirstChild("Booths")
-    if not hrp or not booths then return true end
-    for _, b in ipairs(booths:GetChildren()) do
-        if tostring(b:GetAttribute("Owner")) == tostring(ownerId) then
-            local okP, cf = pcall(function() return b:GetPivot() end)
-            if okP and cf then
-                pcall(function()
-                    hrp.CFrame = CFrame.new(cf.Position + cf.LookVector * 5 + Vector3.new(0, 3, 0), cf.Position)
-                end)
-                return true
-            end
+    if not hrp then return false end
+    local things = workspace:FindFirstChild("__THINGS")
+    local folder = things and things:FindFirstChild("Booths")
+    if not folder then return false end
+    for _, v in ipairs(folder:GetChildren()) do
+        if tostring(v:GetAttribute("Owner")) == tostring(ownerId) then
+            local cf = v:GetPivot()
+            hrp.CFrame = CFrame.new(cf.Position + cf.LookVector * 5 + Vector3.new(0, 3, 0), cf.Position)
+            return true
         end
     end
-    return true
+    return false
 end
 
 local function RecordBuy(name, qty, price, rap)
@@ -1194,64 +1211,86 @@ local function RecordBuy(name, qty, price, rap)
 end
 
 local function BuyListing(ownerId, uid, qty, name, rap, price)
-    local ok, res
-    if PurchaseThing:IsA("RemoteFunction") then
-        ok, res = pcall(function()
-            return PurchaseThing:InvokeServer(ownerId, {[uid] = qty})
-        end)
-    elseif PurchaseThing:IsA("RemoteEvent") then
-        ok, res = pcall(function()
-            PurchaseThing:FireServer(ownerId, {[uid] = qty})
-            return true
-        end)
-    end
+    local args = {
+        ownerId,
+        {[uid] = qty},
+        {
+            Caller = {
+                LineNumber = 527,
+                ScriptClass = "ModuleScript",
+                Variadic = false,
+                Traceback = "ReplicatedStorage.Library.Client.BoothCmds:527 function PromptPurchase2\nReplicatedStorage.Library.Client.BoothCmds:654 function promptOtherPlayerBooth2\nReplicatedStorage.Library.Client.BoothCmds:157",
+                ScriptPath = "ReplicatedStorage.Library.Client.BoothCmds",
+                FunctionName = "PromptPurchase2",
+                Handle = "function: 0x0000000000000000",
+                ScriptType = "Instance",
+                ParameterCount = 2,
+                SourceIdentifier = "ReplicatedStorage.Library.Client.BoothCmds"
+            }
+        }
+    }
+
+    local ok, res = pcall(function()
+        return PurchaseThing:InvokeServer(unpack(args))
+    end)
+    slog("Покупка:", name, "x" .. tostring(qty), "ok=", tostring(ok), "res=", tostring(res))
     if ok and res then
-        slog("Куплено:", name, "x" .. tostring(qty), "за", Suffix(price * qty))
         RecordBuy(name, qty, price, rap)
         return true
     end
     return false
 end
 
-local getUpvals = (type(getupvalues) == "function" and getupvalues)
-    or (debug and type(debug.getupvalues) == "function" and debug.getupvalues)
-    or nil
-
 local UpvalSources = nil
 local function GetUpvalSources()
     if UpvalSources then return UpvalSources end
-    local res, seen = {}, {}
-    local function walk(fn, d)
-        if d > 3 or type(fn) ~= "function" or seen[fn] or not getUpvals then return end
+    local sources, seen = {}, {}
+    local function walk(fn, depth)
+        if depth > 3 or type(fn) ~= "function" or seen[fn] or not getUpvals then return end
         seen[fn] = true
         local ok, ups = pcall(getUpvals, fn)
         if ok and type(ups) == "table" then
             for _, u in next, ups do
                 if type(u) == "table" and not seen[u] then
                     seen[u] = true
-                    res[#res + 1] = u
+                    table.insert(sources, u)
                 elseif type(u) == "function" then
-                    walk(u, d + 1)
+                    walk(u, depth + 1)
                 end
             end
         end
     end
-    if BoothCmds then
-        for _, v in next, BoothCmds do
-            if type(v) == "function" then walk(v, 1) end
-        end
+    for _, v in next, BoothCmds do
+        if type(v) == "function" then walk(v, 1) end
     end
-    UpvalSources = res
-    return res
+    UpvalSources = sources
+    return sources
+end
+
+local function IsBoothData(t)
+    if type(t) ~= "table" or type(rawget(t, "Listings")) ~= "table" then return false end
+    return rawget(t, "Player") ~= nil or type(rawget(t, "PlayerID")) == "number"
+end
+
+local function OwnerOf(b)
+    local pid = rawget(b, "PlayerID")
+    if type(pid) == "number" then
+        return pid, Players:GetPlayerByUserId(pid)
+    end
+    local p = rawget(b, "Player")
+    local ok, id = pcall(function() return p.UserId end)
+    if ok and type(id) == "number" then
+        return id, p
+    end
 end
 
 local function CollectBooths()
     local out, seen = {}, {}
     local function add(t)
         if type(t) ~= "table" or seen[t] then return end
-        if type(rawget(t, "Listings")) == "table" and (rawget(t, "Player") ~= nil or type(rawget(t, "PlayerID")) == "number") then
+        if IsBoothData(t) then
             seen[t] = true
-            out[#out + 1] = t
+            table.insert(out, t)
         end
     end
     for _, src in ipairs(GetUpvalSources()) do
@@ -1273,8 +1312,8 @@ local function HandleListing(ownerId, uid, v, key)
         return
     end
 
-    local itemObj = rawget(v, "Item")
-    local data = rawget(v, "ItemData") or (type(itemObj) == "table" and rawget(itemObj, "_data")) or {}
+    local itemObj, data = ResolveItemObj(v)
+    data = data or rawget(v, "ItemData") or (type(itemObj) == "table" and rawget(itemObj, "_data")) or {}
     local rawClass = (type(itemObj) == "table" and itemObj.Class) or (type(data) == "table" and (rawget(data, "Category") or rawget(data, "Class")))
     local cls = NormalizeClass(rawClass)
     local maxCat = cls and CategoryMaxPrice[cls]
@@ -1287,16 +1326,9 @@ local function HandleListing(ownerId, uid, v, key)
     local rule = MatchRule(cls, name, itemObj)
     if not rule then return end
 
-    local rap = 0
-    if type(itemObj) == "table" and type(itemObj.GetRAP) == "function" then
-        local okR, r = pcall(function() return itemObj:GetRAP() end)
-        if okR and type(r) == "number" then rap = r end
-    elseif RAPCmds and type(RAPCmds.Get) == "function" then
-        local okR, r = pcall(function()
-            return RAPCmds.Get({Class = {Name = cls}, GetId = function() return (type(data) == "table" and rawget(data, "id")) or name end, _data = data or {}})
-        end)
-        if okR and type(r) == "number" then rap = r end
-    end
+    local itemId = (type(itemObj) == "table" and type(itemObj.GetId) == "function" and itemObj:GetId())
+        or (type(data) == "table" and rawget(data, "id")) or name
+    local rap = GetItemRap(itemObj, cls, itemId, data)
 
     if not CheckPriceAndRap(rule, cost, rap) then return end
 
@@ -1304,8 +1336,8 @@ local function HandleListing(ownerId, uid, v, key)
     local qty = math.min(am, math.floor(DiamondCount / cost))
     if qty <= 0 then return end
 
-    TeleportToBooth(ownerId)
-    task.wait(0.15)
+    if not TeleportToBooth(ownerId) then return end
+    task.wait(0.2)
 
     Attempted[key] = true
     if BuyListing(ownerId, uid, qty, name, rap, cost) then
@@ -1320,9 +1352,7 @@ ScanBooths = function()
     BusySince = os.clock()
     pcall(function()
         for _, b in ipairs(CollectBooths()) do
-            local pid = rawget(b, "PlayerID")
-            local p = rawget(b, "Player")
-            local ownerId = (type(pid) == "number" and pid) or (p and p.UserId)
+            local ownerId = OwnerOf(b)
             local listings = rawget(b, "Listings")
             if ownerId and ownerId ~= LocalPlayer.UserId and type(listings) == "table" then
                 for uid, v in next, listings do
