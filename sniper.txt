@@ -409,27 +409,27 @@ local function ApplyOptimization(enable)
 end
 
 -- ============================================================================
--- СМЕНА СЕРВЕРА (ФИКС ПОВТОРА СЕРВЕРОВ БЕЗ ИЗМЕНЕНИЯ ОСТАЛЬНОГО КОДА)
+-- СМЕНА СЕРВЕРА (БЕЗ ЛИШНИХ LOCAL, ЧТОБЫ НЕ БИТЬ ЛИМИТ 200 ПЕРЕМЕННЫХ LUAU)
 -- ============================================================================
 env.SNIPER_VISITED_JOBS = env.SNIPER_VISITED_JOBS or {}
 if type(game.JobId) == "string" and game.JobId ~= "" then
     env.SNIPER_VISITED_JOBS[game.JobId] = os.clock()
 end
 
-local HttpReq = (syn and syn.request) or http_request or request or (http and http.request)
-local LastPickedJobId = nil
+local Hopper = { lastJob = nil }
 
-local function FetchServerPage(sortOrder, cursor)
+function Hopper.FetchPage(sortOrder, cursor)
     local url = string.format(
         "https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=%s&limit=100%s",
         PLAZA_PLACE_ID,
         sortOrder,
         (cursor and cursor ~= "") and ("&cursor=" .. HttpService:UrlEncode(cursor)) or ""
     )
+    local req = (syn and syn.request) or http_request or request or (http and http.request)
     local raw = nil
-    if type(HttpReq) == "function" then
+    if type(req) == "function" then
         local ok, resp = pcall(function()
-            return HttpReq({ Url = url, Method = "GET" })
+            return req({ Url = url, Method = "GET" })
         end)
         if ok and type(resp) == "table" and type(resp.Body) == "string" and #resp.Body > 0 then
             raw = resp.Body
@@ -450,7 +450,7 @@ local function FetchServerPage(sortOrder, cursor)
     return (okDec and type(decoded) == "table") and decoded or nil
 end
 
-local function PickNewServerJobId()
+function Hopper.PickJobId()
     local visited = env.SNIPER_VISITED_JOBS
     local now = os.clock()
     for jid, ts in pairs(visited) do
@@ -463,7 +463,7 @@ local function PickNewServerJobId()
     for _, order in ipairs({ "Desc", "Asc" }) do
         local cursor = ""
         for _ = 1, 3 do
-            local page = FetchServerPage(order, cursor)
+            local page = Hopper.FetchPage(order, cursor)
             if not page or type(page.data) ~= "table" then break end
 
             for _, srv in ipairs(page.data) do
@@ -513,17 +513,17 @@ local function PickNewServerJobId()
     if pool and #pool > 0 then
         local picked = pool[math.random(math.min(#pool, 10))]
         visited[picked.id] = os.clock()
-        LastPickedJobId = picked.id
+        Hopper.lastJob = picked.id
         return picked.id
     end
-    LastPickedJobId = nil
+    Hopper.lastJob = nil
     return nil
 end
 
 local function ForceTeleportPlaza()
-    local targetJob = PickNewServerJobId()
+    local targetJob = Hopper.PickJobId()
     if targetJob then
-        slog("Хоп на сервер JobId:", targetJob)
+        slog("Хоп на JobId:", targetJob)
         local ok = pcall(function()
             TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, targetJob, LocalPlayer)
         end)
@@ -538,9 +538,9 @@ Track(TeleportService.TeleportInitFailed:Connect(function(player, result)
     if player == LocalPlayer then
         Teleporting = false
         HopElapsed = 0
-        if LastPickedJobId then
-            env.SNIPER_VISITED_JOBS[LastPickedJobId] = os.clock() + 1500
-            LastPickedJobId = nil
+        if Hopper.lastJob then
+            env.SNIPER_VISITED_JOBS[Hopper.lastJob] = os.clock() + 1500
+            Hopper.lastJob = nil
         end
         SetStatus("Телепорт отклонён (" .. tostring(result) .. ")")
     end
@@ -1642,4 +1642,3 @@ task.spawn(function()
         task.wait(1)
     end
 end)
-```[cite: 3]
