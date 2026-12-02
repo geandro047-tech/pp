@@ -2958,14 +2958,14 @@ local function SendWebhook(DisplayName, Quantity, Spent, Rap, Icon)
             Method = "POST",
             Headers = {["Content-Type"] = "application/json"},
             Body = HttpService:JSONEncode({
-                username = "Flex Hub",
+                username = "Turt Hub",
                 embeds = {{
                     title = "**Sniped An Item**",
                     description = string.format("**Received** `%s x%d`\n%s\n%s\n**Profit** `%s`",
                         DisplayName, Quantity, SpentInfo, RapInfo, Profit),
                     color = math.random(0, 0xFFFFFF),
                     thumbnail = {url = HttpService:JSONDecode(game:HttpGet("https://thumbnails.roblox.com/v1/assets?assetIds=" .. tostring(Icon or ""):gsub("rbxassetid://", "") .. "&size=250x250&format=Png")).data[1].imageUrl},
-                    footer = {text = "Ps99 Booth Sniper | Made By FlexeR.NTG"}
+                    footer = {text = "Ps99 Booth Sniper | Made By Turt"}
                 }}
             })
         })
