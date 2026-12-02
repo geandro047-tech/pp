@@ -391,7 +391,7 @@ local function SyncFilters()
                 end
             end
             local d = RuleDefaults[rule]
-            if rule.MaxPrice ~= d.mp or rule.PercentOffRap ~= d.pct then
+            if d and (rule.MaxPrice ~= d.mp or rule.PercentOffRap ~= d.pct) then
                 f.ov[rk] = {mp = rule.MaxPrice, pct = rule.PercentOffRap or "", bmp = d.mp, bpct = d.pct}
             end
         end
@@ -407,6 +407,83 @@ local function CommitFilters()
     pcall(RefreshUI)
 end
 
+local function RemoveTargetItem(targetName, targetCategory)
+    local normTarget = (MarketSync and MarketSync.NormalizeName) and MarketSync:NormalizeName(targetName) or tostring(targetName or ""):lower()
+    if normTarget == "" then return false end
+    local removedAny = false
+
+    local categories = {}
+    if targetCategory and Config[targetCategory] then
+        categories[#categories + 1] = targetCategory
+    else
+        for cat in pairs(Config) do
+            categories[#categories + 1] = cat
+        end
+    end
+
+    for _, cat in ipairs(categories) do
+        local rules = Config[cat]
+        if type(rules) == "table" then
+            for rIdx = #rules, 1, -1 do
+                local rule = rules[rIdx]
+                if type(rule) == "table" then
+                    for iIdx = #rule, 1, -1 do
+                        local entryName = rule[iIdx]
+                        local normEntry = (MarketSync and MarketSync.NormalizeName) and MarketSync:NormalizeName(entryName) or tostring(entryName or ""):lower()
+                        if normEntry == normTarget then
+                            table.remove(rule, iIdx)
+                            removedAny = true
+                        end
+                    end
+                    if #rule == 0 then
+                        RT.disabledRule[rule] = nil
+                        RT.disabledItem[rule] = nil
+                        RuleKeys[rule] = nil
+                        RuleDefaults[rule] = nil
+                        table.remove(rules, rIdx)
+                    end
+                end
+            end
+        end
+    end
+
+    if removedAny then
+        CommitFilters()
+        if type(Presets) == "table" and type(Presets.SaveActive) == "function" then
+            pcall(function() Presets:SaveActive() end)
+        end
+        if type(MarketUI) == "table" and MarketUI.Built and type(MarketUI.RefreshSearch) == "function" then
+            pcall(function() MarketUI:RefreshSearch() end)
+        end
+        pcall(RebuildFilterList)
+    end
+    return removedAny
+end
+
+local function IsItemInConfig(itemName, category)
+    local normTarget = (MarketSync and MarketSync.NormalizeName) and MarketSync:NormalizeName(itemName) or tostring(itemName or ""):lower()
+    if normTarget == "" then return false end
+    local normCat = (MarketSync and MarketSync.NormalizeCategory) and MarketSync:NormalizeCategory(category) or category
+    local entries = Config[normCat] or Config[category]
+    if type(entries) == "table" then
+        for _, rule in ipairs(entries) do
+            for _, name in ipairs(rule) do
+                local normName = (MarketSync and MarketSync.NormalizeName) and MarketSync:NormalizeName(name) or tostring(name or ""):lower()
+                if normName == normTarget then return true end
+            end
+        end
+    end
+    for _, rules in pairs(Config) do
+        for _, rule in ipairs(rules) do
+            for _, name in ipairs(rule) do
+                local normName = (MarketSync and MarketSync.NormalizeName) and MarketSync:NormalizeName(name) or tostring(name or ""):lower()
+                if normName == normTarget then return true end
+            end
+        end
+    end
+    return false
+end
+
 local function ApplyOptimization(enable)
     State.optimized = enable
     SaveNow()
@@ -417,6 +494,44 @@ local function ApplyOptimization(enable)
         Lighting.GlobalShadows = not enable
     end)
     pcall(RefreshUI)
+end
+
+-- ============================================================================
+-- БЕЗОПАСНОЕ ПЕРЕТАСКИВАНИЕ ОКОН (БЕЗ ПРЫЖКА В ЛЕВЫЙ ВЕРХНИЙ УГОЛ)
+-- ============================================================================
+local function AttachDrag(handle, targetWindow)
+    local dragging = false
+    local dragStart = Vector2.zero
+    local startPos = targetWindow.Position
+
+    Track(handle.InputBegan:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = Vector2.new(inp.Position.X, inp.Position.Y)
+            local absPos = targetWindow.AbsolutePosition
+            local parent = targetWindow.Parent
+            if parent and parent:IsA("GuiObject") then
+                local pAbs = parent.AbsolutePosition
+                startPos = UDim2.fromOffset(absPos.X - pAbs.X, absPos.Y - pAbs.Y)
+            else
+                startPos = UDim2.fromOffset(absPos.X, absPos.Y)
+            end
+        end
+    end))
+
+    Track(UserInputService.InputChanged:Connect(function(inp)
+        if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+            local cur = Vector2.new(inp.Position.X, inp.Position.Y)
+            local delta = cur - dragStart
+            targetWindow.Position = UDim2.fromOffset(startPos.X.Offset + delta.X, startPos.Y.Offset + delta.Y)
+        end
+    end))
+
+    Track(UserInputService.InputEnded:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end))
 end
 
 -- ============================================================================
@@ -1230,17 +1345,17 @@ local function BuildUI()
 
     local win = Instance.new("Frame")
     win.Size = UDim2.fromOffset(550, 410)
-    win.Position = UDim2.new(0.5, -275, 0.5, -205)
+    win.Position = UDim2.fromOffset(40, 80)
     win.BackgroundColor3 = Color3.fromRGB(14, 17, 21)
-    win.BorderColor3 = Color3.fromRGB(74, 86, 98)
+    win.BorderColor3 = Color3.fromRGB(84, 98, 112)
     win.BorderSizePixel = 1
     win.Active = true
     win.Parent = gui
 
     local top = Instance.new("Frame")
     top.Size = UDim2.new(1, 0, 0, 38)
-    top.BackgroundColor3 = Color3.fromRGB(20, 24, 30)
-    top.BorderColor3 = Color3.fromRGB(64, 75, 86)
+    top.BackgroundColor3 = Color3.fromRGB(22, 27, 34)
+    top.BorderColor3 = Color3.fromRGB(74, 88, 102)
     top.BorderSizePixel = 1
     top.Parent = win
 
@@ -1249,9 +1364,9 @@ local function BuildUI()
     title.Position = UDim2.fromOffset(14, 0)
     title.BackgroundTransparency = 1
     title.Text = "PS99 SNIPER  " .. SCRIPT_VERSION
-    title.TextColor3 = Color3.fromRGB(235, 240, 248)
-    title.Font = Enum.Font.GothamBold
-    title.TextSize = 13
+    title.TextColor3 = Color3.fromRGB(245, 249, 255)
+    title.Font = Enum.Font.RobotoMono
+    title.TextSize = 14
     title.TextXAlignment = Enum.TextXAlignment.Left
     title.Parent = top
 
@@ -1259,13 +1374,13 @@ local function BuildUI()
         local b = Instance.new("TextButton")
         b.Size = UDim2.fromOffset(28, 24)
         b.Position = UDim2.new(1, offsetX, 0.5, -12)
-        b.BackgroundColor3 = Color3.fromRGB(32, 37, 46)
-        b.BorderColor3 = Color3.fromRGB(70, 82, 94)
+        b.BackgroundColor3 = Color3.fromRGB(34, 40, 50)
+        b.BorderColor3 = Color3.fromRGB(80, 94, 108)
         b.BorderSizePixel = 1
         b.Text = text
-        b.TextColor3 = Color3.fromRGB(235, 240, 248)
-        b.Font = Enum.Font.GothamBold
-        b.TextSize = 13
+        b.TextColor3 = Color3.fromRGB(245, 249, 255)
+        b.Font = Enum.Font.RobotoMono
+        b.TextSize = 14
         b.Parent = top
         Track(b.MouseButton1Click:Connect(onClick))
         return b
@@ -1288,26 +1403,7 @@ local function BuildUI()
         StopScript()
     end)
 
-    local dragging = false
-    local dragStart, winStart
-    Track(top.InputBegan:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 then
-            dragging = true
-            dragStart = inp.Position
-            winStart = win.Position
-        end
-    end))
-    Track(UserInputService.InputChanged:Connect(function(inp)
-        if dragging and inp.UserInputType == Enum.UserInputType.MouseMovement then
-            local delta = inp.Position - dragStart
-            win.Position = UDim2.fromOffset(winStart.X.Offset + delta.X, winStart.Y.Offset + delta.Y)
-        end
-    end))
-    Track(UserInputService.InputEnded:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 then
-            dragging = false
-        end
-    end))
+    AttachDrag(top, win)
 
     local tabBar = Instance.new("Frame")
     tabBar.Size = UDim2.new(1, -20, 0, 28)
@@ -1331,48 +1427,48 @@ local function BuildUI()
 
     local tabF = Instance.new("TextButton")
     tabF.Size = UDim2.new(0.5, -4, 1, 0)
-    tabF.BackgroundColor3 = Color3.fromRGB(38, 128, 82)
-    tabF.BorderColor3 = Color3.fromRGB(92, 178, 126)
+    tabF.BackgroundColor3 = Color3.fromRGB(40, 138, 88)
+    tabF.BorderColor3 = Color3.fromRGB(108, 198, 142)
     tabF.BorderSizePixel = 1
     tabF.Text = "Фильтры предметов"
     tabF.TextColor3 = Color3.new(1, 1, 1)
-    tabF.Font = Enum.Font.GothamBold
+    tabF.Font = Enum.Font.RobotoMono
     tabF.TextSize = 12
     tabF.Parent = tabBar
 
     local tabS = Instance.new("TextButton")
     tabS.Size = UDim2.new(0.5, -4, 1, 0)
     tabS.Position = UDim2.new(0.5, 4, 0, 0)
-    tabS.BackgroundColor3 = Color3.fromRGB(24, 28, 35)
-    tabS.BorderColor3 = Color3.fromRGB(64, 75, 86)
+    tabS.BackgroundColor3 = Color3.fromRGB(24, 29, 37)
+    tabS.BorderColor3 = Color3.fromRGB(70, 82, 96)
     tabS.BorderSizePixel = 1
     tabS.Text = "Статистика и покупки"
-    tabS.TextColor3 = Color3.fromRGB(180, 190, 205)
-    tabS.Font = Enum.Font.GothamBold
+    tabS.TextColor3 = Color3.fromRGB(195, 206, 222)
+    tabS.Font = Enum.Font.RobotoMono
     tabS.TextSize = 12
     tabS.Parent = tabBar
 
     Track(tabF.MouseButton1Click:Connect(function()
         filtersPage.Visible = true
         statsPage.Visible = false
-        tabF.BackgroundColor3 = Color3.fromRGB(38, 128, 82)
-        tabF.BorderColor3 = Color3.fromRGB(92, 178, 126)
+        tabF.BackgroundColor3 = Color3.fromRGB(40, 138, 88)
+        tabF.BorderColor3 = Color3.fromRGB(108, 198, 142)
         tabF.TextColor3 = Color3.new(1, 1, 1)
-        tabS.BackgroundColor3 = Color3.fromRGB(24, 28, 35)
-        tabS.BorderColor3 = Color3.fromRGB(64, 75, 86)
-        tabS.TextColor3 = Color3.fromRGB(180, 190, 205)
+        tabS.BackgroundColor3 = Color3.fromRGB(24, 29, 37)
+        tabS.BorderColor3 = Color3.fromRGB(70, 82, 96)
+        tabS.TextColor3 = Color3.fromRGB(195, 206, 222)
         pcall(RefreshUI)
     end))
 
     Track(tabS.MouseButton1Click:Connect(function()
         filtersPage.Visible = false
         statsPage.Visible = true
-        tabS.BackgroundColor3 = Color3.fromRGB(38, 128, 82)
-        tabS.BorderColor3 = Color3.fromRGB(92, 178, 126)
+        tabS.BackgroundColor3 = Color3.fromRGB(40, 138, 88)
+        tabS.BorderColor3 = Color3.fromRGB(108, 198, 142)
         tabS.TextColor3 = Color3.new(1, 1, 1)
-        tabF.BackgroundColor3 = Color3.fromRGB(24, 28, 35)
-        tabF.BorderColor3 = Color3.fromRGB(64, 75, 86)
-        tabF.TextColor3 = Color3.fromRGB(180, 190, 205)
+        tabF.BackgroundColor3 = Color3.fromRGB(24, 29, 37)
+        tabF.BorderColor3 = Color3.fromRGB(70, 82, 96)
+        tabF.TextColor3 = Color3.fromRGB(195, 206, 222)
         pcall(RefreshUI)
     end))
 
@@ -1393,18 +1489,18 @@ local function BuildUI()
 
     local function MakeSwitch(parent, getVal, onToggle)
         local btn = Instance.new("TextButton")
-        btn.Size = UDim2.fromOffset(46, 20)
+        btn.Size = UDim2.fromOffset(48, 20)
         btn.BorderSizePixel = 1
-        btn.Font = Enum.Font.GothamBold
-        btn.TextSize = 10
+        btn.Font = Enum.Font.RobotoMono
+        btn.TextSize = 11
         btn.TextColor3 = Color3.new(1, 1, 1)
         btn.Parent = parent
 
         local function Paint()
             local enabled = getVal()
             btn.Text = enabled and "ВКЛ" or "ВЫКЛ"
-            btn.BackgroundColor3 = enabled and Color3.fromRGB(38, 128, 82) or Color3.fromRGB(58, 64, 74)
-            btn.BorderColor3 = enabled and Color3.fromRGB(92, 178, 126) or Color3.fromRGB(82, 90, 102)
+            btn.BackgroundColor3 = enabled and Color3.fromRGB(40, 138, 88) or Color3.fromRGB(64, 70, 82)
+            btn.BorderColor3 = enabled and Color3.fromRGB(108, 198, 142) or Color3.fromRGB(92, 102, 116)
         end
         MarketUI.FilterPainters[#MarketUI.FilterPainters + 1] = Paint
 
@@ -1425,20 +1521,20 @@ local function BuildUI()
     for _, cat in ipairs(CategoryList()) do
         local catBlock = Instance.new("Frame")
         catBlock.Size = UDim2.new(1, -6, 0, 28)
-        catBlock.BackgroundColor3 = Color3.fromRGB(20, 24, 30)
-        catBlock.BorderColor3 = Color3.fromRGB(64, 75, 86)
+        catBlock.BackgroundColor3 = Color3.fromRGB(22, 27, 34)
+        catBlock.BorderColor3 = Color3.fromRGB(72, 85, 98)
         catBlock.BorderSizePixel = 1
         catBlock.LayoutOrder = NextOrd()
         catBlock.Parent = fScroll
 
         local catLbl = Instance.new("TextLabel")
-        catLbl.Size = UDim2.new(1, -66, 1, 0)
+        catLbl.Size = UDim2.new(1, -68, 1, 0)
         catLbl.Position = UDim2.fromOffset(10, 0)
         catLbl.BackgroundTransparency = 1
         catLbl.Text = cat .. " (" .. #Config[cat] .. ")"
-        catLbl.TextColor3 = Color3.fromRGB(235, 240, 248)
-        catLbl.Font = Enum.Font.GothamBold
-        catLbl.TextSize = 12
+        catLbl.TextColor3 = Color3.fromRGB(245, 249, 255)
+        catLbl.Font = Enum.Font.RobotoMono
+        catLbl.TextSize = 13
         catLbl.TextXAlignment = Enum.TextXAlignment.Left
         catLbl.Parent = catBlock
 
@@ -1448,15 +1544,15 @@ local function BuildUI()
                 RT.disabledCat[cat] = (not v) or nil
                 CommitFilters()
             end)
-        catSw.Position = UDim2.new(1, -54, 0.5, -10)
+        catSw.Position = UDim2.new(1, -56, 0.5, -10)
 
         for _, rule in ipairs(Config[cat]) do
             local rKey = cat .. "#" .. tostring(rule[1])
             MarketUI.RenderedRules[rKey] = true
             local rRow = Instance.new("Frame")
             rRow.Size = UDim2.new(1, -6, 0, 26)
-            rRow.BackgroundColor3 = Color3.fromRGB(17, 20, 25)
-            rRow.BorderColor3 = Color3.fromRGB(52, 61, 71)
+            rRow.BackgroundColor3 = Color3.fromRGB(18, 22, 28)
+            rRow.BorderColor3 = Color3.fromRGB(58, 68, 80)
             rRow.BorderSizePixel = 1
             rRow.LayoutOrder = NextOrd()
             rRow.Parent = fScroll
@@ -1471,13 +1567,13 @@ local function BuildUI()
 
             local rName = tostring(rule[1]) .. (#rule > 1 and (" +" .. (#rule - 1)) or "")
             local rLbl = Instance.new("TextLabel")
-            rLbl.Size = UDim2.new(1, -185, 1, 0)
-            rLbl.Position = UDim2.fromOffset(60, 0)
+            rLbl.Size = UDim2.new(1, -188, 1, 0)
+            rLbl.Position = UDim2.fromOffset(62, 0)
             rLbl.BackgroundTransparency = 1
             rLbl.Text = rName
-            rLbl.TextColor3 = Color3.fromRGB(215, 222, 232)
-            rLbl.Font = Enum.Font.Gotham
-            rLbl.TextSize = 11
+            rLbl.TextColor3 = Color3.fromRGB(232, 238, 246)
+            rLbl.Font = Enum.Font.RobotoMono
+            rLbl.TextSize = 12
             rLbl.TextXAlignment = Enum.TextXAlignment.Left
             rLbl.TextTruncate = Enum.TextTruncate.AtEnd
             rLbl.Parent = rRow
@@ -1486,11 +1582,11 @@ local function BuildUI()
             mpBox.Size = UDim2.fromOffset(56, 20)
             mpBox.Position = UDim2.new(1, -122, 0.5, -10)
             mpBox.BackgroundColor3 = Color3.fromRGB(10, 12, 16)
-            mpBox.BorderColor3 = Color3.fromRGB(64, 75, 86)
+            mpBox.BorderColor3 = Color3.fromRGB(72, 85, 98)
             mpBox.BorderSizePixel = 1
             mpBox.Text = tostring(rule.MaxPrice or "")
-            mpBox.TextColor3 = Color3.fromRGB(235, 240, 248)
-            mpBox.Font = Enum.Font.Code
+            mpBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+            mpBox.Font = Enum.Font.RobotoMono
             mpBox.TextSize = 11
             mpBox.ClearTextOnFocus = false
             mpBox.Parent = rRow
@@ -1510,11 +1606,11 @@ local function BuildUI()
             pctBox.Size = UDim2.fromOffset(44, 20)
             pctBox.Position = UDim2.new(1, -62, 0.5, -10)
             pctBox.BackgroundColor3 = Color3.fromRGB(10, 12, 16)
-            pctBox.BorderColor3 = Color3.fromRGB(64, 75, 86)
+            pctBox.BorderColor3 = Color3.fromRGB(72, 85, 98)
             pctBox.BorderSizePixel = 1
             pctBox.Text = tostring(rule.PercentOffRap or "")
-            pctBox.TextColor3 = Color3.fromRGB(235, 240, 248)
-            pctBox.Font = Enum.Font.Code
+            pctBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+            pctBox.Font = Enum.Font.RobotoMono
             pctBox.TextSize = 11
             pctBox.ClearTextOnFocus = false
             pctBox.Parent = rRow
@@ -1534,13 +1630,13 @@ local function BuildUI()
             local expBtn = Instance.new("TextButton")
             expBtn.Size = UDim2.fromOffset(14, 20)
             expBtn.Position = UDim2.new(1, -16, 0.5, -10)
-            expBtn.BackgroundColor3 = Color3.fromRGB(32, 37, 46)
-            expBtn.BorderColor3 = Color3.fromRGB(64, 75, 86)
+            expBtn.BackgroundColor3 = Color3.fromRGB(34, 40, 50)
+            expBtn.BorderColor3 = Color3.fromRGB(72, 85, 98)
             expBtn.BorderSizePixel = 1
             expBtn.Text = ">"
-            expBtn.TextColor3 = Color3.fromRGB(235, 240, 248)
-            expBtn.Font = Enum.Font.GothamBold
-            expBtn.TextSize = 11
+            expBtn.TextColor3 = Color3.fromRGB(245, 249, 255)
+            expBtn.Font = Enum.Font.RobotoMono
+            expBtn.TextSize = 12
             expBtn.Parent = rRow
 
             local itemsHolder = Instance.new("Frame")
@@ -1559,21 +1655,38 @@ local function BuildUI()
                 local iRow = Instance.new("Frame")
                 iRow.Size = UDim2.new(1, 0, 0, 22)
                 iRow.BackgroundColor3 = Color3.fromRGB(15, 18, 23)
-                iRow.BorderColor3 = Color3.fromRGB(48, 56, 66)
+                iRow.BorderColor3 = Color3.fromRGB(54, 64, 76)
                 iRow.BorderSizePixel = 1
                 iRow.Parent = itemsHolder
 
                 local iLbl = Instance.new("TextLabel")
-                iLbl.Size = UDim2.new(1, -60, 1, 0)
+                iLbl.Size = UDim2.new(1, -112, 1, 0)
                 iLbl.Position = UDim2.fromOffset(8, 0)
                 iLbl.BackgroundTransparency = 1
                 iLbl.Text = tostring(itemName)
-                iLbl.TextColor3 = Color3.fromRGB(205, 212, 224)
-                iLbl.Font = Enum.Font.Gotham
+                iLbl.TextColor3 = Color3.fromRGB(224, 232, 242)
+                iLbl.Font = Enum.Font.RobotoMono
                 iLbl.TextSize = 11
                 iLbl.TextXAlignment = Enum.TextXAlignment.Left
                 iLbl.TextTruncate = Enum.TextTruncate.AtEnd
                 iLbl.Parent = iRow
+
+                local iDel = Instance.new("TextButton")
+                iDel.Size = UDim2.fromOffset(50, 18)
+                iDel.Position = UDim2.new(1, -104, 0.5, -9)
+                iDel.BackgroundColor3 = Color3.fromRGB(122, 42, 48)
+                iDel.BorderColor3 = Color3.fromRGB(182, 82, 90)
+                iDel.BorderSizePixel = 1
+                iDel.Text = "Убрать"
+                iDel.TextColor3 = Color3.new(1, 1, 1)
+                iDel.Font = Enum.Font.RobotoMono
+                iDel.TextSize = 10
+                iDel.Parent = iRow
+                Track(iDel.MouseButton1Click:Connect(function()
+                    if RemoveTargetItem(itemName, cat) then
+                        iRow:Destroy()
+                    end
+                end))
 
                 local iSw = MakeSwitch(iRow,
                     function()
@@ -1608,12 +1721,12 @@ local function BuildUI()
 
     local summaryLbl = Instance.new("TextLabel")
     summaryLbl.Size = UDim2.new(1, 0, 0, 50)
-    summaryLbl.BackgroundColor3 = Color3.fromRGB(20, 24, 30)
-    summaryLbl.BorderColor3 = Color3.fromRGB(64, 75, 86)
+    summaryLbl.BackgroundColor3 = Color3.fromRGB(22, 27, 34)
+    summaryLbl.BorderColor3 = Color3.fromRGB(72, 85, 98)
     summaryLbl.BorderSizePixel = 1
-    summaryLbl.TextColor3 = Color3.fromRGB(235, 240, 248)
-    summaryLbl.Font = Enum.Font.GothamBold
-    summaryLbl.TextSize = 11
+    summaryLbl.TextColor3 = Color3.fromRGB(245, 249, 255)
+    summaryLbl.Font = Enum.Font.RobotoMono
+    summaryLbl.TextSize = 12
     summaryLbl.TextWrapped = true
     summaryLbl.Parent = statsPage
 
@@ -1625,23 +1738,23 @@ local function BuildUI()
 
     local autoHopBtn = Instance.new("TextButton")
     autoHopBtn.Size = UDim2.new(0.46, 0, 1, 0)
-    autoHopBtn.BackgroundColor3 = Color3.fromRGB(38, 128, 82)
-    autoHopBtn.BorderColor3 = Color3.fromRGB(92, 178, 126)
+    autoHopBtn.BackgroundColor3 = Color3.fromRGB(40, 138, 88)
+    autoHopBtn.BorderColor3 = Color3.fromRGB(108, 198, 142)
     autoHopBtn.BorderSizePixel = 1
     autoHopBtn.TextColor3 = Color3.new(1, 1, 1)
-    autoHopBtn.Font = Enum.Font.GothamBold
+    autoHopBtn.Font = Enum.Font.RobotoMono
     autoHopBtn.TextSize = 11
     autoHopBtn.Parent = hopBar
 
     local intervalLbl = Instance.new("TextLabel")
     intervalLbl.Size = UDim2.new(0.28, -4, 1, 0)
     intervalLbl.Position = UDim2.new(0.46, 4, 0, 0)
-    intervalLbl.BackgroundColor3 = Color3.fromRGB(20, 24, 30)
-    intervalLbl.BorderColor3 = Color3.fromRGB(64, 75, 86)
+    intervalLbl.BackgroundColor3 = Color3.fromRGB(22, 27, 34)
+    intervalLbl.BorderColor3 = Color3.fromRGB(72, 85, 98)
     intervalLbl.BorderSizePixel = 1
     intervalLbl.Text = "Хоп (сек):"
-    intervalLbl.TextColor3 = Color3.fromRGB(205, 212, 224)
-    intervalLbl.Font = Enum.Font.GothamBold
+    intervalLbl.TextColor3 = Color3.fromRGB(224, 232, 242)
+    intervalLbl.Font = Enum.Font.RobotoMono
     intervalLbl.TextSize = 11
     intervalLbl.Parent = hopBar
 
@@ -1649,11 +1762,11 @@ local function BuildUI()
     intervalBox.Size = UDim2.new(0.14, -4, 1, 0)
     intervalBox.Position = UDim2.new(0.74, 2, 0, 0)
     intervalBox.BackgroundColor3 = Color3.fromRGB(10, 12, 16)
-    intervalBox.BorderColor3 = Color3.fromRGB(64, 75, 86)
+    intervalBox.BorderColor3 = Color3.fromRGB(72, 85, 98)
     intervalBox.BorderSizePixel = 1
     intervalBox.Text = tostring(State.hopInterval or DEFAULT_HOP_SECONDS)
-    intervalBox.TextColor3 = Color3.fromRGB(235, 240, 248)
-    intervalBox.Font = Enum.Font.Code
+    intervalBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+    intervalBox.Font = Enum.Font.RobotoMono
     intervalBox.TextSize = 11
     intervalBox.ClearTextOnFocus = false
     intervalBox.Parent = hopBar
@@ -1661,12 +1774,12 @@ local function BuildUI()
     local hopNowBtn = Instance.new("TextButton")
     hopNowBtn.Size = UDim2.new(0.12, -2, 1, 0)
     hopNowBtn.Position = UDim2.new(0.88, 2, 0, 0)
-    hopNowBtn.BackgroundColor3 = Color3.fromRGB(48, 82, 138)
-    hopNowBtn.BorderColor3 = Color3.fromRGB(88, 126, 188)
+    hopNowBtn.BackgroundColor3 = Color3.fromRGB(52, 92, 152)
+    hopNowBtn.BorderColor3 = Color3.fromRGB(102, 144, 206)
     hopNowBtn.BorderSizePixel = 1
     hopNowBtn.Text = "Hop"
     hopNowBtn.TextColor3 = Color3.new(1, 1, 1)
-    hopNowBtn.Font = Enum.Font.GothamBold
+    hopNowBtn.Font = Enum.Font.RobotoMono
     hopNowBtn.TextSize = 11
     hopNowBtn.Parent = hopBar
 
@@ -1697,23 +1810,23 @@ local function BuildUI()
     local optBtn = Instance.new("TextButton")
     optBtn.Size = UDim2.new(0.5, -4, 0, 26)
     optBtn.Position = UDim2.fromOffset(0, 90)
-    optBtn.BackgroundColor3 = Color3.fromRGB(32, 37, 46)
-    optBtn.BorderColor3 = Color3.fromRGB(64, 75, 86)
+    optBtn.BackgroundColor3 = Color3.fromRGB(34, 40, 50)
+    optBtn.BorderColor3 = Color3.fromRGB(72, 85, 98)
     optBtn.BorderSizePixel = 1
     optBtn.TextColor3 = Color3.new(1, 1, 1)
-    optBtn.Font = Enum.Font.GothamBold
+    optBtn.Font = Enum.Font.RobotoMono
     optBtn.TextSize = 11
     optBtn.Parent = statsPage
 
     local resetBtn = Instance.new("TextButton")
     resetBtn.Size = UDim2.new(0.5, -4, 0, 26)
     resetBtn.Position = UDim2.new(0.5, 4, 0, 90)
-    resetBtn.BackgroundColor3 = Color3.fromRGB(115, 40, 46)
-    resetBtn.BorderColor3 = Color3.fromRGB(165, 72, 80)
+    resetBtn.BackgroundColor3 = Color3.fromRGB(122, 42, 48)
+    resetBtn.BorderColor3 = Color3.fromRGB(182, 82, 90)
     resetBtn.BorderSizePixel = 1
     resetBtn.Text = "Сбросить статистику"
     resetBtn.TextColor3 = Color3.new(1, 1, 1)
-    resetBtn.Font = Enum.Font.GothamBold
+    resetBtn.Font = Enum.Font.RobotoMono
     resetBtn.TextSize = 11
     resetBtn.Parent = statsPage
 
@@ -1755,7 +1868,7 @@ local function BuildUI()
             local r = Instance.new("Frame")
             r.Size = UDim2.new(1, -6, 0, 26)
             r.BackgroundColor3 = Color3.fromRGB(19, 23, 29)
-            r.BorderColor3 = Color3.fromRGB(54, 63, 74)
+            r.BorderColor3 = Color3.fromRGB(58, 68, 80)
             r.BorderSizePixel = 1
             r.LayoutOrder = -seq
             r.Parent = hScroll
@@ -1766,8 +1879,8 @@ local function BuildUI()
             l.BackgroundTransparency = 1
             l.Text = string.format("%s x%d | Цена: %s | RAP: %s | Профит: %s",
                 tostring(e.n), q, Suffix(p * q), Suffix(rap * q), SuffixSigned(profit))
-            l.TextColor3 = profit >= 0 and Color3.fromRGB(80, 220, 130) or Color3.fromRGB(235, 95, 105)
-            l.Font = Enum.Font.Gotham
+            l.TextColor3 = profit >= 0 and Color3.fromRGB(92, 238, 142) or Color3.fromRGB(248, 108, 118)
+            l.Font = Enum.Font.RobotoMono
             l.TextSize = 11
             l.TextXAlignment = Enum.TextXAlignment.Left
             l.TextTruncate = Enum.TextTruncate.AtEnd
@@ -1811,7 +1924,7 @@ local function BuildUI()
             )
             optBtn.Text = State.optimized and "Оптимизация 3D: ВКЛ" or "Оптимизация 3D: ВЫКЛ"
             autoHopBtn.Text = State.autoHop and ("Авто-хоп: ВКЛ (" .. tostring(interval) .. "с)") or "Авто-хоп: ВЫКЛ"
-            autoHopBtn.BackgroundColor3 = State.autoHop and Color3.fromRGB(38, 128, 82) or Color3.fromRGB(58, 64, 74)
+            autoHopBtn.BackgroundColor3 = State.autoHop and Color3.fromRGB(40, 138, 88) or Color3.fromRGB(64, 70, 82)
         end)
     end
 
@@ -1834,50 +1947,71 @@ RebuildFilterList = function()
                 MarketUI.RenderedRules[ruleKey] = true
                 local row = Instance.new("Frame")
                 row.Size = UDim2.new(1, -6, 0, 26)
-                row.BackgroundColor3 = Color3.fromRGB(17, 20, 25)
-                row.BorderColor3 = Color3.fromRGB(53, 62, 72)
+                row.BackgroundColor3 = Color3.fromRGB(18, 22, 28)
+                row.BorderColor3 = Color3.fromRGB(58, 68, 80)
                 row.BorderSizePixel = 1
                 row.Parent = scroll
 
                 local rLbl = Instance.new("TextLabel")
-                rLbl.Size = UDim2.new(1, -140, 1, 0)
+                rLbl.Size = UDim2.new(1, -182, 1, 0)
                 rLbl.Position = UDim2.fromOffset(8, 0)
                 rLbl.BackgroundTransparency = 1
                 rLbl.Text = cat .. " | " .. tostring(rule[1])
-                rLbl.TextColor3 = Color3.fromRGB(215, 222, 232)
-                rLbl.Font = Enum.Font.Gotham
+                rLbl.TextColor3 = Color3.fromRGB(232, 238, 246)
+                rLbl.Font = Enum.Font.RobotoMono
                 rLbl.TextSize = 11
                 rLbl.TextXAlignment = Enum.TextXAlignment.Left
                 rLbl.TextTruncate = Enum.TextTruncate.AtEnd
                 rLbl.Parent = row
 
                 local maxBox = Instance.new("TextBox")
-                maxBox.Size = UDim2.fromOffset(58, 20)
-                maxBox.Position = UDim2.new(1, -124, 0.5, -10)
+                maxBox.Size = UDim2.fromOffset(56, 20)
+                maxBox.Position = UDim2.new(1, -174, 0.5, -10)
                 maxBox.BackgroundColor3 = Color3.fromRGB(10, 12, 16)
-                maxBox.BorderColor3 = Color3.fromRGB(64, 75, 86)
+                maxBox.BorderColor3 = Color3.fromRGB(72, 85, 98)
                 maxBox.BorderSizePixel = 1
                 maxBox.Text = tostring(rule.MaxPrice or "")
                 maxBox.TextColor3 = Color3.new(1, 1, 1)
-                maxBox.Font = Enum.Font.Code
-                maxBox.TextSize = 10
+                maxBox.Font = Enum.Font.RobotoMono
+                maxBox.TextSize = 11
                 maxBox.ClearTextOnFocus = false
                 maxBox.Parent = row
 
                 local pctBox = Instance.new("TextBox")
-                pctBox.Size = UDim2.fromOffset(48, 20)
-                pctBox.Position = UDim2.new(1, -60, 0.5, -10)
+                pctBox.Size = UDim2.fromOffset(44, 20)
+                pctBox.Position = UDim2.new(1, -114, 0.5, -10)
                 pctBox.BackgroundColor3 = Color3.fromRGB(10, 12, 16)
-                pctBox.BorderColor3 = Color3.fromRGB(64, 75, 86)
+                pctBox.BorderColor3 = Color3.fromRGB(72, 85, 98)
                 pctBox.BorderSizePixel = 1
                 pctBox.Text = tostring(rule.PercentOffRap or "")
                 pctBox.TextColor3 = Color3.new(1, 1, 1)
-                pctBox.Font = Enum.Font.Code
-                pctBox.TextSize = 10
+                pctBox.Font = Enum.Font.RobotoMono
+                pctBox.TextSize = 11
                 pctBox.ClearTextOnFocus = false
                 pctBox.Parent = row
 
+                local delBtn = Instance.new("TextButton")
+                delBtn.Size = UDim2.fromOffset(58, 20)
+                delBtn.Position = UDim2.new(1, -64, 0.5, -10)
+                delBtn.BackgroundColor3 = Color3.fromRGB(122, 42, 48)
+                delBtn.BorderColor3 = Color3.fromRGB(182, 82, 90)
+                delBtn.BorderSizePixel = 1
+                delBtn.Text = "Убрать"
+                delBtn.TextColor3 = Color3.new(1, 1, 1)
+                delBtn.Font = Enum.Font.RobotoMono
+                delBtn.TextSize = 10
+                delBtn.Parent = row
+
                 MarketUI.RuleRows[ruleKey] = {maxBox = maxBox, pctBox = pctBox, row = row}
+
+                Track(delBtn.MouseButton1Click:Connect(function()
+                    local itemToRemove = tostring(rule[1] or "")
+                    if RemoveTargetItem(itemToRemove, cat) then
+                        MarketUI.RuleRows[ruleKey] = nil
+                        MarketUI.RenderedRules[ruleKey] = nil
+                        row:Destroy()
+                    end
+                end))
 
                 Track(maxBox.FocusLost:Connect(function()
                     local _, clean = ParseMaxPrice(maxBox.Text)
@@ -1908,9 +2042,9 @@ function MarketUI:MakeLabel(parent, text, y, height)
     label.Position = UDim2.fromOffset(6, y)
     label.BackgroundTransparency = 1
     label.Text = text
-    label.TextColor3 = Color3.fromRGB(220, 227, 238)
-    label.Font = Enum.Font.Gotham
-    label.TextSize = 11
+    label.TextColor3 = Color3.fromRGB(238, 244, 252)
+    label.Font = Enum.Font.RobotoMono
+    label.TextSize = 12
     label.TextXAlignment = Enum.TextXAlignment.Left
     label.Parent = parent
     return label
@@ -1951,33 +2085,54 @@ function MarketUI:RefreshSearch()
         shown += 1
         local row = Instance.new("Frame")
         row.Size = UDim2.new(1, -6, 0, 28)
-        row.BackgroundColor3 = Color3.fromRGB(18, 21, 26)
-        row.BorderColor3 = Color3.fromRGB(54, 63, 74)
+        row.BackgroundColor3 = Color3.fromRGB(18, 22, 28)
+        row.BorderColor3 = Color3.fromRGB(58, 68, 80)
         row.BorderSizePixel = 1
         row.Parent = list
 
         local rapText = item.rap and item.rap > 0 and Suffix(item.rap) or "нет RAP"
         local title = Instance.new("TextLabel")
-        title.Size = UDim2.new(1, -96, 1, 0)
+        title.Size = UDim2.new(1, -158, 1, 0)
         title.Position = UDim2.fromOffset(8, 0)
         title.BackgroundTransparency = 1
         title.Text = item.name .. " | " .. tostring(item.category) .. " | RAP: " .. rapText
-        title.TextColor3 = Color3.fromRGB(220, 227, 238)
-        title.Font = Enum.Font.Gotham
-        title.TextSize = 10
+        title.TextColor3 = Color3.fromRGB(238, 244, 252)
+        title.Font = Enum.Font.RobotoMono
+        title.TextSize = 11
         title.TextXAlignment = Enum.TextXAlignment.Left
         title.TextTruncate = Enum.TextTruncate.AtEnd
         title.Parent = row
 
+        local inList = IsItemInConfig(item.name, item.category)
+
+        local del = Instance.new("TextButton")
+        del.Size = UDim2.fromOffset(64, 20)
+        del.Position = UDim2.new(1, -150, 0.5, -10)
+        del.BackgroundColor3 = inList and Color3.fromRGB(122, 42, 48) or Color3.fromRGB(36, 40, 48)
+        del.BorderColor3 = inList and Color3.fromRGB(182, 82, 90) or Color3.fromRGB(70, 78, 90)
+        del.BorderSizePixel = 1
+        del.Text = "Убрать"
+        del.TextColor3 = inList and Color3.new(1, 1, 1) or Color3.fromRGB(145, 155, 170)
+        del.Font = Enum.Font.RobotoMono
+        del.TextSize = 10
+        del.Parent = row
+        Track(del.MouseButton1Click:Connect(function()
+            local okRem = RemoveTargetItem(item.name, item.category)
+            del.Text = okRem and "Убрано" or "Нет в списке"
+            task.delay(0.8, function()
+                if del.Parent then self:RefreshSearch() end
+            end)
+        end))
+
         local add = Instance.new("TextButton")
         add.Size = UDim2.fromOffset(76, 20)
         add.Position = UDim2.new(1, -82, 0.5, -10)
-        add.BackgroundColor3 = Color3.fromRGB(38, 128, 82)
-        add.BorderColor3 = Color3.fromRGB(92, 178, 126)
+        add.BackgroundColor3 = Color3.fromRGB(40, 138, 88)
+        add.BorderColor3 = Color3.fromRGB(108, 198, 142)
         add.BorderSizePixel = 1
-        add.Text = "Добавить"
+        add.Text = inList and "В списке" or "Добавить"
         add.TextColor3 = Color3.new(1, 1, 1)
-        add.Font = Enum.Font.GothamBold
+        add.Font = Enum.Font.RobotoMono
         add.TextSize = 10
         add.Parent = row
         Track(add.MouseButton1Click:Connect(function()
@@ -1999,7 +2154,7 @@ function MarketUI:RefreshMiniBlocked()
         local row = Instance.new("Frame")
         row.Size = UDim2.new(1, -4, 0, 24)
         row.BackgroundColor3 = Color3.fromRGB(19, 23, 29)
-        row.BorderColor3 = Color3.fromRGB(56, 66, 77)
+        row.BorderColor3 = Color3.fromRGB(58, 68, 80)
         row.BorderSizePixel = 1
         row.Parent = list
 
@@ -2015,9 +2170,9 @@ function MarketUI:RefreshMiniBlocked()
         fallback.Size = UDim2.fromScale(1, 1)
         fallback.BackgroundTransparency = 1
         fallback.Text = "?"
-        fallback.TextColor3 = Color3.fromRGB(125, 210, 155)
-        fallback.Font = Enum.Font.GothamBold
-        fallback.TextSize = 10
+        fallback.TextColor3 = Color3.fromRGB(135, 224, 165)
+        fallback.Font = Enum.Font.RobotoMono
+        fallback.TextSize = 11
         fallback.Parent = image
 
         local iconValue = tostring(entry.icon or "")
@@ -2039,9 +2194,9 @@ function MarketUI:RefreshMiniBlocked()
         label.Position = UDim2.fromOffset(23, 0)
         label.BackgroundTransparency = 1
         label.Text = "NEW/BLOCK | " .. tostring(entry.category or "ITEM") .. " | " .. tostring(entry.name) .. " | " .. math.floor(mins / 60) .. "ч " .. (mins % 60) .. "м"
-        label.TextColor3 = Color3.fromRGB(225, 205, 130)
-        label.Font = Enum.Font.Gotham
-        label.TextSize = 8
+        label.TextColor3 = Color3.fromRGB(240, 218, 136)
+        label.Font = Enum.Font.RobotoMono
+        label.TextSize = 9
         label.TextXAlignment = Enum.TextXAlignment.Left
         label.TextTruncate = Enum.TextTruncate.AtEnd
         label.Parent = row
@@ -2049,13 +2204,13 @@ function MarketUI:RefreshMiniBlocked()
         local unblock = Instance.new("TextButton")
         unblock.Size = UDim2.fromOffset(38, 18)
         unblock.Position = UDim2.new(1, -40, 0.5, -9)
-        unblock.BackgroundColor3 = Color3.fromRGB(105, 42, 48)
-        unblock.BorderColor3 = Color3.fromRGB(160, 70, 76)
+        unblock.BackgroundColor3 = Color3.fromRGB(115, 42, 48)
+        unblock.BorderColor3 = Color3.fromRGB(175, 76, 84)
         unblock.BorderSizePixel = 1
         unblock.Text = "UNBLK"
         unblock.TextColor3 = Color3.new(1, 1, 1)
-        unblock.Font = Enum.Font.GothamBold
-        unblock.TextSize = 7
+        unblock.Font = Enum.Font.RobotoMono
+        unblock.TextSize = 8
         unblock.Parent = row
         Track(unblock.MouseButton1Click:Connect(function()
             Quarantine:Unblock(entry.name, entry.id)
@@ -2077,8 +2232,8 @@ function MarketUI:RefreshBlocked()
         if i > 40 then break end
         local row = Instance.new("Frame")
         row.Size = UDim2.new(1, -6, 0, 34)
-        row.BackgroundColor3 = Color3.fromRGB(18, 21, 26)
-        row.BorderColor3 = Color3.fromRGB(54, 63, 74)
+        row.BackgroundColor3 = Color3.fromRGB(18, 22, 28)
+        row.BorderColor3 = Color3.fromRGB(58, 68, 80)
         row.BorderSizePixel = 1
         row.Parent = list
 
@@ -2090,9 +2245,9 @@ function MarketUI:RefreshBlocked()
         name.Position = UDim2.fromOffset(8, 0)
         name.BackgroundTransparency = 1
         name.Text = tostring(entry.name) .. " [" .. tostring(entry.category or "ITEM") .. "] | NEW/BLOCK | " .. tostring(hours) .. "ч " .. tostring(minutes) .. "м"
-        name.TextColor3 = Color3.fromRGB(235, 205, 115)
-        name.Font = Enum.Font.Gotham
-        name.TextSize = 10
+        name.TextColor3 = Color3.fromRGB(242, 214, 122)
+        name.Font = Enum.Font.RobotoMono
+        name.TextSize = 11
         name.TextXAlignment = Enum.TextXAlignment.Left
         name.TextTruncate = Enum.TextTruncate.AtEnd
         name.Parent = row
@@ -2100,13 +2255,13 @@ function MarketUI:RefreshBlocked()
         local unblock = Instance.new("TextButton")
         unblock.Size = UDim2.fromOffset(90, 22)
         unblock.Position = UDim2.new(1, -96, 0.5, -11)
-        unblock.BackgroundColor3 = Color3.fromRGB(115, 40, 46)
-        unblock.BorderColor3 = Color3.fromRGB(165, 72, 80)
+        unblock.BackgroundColor3 = Color3.fromRGB(122, 42, 48)
+        unblock.BorderColor3 = Color3.fromRGB(182, 82, 90)
         unblock.BorderSizePixel = 1
         unblock.Text = "Снять блок"
         unblock.TextColor3 = Color3.new(1, 1, 1)
-        unblock.Font = Enum.Font.GothamBold
-        unblock.TextSize = 10
+        unblock.Font = Enum.Font.RobotoMono
+        unblock.TextSize = 11
         unblock.Parent = row
         Track(unblock.MouseButton1Click:Connect(function()
             Quarantine:Unblock(entry.name, entry.id)
@@ -2128,8 +2283,8 @@ function MarketUI:RefreshPresets()
         local isActive = name == Presets.Data.active
         local row = Instance.new("Frame")
         row.Size = UDim2.new(1, -6, 0, 28)
-        row.BackgroundColor3 = isActive and Color3.fromRGB(28, 62, 46) or Color3.fromRGB(20, 24, 30)
-        row.BorderColor3 = isActive and Color3.fromRGB(92, 178, 126) or Color3.fromRGB(54, 63, 74)
+        row.BackgroundColor3 = isActive and Color3.fromRGB(28, 66, 48) or Color3.fromRGB(20, 24, 30)
+        row.BorderColor3 = isActive and Color3.fromRGB(108, 198, 142) or Color3.fromRGB(58, 68, 80)
         row.BorderSizePixel = 1
         row.Parent = list
 
@@ -2138,9 +2293,9 @@ function MarketUI:RefreshPresets()
         sel.Position = UDim2.fromOffset(4, 2)
         sel.BackgroundTransparency = 1
         sel.Text = (isActive and "●  " or "○  ") .. name
-        sel.TextColor3 = Color3.fromRGB(225, 232, 240)
-        sel.Font = Enum.Font.GothamBold
-        sel.TextSize = 11
+        sel.TextColor3 = Color3.fromRGB(242, 247, 255)
+        sel.Font = Enum.Font.RobotoMono
+        sel.TextSize = 12
         sel.TextXAlignment = Enum.TextXAlignment.Left
         sel.Parent = row
         Track(sel.MouseButton1Click:Connect(function()
@@ -2167,45 +2322,47 @@ function MarketUI:Build()
 
     local win = Instance.new("Frame")
     win.Size = UDim2.fromOffset(620, 440)
-    win.Position = UDim2.new(0.5, -310, 0.5, -220)
+    win.Position = UDim2.fromOffset(610, 80)
     win.BackgroundColor3 = Color3.fromRGB(12, 14, 18)
-    win.BorderColor3 = Color3.fromRGB(78, 91, 103)
+    win.BorderColor3 = Color3.fromRGB(84, 98, 112)
     win.BorderSizePixel = 1
     win.Active = true
     win.Parent = gui
 
     local top = Instance.new("Frame")
     top.Size = UDim2.new(1, 0, 0, 34)
-    top.BackgroundColor3 = Color3.fromRGB(20, 24, 29)
-    top.BorderColor3 = Color3.fromRGB(67, 78, 88)
+    top.BackgroundColor3 = Color3.fromRGB(22, 27, 34)
+    top.BorderColor3 = Color3.fromRGB(74, 88, 102)
     top.BorderSizePixel = 1
     top.Parent = win
 
     local heading = self:MakeLabel(top, "PS99 MARKET / QUARANTINE / PRESETS", 0, 34)
-    heading.Font = Enum.Font.GothamBold
-    heading.TextSize = 11
+    heading.Font = Enum.Font.RobotoMono
+    heading.TextSize = 12
+    heading.TextColor3 = Color3.fromRGB(245, 249, 255)
 
     local close = Instance.new("TextButton")
     close.Size = UDim2.fromOffset(26, 24)
     close.Position = UDim2.new(1, -30, 0, 5)
-    close.BackgroundColor3 = Color3.fromRGB(95, 43, 49)
-    close.BorderColor3 = Color3.fromRGB(155, 72, 80)
+    close.BackgroundColor3 = Color3.fromRGB(108, 44, 50)
+    close.BorderColor3 = Color3.fromRGB(172, 78, 86)
     close.BorderSizePixel = 1
     close.Text = "X"
     close.TextColor3 = Color3.new(1, 1, 1)
-    close.Font = Enum.Font.GothamBold
+    close.Font = Enum.Font.RobotoMono
+    close.TextSize = 12
     close.Parent = top
 
     local reopen = Instance.new("TextButton")
-    reopen.Size = UDim2.fromOffset(44, 28)
-    reopen.Position = UDim2.new(1, -54, 0.5, -14)
-    reopen.BackgroundColor3 = Color3.fromRGB(35, 105, 75)
-    reopen.BorderColor3 = Color3.fromRGB(92, 178, 126)
+    reopen.Size = UDim2.fromOffset(48, 28)
+    reopen.Position = UDim2.fromOffset(610, 80)
+    reopen.BackgroundColor3 = Color3.fromRGB(40, 122, 84)
+    reopen.BorderColor3 = Color3.fromRGB(108, 198, 142)
     reopen.BorderSizePixel = 1
     reopen.Text = "MKT"
     reopen.TextColor3 = Color3.new(1, 1, 1)
-    reopen.Font = Enum.Font.GothamBold
-    reopen.TextSize = 10
+    reopen.Font = Enum.Font.RobotoMono
+    reopen.TextSize = 11
     reopen.Visible = false
     reopen.Parent = gui
 
@@ -2218,21 +2375,7 @@ function MarketUI:Build()
         reopen.Visible = false
     end))
 
-    local dragging, dragStart, winStart = false, nil, nil
-    Track(top.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 then
-            dragging, dragStart, winStart = true, input.Position, win.Position
-        end
-    end))
-    Track(UserInputService.InputChanged:Connect(function(input)
-        if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
-            local delta = input.Position - dragStart
-            win.Position = UDim2.fromOffset(winStart.X.Offset + delta.X, winStart.Y.Offset + delta.Y)
-        end
-    end))
-    Track(UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
-    end))
+    AttachDrag(top, win)
 
     local tabs = Instance.new("Frame")
     tabs.Size = UDim2.new(1, -12, 0, 28)
@@ -2266,21 +2409,21 @@ function MarketUI:Build()
         local button = Instance.new("TextButton")
         button.Size = UDim2.new(1/3, -4, 1, 0)
         button.Position = UDim2.new((index - 1)/3, (index - 1)*2, 0, 0)
-        button.BackgroundColor3 = isSel and Color3.fromRGB(38, 112, 78) or Color3.fromRGB(22, 26, 32)
-        button.BorderColor3 = isSel and Color3.fromRGB(92, 178, 126) or Color3.fromRGB(64, 75, 86)
+        button.BackgroundColor3 = isSel and Color3.fromRGB(40, 122, 84) or Color3.fromRGB(22, 26, 32)
+        button.BorderColor3 = isSel and Color3.fromRGB(108, 198, 142) or Color3.fromRGB(70, 82, 96)
         button.BorderSizePixel = 1
         button.Text = label
         button.TextColor3 = Color3.new(1, 1, 1)
-        button.Font = Enum.Font.GothamBold
-        button.TextSize = 10
+        button.Font = Enum.Font.RobotoMono
+        button.TextSize = 11
         button.Parent = tabs
         Track(button.MouseButton1Click:Connect(function()
             for key, page in pairs(self.Pages) do page.Visible = key == pageName end
             for _, sibling in ipairs(tabs:GetChildren()) do
                 if sibling:IsA("TextButton") then
                     local active = sibling == button
-                    sibling.BackgroundColor3 = active and Color3.fromRGB(38, 112, 78) or Color3.fromRGB(22, 26, 32)
-                    sibling.BorderColor3 = active and Color3.fromRGB(92, 178, 126) or Color3.fromRGB(64, 75, 86)
+                    sibling.BackgroundColor3 = active and Color3.fromRGB(40, 122, 84) or Color3.fromRGB(22, 26, 32)
+                    sibling.BorderColor3 = active and Color3.fromRGB(108, 198, 142) or Color3.fromRGB(70, 82, 96)
                 end
             end
         end))
@@ -2295,13 +2438,13 @@ function MarketUI:Build()
     query.Size = UDim2.new(0.60, -8, 0, 28)
     query.Position = UDim2.fromOffset(6, 4)
     query.BackgroundColor3 = Color3.fromRGB(9, 11, 15)
-    query.BorderColor3 = Color3.fromRGB(73, 86, 98)
+    query.BorderColor3 = Color3.fromRGB(80, 94, 108)
     query.BorderSizePixel = 1
     query.TextColor3 = Color3.new(1, 1, 1)
     query.PlaceholderText = "Поиск предмета в каталоге/RAP..."
-    query.PlaceholderColor3 = Color3.fromRGB(120, 130, 145)
-    query.Font = Enum.Font.Gotham
-    query.TextSize = 11
+    query.PlaceholderColor3 = Color3.fromRGB(138, 150, 166)
+    query.Font = Enum.Font.RobotoMono
+    query.TextSize = 12
     query.ClearTextOnFocus = false
     query.Parent = searchPage
     Track(query:GetPropertyChangedSignal("Text"):Connect(function()
@@ -2314,7 +2457,7 @@ function MarketUI:Build()
     mini.Size = UDim2.new(0.38, -4, 0, 82)
     mini.Position = UDim2.new(0.62, 0, 0, 4)
     mini.BackgroundColor3 = Color3.fromRGB(13, 16, 21)
-    mini.BorderColor3 = Color3.fromRGB(64, 78, 91)
+    mini.BorderColor3 = Color3.fromRGB(72, 86, 100)
     mini.BorderSizePixel = 1
     mini.Parent = searchPage
 
@@ -2323,22 +2466,22 @@ function MarketUI:Build()
     miniTitle.Position = UDim2.fromOffset(5, 0)
     miniTitle.BackgroundTransparency = 1
     miniTitle.Text = "NEW / BLOCK"
-    miniTitle.TextColor3 = Color3.fromRGB(115, 220, 160)
-    miniTitle.Font = Enum.Font.GothamBold
-    miniTitle.TextSize = 9
+    miniTitle.TextColor3 = Color3.fromRGB(128, 236, 174)
+    miniTitle.Font = Enum.Font.RobotoMono
+    miniTitle.TextSize = 10
     miniTitle.TextXAlignment = Enum.TextXAlignment.Left
     miniTitle.Parent = mini
 
     local forceRefresh = Instance.new("TextButton")
     forceRefresh.Size = UDim2.fromOffset(62, 17)
     forceRefresh.Position = UDim2.new(1, -66, 0, 1)
-    forceRefresh.BackgroundColor3 = Color3.fromRGB(35, 91, 67)
-    forceRefresh.BorderColor3 = Color3.fromRGB(86, 155, 115)
+    forceRefresh.BackgroundColor3 = Color3.fromRGB(38, 104, 76)
+    forceRefresh.BorderColor3 = Color3.fromRGB(98, 174, 130)
     forceRefresh.BorderSizePixel = 1
     forceRefresh.Text = "UPDATE"
     forceRefresh.TextColor3 = Color3.new(1, 1, 1)
-    forceRefresh.Font = Enum.Font.GothamBold
-    forceRefresh.TextSize = 8
+    forceRefresh.Font = Enum.Font.RobotoMono
+    forceRefresh.TextSize = 9
     forceRefresh.Parent = mini
     Track(forceRefresh.MouseButton1Click:Connect(function()
         forceRefresh.Text = "..."
@@ -2380,31 +2523,31 @@ function MarketUI:Build()
     resultLayout.Parent = resultList
 
     local blockInfo = self:MakeLabel(newPage, "Новые петы и свежие предметы блокируются на 48–72 часа.", 0, 24)
-    blockInfo.TextColor3 = Color3.fromRGB(230, 190, 105)
+    blockInfo.TextColor3 = Color3.fromRGB(242, 204, 114)
 
     local durationBox = Instance.new("TextBox")
     durationBox.Size = UDim2.fromOffset(90, 24)
     durationBox.Position = UDim2.fromOffset(8, 28)
     durationBox.BackgroundColor3 = Color3.fromRGB(9, 11, 15)
-    durationBox.BorderColor3 = Color3.fromRGB(73, 86, 98)
+    durationBox.BorderColor3 = Color3.fromRGB(80, 94, 108)
     durationBox.BorderSizePixel = 1
     durationBox.TextColor3 = Color3.new(1, 1, 1)
     durationBox.Text = tostring(math.floor(Quarantine.Duration / 3600))
-    durationBox.Font = Enum.Font.Code
-    durationBox.TextSize = 11
+    durationBox.Font = Enum.Font.RobotoMono
+    durationBox.TextSize = 12
     durationBox.ClearTextOnFocus = false
     durationBox.Parent = newPage
 
     local durationSave = Instance.new("TextButton")
     durationSave.Size = UDim2.fromOffset(115, 24)
     durationSave.Position = UDim2.fromOffset(105, 28)
-    durationSave.BackgroundColor3 = Color3.fromRGB(38, 112, 78)
-    durationSave.BorderColor3 = Color3.fromRGB(92, 178, 126)
+    durationSave.BackgroundColor3 = Color3.fromRGB(40, 122, 84)
+    durationSave.BorderColor3 = Color3.fromRGB(108, 198, 142)
     durationSave.BorderSizePixel = 1
     durationSave.Text = "Сохранить часы"
     durationSave.TextColor3 = Color3.new(1, 1, 1)
-    durationSave.Font = Enum.Font.GothamBold
-    durationSave.TextSize = 10
+    durationSave.Font = Enum.Font.RobotoMono
+    durationSave.TextSize = 11
     durationSave.Parent = newPage
     Track(durationSave.MouseButton1Click:Connect(function()
         local hours = tonumber(durationBox.Text)
@@ -2438,12 +2581,12 @@ function MarketUI:Build()
     presetName.Size = UDim2.new(1, -12, 0, 28)
     presetName.Position = UDim2.fromOffset(6, 4)
     presetName.BackgroundColor3 = Color3.fromRGB(9, 11, 15)
-    presetName.BorderColor3 = Color3.fromRGB(73, 86, 98)
+    presetName.BorderColor3 = Color3.fromRGB(80, 94, 108)
     presetName.BorderSizePixel = 1
     presetName.TextColor3 = Color3.new(1, 1, 1)
     presetName.PlaceholderText = "Имя пресета"
-    presetName.Font = Enum.Font.Gotham
-    presetName.TextSize = 11
+    presetName.Font = Enum.Font.RobotoMono
+    presetName.TextSize = 12
     presetName.ClearTextOnFocus = false
     presetName.Parent = presetPage
     self.PresetNameBox = presetName
@@ -2474,13 +2617,13 @@ function MarketUI:Build()
         local button = Instance.new("TextButton")
         button.Size = UDim2.new(width, -4, 1, 0)
         button.Position = UDim2.new(x, 0, 0, 0)
-        button.BackgroundColor3 = color or Color3.fromRGB(38, 112, 78)
-        button.BorderColor3 = Color3.fromRGB(88, 102, 116)
+        button.BackgroundColor3 = color or Color3.fromRGB(40, 122, 84)
+        button.BorderColor3 = Color3.fromRGB(96, 112, 128)
         button.BorderSizePixel = 1
         button.Text = label
         button.TextColor3 = Color3.new(1, 1, 1)
-        button.Font = Enum.Font.GothamBold
-        button.TextSize = 9
+        button.Font = Enum.Font.RobotoMono
+        button.TextSize = 10
         button.Parent = presetButtons
         Track(button.MouseButton1Click:Connect(callback))
     end
@@ -2502,24 +2645,24 @@ function MarketUI:Build()
             self.SelectedPreset = presetName.Text
             self:RefreshPresets()
         end
-    end, Color3.fromRGB(58, 78, 118))
+    end, Color3.fromRGB(64, 88, 134))
     presetButton("УДАЛИТЬ", 0.8, 0.2, function()
         if Presets:Delete(self.SelectedPreset) then
             self.SelectedPreset = Presets.Data.active
             self:RefreshPresets()
         end
-    end, Color3.fromRGB(115, 40, 46))
+    end, Color3.fromRGB(122, 42, 48))
 
     local reset = Instance.new("TextButton")
     reset.Size = UDim2.fromOffset(124, 22)
     reset.Position = UDim2.new(1, -130, 1, -24)
-    reset.BackgroundColor3 = Color3.fromRGB(115, 40, 46)
-    reset.BorderColor3 = Color3.fromRGB(165, 72, 80)
+    reset.BackgroundColor3 = Color3.fromRGB(122, 42, 48)
+    reset.BorderColor3 = Color3.fromRGB(182, 82, 90)
     reset.BorderSizePixel = 1
     reset.Text = "Сбросить Default"
     reset.TextColor3 = Color3.new(1, 1, 1)
-    reset.Font = Enum.Font.GothamBold
-    reset.TextSize = 9
+    reset.Font = Enum.Font.RobotoMono
+    reset.TextSize = 10
     reset.Parent = presetPage
     Track(reset.MouseButton1Click:Connect(function()
         Presets:ResetDefault()
