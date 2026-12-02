@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.15 Lite (Based on working v4.15 Lite + Search Add + Monda/Color)
+-- PS99 SNIPER v4.2 Lite
 -- ============================================================================
-local SCRIPT_VERSION = "v4.15 Lite"
+local SCRIPT_VERSION = "v4.2 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -209,7 +209,7 @@ end
 -- ============================================================================
 -- СОХРАНЕНИЯ (JSON + getgenv)
 -- ============================================================================
-local SavePath = "ps99_sniper_lite_" .. tostring(LocalPlayer.UserId) .. ".json"
+local SavePath = "ps99_sniper_v42_" .. tostring(LocalPlayer.UserId) .. ".json"
 
 local function DefaultState()
     return {
@@ -299,7 +299,16 @@ end
 -- ============================================================================
 -- ШРИФТ MONDA REGULAR И ЦВЕТ БУКВ
 -- ============================================================================
-local UIFont = Enum.Font.Monda
+local function ResolveMondaFont()
+    local ok, f = pcall(function()
+        return Font.fromName("Monda", Enum.FontWeight.Regular, Enum.FontStyle.Normal)
+    end)
+    if ok and f then return f end
+    return nil
+end
+
+local UIFontObj = ResolveMondaFont()
+local UIFont = Enum.Font.GothamBold
 local RegisteredTexts = {}
 
 local function GetTextColor()
@@ -334,7 +343,11 @@ end
 local function StyleText(obj, lockedColor)
     if not obj then return obj end
     pcall(function()
-        obj.Font = UIFont
+        if UIFontObj then
+            obj.FontFace = UIFontObj
+        else
+            obj.Font = UIFont
+        end
         if not lockedColor then
             obj.TextColor3 = GetTextColor()
         end
@@ -552,7 +565,7 @@ local function ApplyOptimization(enable)
 end
 
 -- ============================================================================
--- БЕЗОПАСНОЕ ПЕРЕТАСКИВАНИЕ ОКОН (БЕЗ ПРЫЖКА В ЛЕВЫЙ ВЕРХНИЙ УГОЛ)
+-- БЕЗОПАСНОЕ ПЕРЕТАСКИВАНИЕ ОКОН
 -- ============================================================================
 local function AttachDrag(handle, targetWindow)
     local dragging = false
@@ -590,7 +603,7 @@ local function AttachDrag(handle, targetWindow)
 end
 
 -- ============================================================================
--- СМЕНА СЕРВЕРА (БЕЗ ЛИШНИХ LOCAL, ЧТОБЫ НЕ БИТЬ ЛИМИТ 200 ПЕРЕМЕННЫХ LUAU)
+-- СМЕНА СЕРВЕРА
 -- ============================================================================
 env.SNIPER_VISITED_JOBS = env.SNIPER_VISITED_JOBS or {}
 if type(game.JobId) == "string" and game.JobId ~= "" then
@@ -756,7 +769,7 @@ MarketSync = {
     PriceTtl = 600,
     CatalogTtl = 21600,
     ReleaseTtl = 900,
-    CachePath = "ps99_market_cache_v415.json",
+    CachePath = "ps99_market_cache_v42.json",
     Items = {},
     ByName = {},
     ById = {},
@@ -770,14 +783,14 @@ MarketSync = {
 
 Quarantine = {
     Duration = tonumber(State.quarantineSeconds) or 259200,
-    CachePath = "ps99_quarantine_v415.json",
+    CachePath = "ps99_quarantine_v42.json",
     Entries = {},
     Unblocked = {},
     Loaded = false,
 }
 
 Presets = {
-    Path = "ps99_presets_v415.json",
+    Path = "ps99_presets_v42.json",
     Data = {active = "Default", presets = {}},
     DefaultConfig = nil,
 }
@@ -2911,7 +2924,6 @@ if game.PlaceId ~= PLAZA_PLACE_ID then
     return
 end
 
--- Не ждём долго __LOADED — стартуем как только доступны модули
 local loadWait = 0
 while not LocalPlayer:GetAttribute("__LOADED") and loadWait < 2.5 do
     task.wait(0.15)
