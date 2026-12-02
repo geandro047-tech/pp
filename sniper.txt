@@ -1,5 +1,5 @@
 -- ============================================================================
--- PS99 SNIPER v4.4 Lite
+-- PS99 SNIPER v4.4 Lite (SHARED SAVES)
 -- ============================================================================
 local SCRIPT_VERSION = "v4.4 Lite"
 local PLAZA_PLACE_ID = 15502339080
@@ -19,7 +19,6 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ReplicatedFirst = game:GetService("ReplicatedFirst")
 local CoreGui = game:GetService("CoreGui")
 
--- Срезаем стандартный экран загрузки Roblox и лишний шум на входе
 pcall(function()
 	ReplicatedFirst:RemoveDefaultLoadingScreen()
 end)
@@ -207,9 +206,9 @@ local function FormatPct(n)
 end
 
 -- ============================================================================
--- СОХРАНЕНИЯ (JSON + getgenv)
+-- ОБЩИЕ СОХРАНЕНИЯ ДЛЯ ВСЕХ АККАУНТОВ (JSON + getgenv)
 -- ============================================================================
-local SavePath = "ps99_sniper_v44_" .. tostring(LocalPlayer.UserId) .. ".json"
+local SavePath = "ps99_sniper_shared_v45.json"
 
 local function DefaultState()
 	return {
@@ -221,26 +220,39 @@ local function DefaultState()
 		hopInterval = DEFAULT_HOP_SECONDS,
 		quarantineSeconds = 259200,
 		textColor = {244, 248, 255},
+		updatedAt = 0,
 	}
+end
+
+local function ReadJsonFile(path)
+	if type(isfile) == "function" and type(readfile) == "function" then
+		local okEx, ex = pcall(isfile, path)
+		if okEx and ex then
+			local okR, txt = pcall(readfile, path)
+			if okR and type(txt) == "string" and #txt > 0 then
+				local okJ, dec = pcall(function() return HttpService:JSONDecode(txt) end)
+				if okJ and type(dec) == "table" then
+					return dec
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local function WriteJsonFile(path, tbl)
+	if type(writefile) == "function" then
+		pcall(function()
+			writefile(path, HttpService:JSONEncode(tbl))
+		end)
+	end
 end
 
 local function LoadState()
 	local d = DefaultState()
-	local rawData = nil
-
-	if type(env.SNIPER_LITE_STATE) == "table" then
+	local rawData = ReadJsonFile(SavePath)
+	if type(rawData) ~= "table" and type(env.SNIPER_LITE_STATE) == "table" then
 		rawData = env.SNIPER_LITE_STATE
-	elseif type(isfile) == "function" and type(readfile) == "function" then
-		local okEx, ex = pcall(isfile, SavePath)
-		if okEx and ex then
-			local okR, txt = pcall(readfile, SavePath)
-			if okR and type(txt) == "string" and #txt > 0 then
-				local okJ, dec = pcall(function() return HttpService:JSONDecode(txt) end)
-				if okJ and type(dec) == "table" then
-					rawData = dec
-				end
-			end
-		end
 	end
 
 	if type(rawData) ~= "table" then return d end
@@ -281,6 +293,7 @@ local function LoadState()
 			math.clamp(math.floor(tonumber(rawData.textColor[3]) or 255), 0, 255),
 		}
 	end
+	d.updatedAt = tonumber(rawData.updatedAt) or 0
 	return d
 end
 
@@ -288,12 +301,9 @@ local State = LoadState()
 env.SNIPER_LITE_STATE = State
 
 local function SaveNow()
+	State.updatedAt = os.time()
 	env.SNIPER_LITE_STATE = State
-	if type(writefile) == "function" then
-		pcall(function()
-			writefile(SavePath, HttpService:JSONEncode(State))
-		end)
-	end
+	WriteJsonFile(SavePath, State)
 end
 
 -- ============================================================================
@@ -762,7 +772,7 @@ local function DoServerHop()
 end
 
 -- ============================================================================
--- БЕЗОПАСНЫЙ КАРАНТИН НОВИНОК + АВТОЗАГРУЗКА ПОСЛЕДНЕГО ПРОФИЛЯ
+-- БЕЗОПАСНЫЙ КАРАНТИН НОВИНОК + ОБЩИЕ ПРЕСЕТЫ ДЛЯ ВСЕХ АККАУНТОВ
 -- ============================================================================
 MarketSync = {
 	PriceUrl = "https://ps99rap.com/api/items",
@@ -771,7 +781,7 @@ MarketSync = {
 	PriceTtl = 600,
 	CatalogTtl = 21600,
 	ReleaseTtl = 900,
-	CachePath = "ps99_market_cache_v44.json",
+	CachePath = "ps99_market_cache_shared_v45.json",
 	Items = {},
 	ByName = {},
 	ById = {},
@@ -785,14 +795,14 @@ MarketSync = {
 
 Quarantine = {
 	Duration = tonumber(State.quarantineSeconds) or 259200,
-	CachePath = "ps99_quarantine_v44.json",
+	CachePath = "ps99_quarantine_shared_v45.json",
 	Entries = {},
 	Unblocked = {},
 	Loaded = false,
 }
 
 Presets = {
-	Path = "ps99_presets_v44_" .. tostring(LocalPlayer.UserId) .. ".json",
+	Path = "ps99_presets_shared_v45.json",
 	Data = {active = "Default", presets = {}},
 	DefaultConfig = nil,
 }
@@ -888,17 +898,7 @@ end
 function MarketSync:LoadCache()
 	if self.CacheLoaded then return end
 	self.CacheLoaded = true
-	local raw
-	if type(isfile) == "function" and type(readfile) == "function" then
-		local ok, exists = pcall(isfile, self.CachePath)
-		if ok and exists then
-			local okRead, txt = pcall(readfile, self.CachePath)
-			if okRead and type(txt) == "string" then
-				local okJson, data = pcall(function() return HttpService:JSONDecode(txt) end)
-				if okJson and type(data) == "table" then raw = data end
-			end
-		end
-	end
+	local raw = ReadJsonFile(self.CachePath)
 	if type(raw) ~= "table" and type(env.PS99_MARKET_CACHE) == "table" then raw = env.PS99_MARKET_CACHE end
 	if type(raw) == "table" then
 		self.Items = type(raw.items) == "table" and raw.items or {}
@@ -924,25 +924,13 @@ function MarketSync:SaveCache()
 		releaseAt = self.LastReleaseUpdate
 	}
 	env.PS99_MARKET_CACHE = data
-	if type(writefile) == "function" then
-		pcall(function() writefile(self.CachePath, HttpService:JSONEncode(data)) end)
-	end
+	WriteJsonFile(self.CachePath, data)
 end
 
 function Quarantine:Load()
 	if self.Loaded then return end
 	self.Loaded = true
-	local raw
-	if type(isfile) == "function" and type(readfile) == "function" then
-		local ok, exists = pcall(isfile, self.CachePath)
-		if ok and exists then
-			local okRead, txt = pcall(readfile, self.CachePath)
-			if okRead and type(txt) == "string" then
-				local okJson, data = pcall(function() return HttpService:JSONDecode(txt) end)
-				if okJson and type(data) == "table" then raw = data end
-			end
-		end
-	end
+	local raw = ReadJsonFile(self.CachePath)
 	if type(raw) ~= "table" and type(env.PS99_QUARANTINE) == "table" then raw = env.PS99_QUARANTINE end
 	if type(raw) == "table" and type(raw.entries) == "table" then
 		self.Entries = raw.entries
@@ -953,9 +941,7 @@ end
 function Quarantine:Save()
 	local data = {entries = self.Entries, unblocked = self.Unblocked, duration = self.Duration}
 	env.PS99_QUARANTINE = data
-	if type(writefile) == "function" then
-		pcall(function() writefile(self.CachePath, HttpService:JSONEncode(data)) end)
-	end
+	WriteJsonFile(self.CachePath, data)
 end
 
 function Quarantine:IsBlocked(name, itemId)
@@ -1247,17 +1233,7 @@ function Presets:UnpackConfig(packed)
 end
 
 function Presets:Load()
-	local raw
-	if type(isfile) == "function" and type(readfile) == "function" then
-		local ok, exists = pcall(isfile, self.Path)
-		if ok and exists then
-			local okRead, txt = pcall(readfile, self.Path)
-			if okRead and type(txt) == "string" and #txt > 0 then
-				local okJson, decoded = pcall(function() return HttpService:JSONDecode(txt) end)
-				if okJson and type(decoded) == "table" then raw = decoded end
-			end
-		end
-	end
+	local raw = ReadJsonFile(self.Path)
 	if type(raw) ~= "table" and type(env.PS99_SNIPER_PRESETS) == "table" then raw = env.PS99_SNIPER_PRESETS end
 	if type(raw) == "table" and type(raw.presets) == "table" then self.Data = raw end
 	self.Data.presets = self.Data.presets or {}
@@ -1279,9 +1255,7 @@ end
 
 function Presets:Save()
 	env.PS99_SNIPER_PRESETS = self.Data
-	if type(writefile) == "function" then
-		pcall(function() writefile(self.Path, HttpService:JSONEncode(self.Data)) end)
-	end
+	WriteJsonFile(self.Path, self.Data)
 end
 
 function Presets:Snapshot()
@@ -1391,7 +1365,6 @@ function Presets:ResetDefault()
 	return self:Apply("Default")
 end
 
--- Сразу загружаем и применяем последний сохранённый профиль до построения UI
 Presets.DefaultConfig = Presets:PackConfig()
 pcall(function()
 	Presets:Load()
