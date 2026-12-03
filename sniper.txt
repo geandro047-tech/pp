@@ -1,7 +1,7 @@
 -- ============================================================================
 -- PS99 SNIPER v4.4 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.5 Lite"
+local SCRIPT_VERSION = "v4.6 Carbon / MinProfit"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -105,6 +105,12 @@ local BusySince = 0
 
 local function Track(conn)
 	if conn and type(conn.Disconnect) == "function" then
+		for i = #Connections, 1, -1 do
+			local current = Connections[i]
+			if not current or current.Connected == false then
+				table.remove(Connections, i)
+			end
+		end
 		Connections[#Connections + 1] = conn
 	end
 	return conn
@@ -146,7 +152,7 @@ end
 -- ============================================================================
 -- НАСТРОЙКИ И ПРЕДМЕТЫ
 -- ============================================================================
-local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf"
+local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf" -- Добавьте новый webhook после ротации старого токена.
 
 local Blacklist = {
 	-- 12 паков (Week 1 + Week 2 + оба варианта написания Superhero / Super Hero)
@@ -364,6 +370,7 @@ local function DefaultState()
 		autoHop = DEFAULT_AUTO_HOP,
 		hopInterval = DEFAULT_HOP_SECONDS,
 		quarantineSeconds = 259200,
+		minProfit = 0,
 		textColor = {244, 248, 255},
 		updatedAt = 0,
 	}
@@ -431,6 +438,7 @@ local function LoadState()
 	if type(rawData.quarantineSeconds) == "number" then
 		d.quarantineSeconds = math.clamp(math.floor(rawData.quarantineSeconds), 172800, 259200)
 	end
+	d.minProfit = math.max(0, math.floor(tonumber(rawData.minProfit) or 0))
 	if type(rawData.textColor) == "table" and #rawData.textColor >= 3 then
 		d.textColor = {
 			math.clamp(math.floor(tonumber(rawData.textColor[1]) or 244), 0, 255),
@@ -521,6 +529,7 @@ local RuleKeys, RuleDefaults = {}, {}
 local CategoryMaxPrice = {}
 local Seen = {}
 local Attempted = {}
+local AttemptCooldown = 20
 local Dirty, DirtyAt = true, 0
 local Busy = false
 local DiamondCount = 0
@@ -826,7 +835,11 @@ function Hopper.PickJobId()
 					local maxPlayers = tonumber(srv.maxPlayers) or 40
 					local free = maxPlayers - playing
 					if free > 0 then
-						local item = { id = jid, playing = playing, free = free }
+						local lastVisit = tonumber(visited[jid]) or 0
+						local freshness = lastVisit == 0 and 10000 or math.max(0, now - lastVisit)
+						local density = maxPlayers > 0 and (playing / maxPlayers) or 0
+						local score = (playing * 4) + (math.min(free, 12) * 2) + (density * 10) + math.min(freshness, 1000) / 100
+						local item = { id = jid, playing = playing, free = free, score = score }
 						if not visited[jid] then
 							table.insert(freshAny, item)
 							if free >= 2 and playing >= 4 then
@@ -850,8 +863,8 @@ function Hopper.PickJobId()
 	end
 
 	table.sort(freshGood, function(a, b)
-		if a.playing == b.playing then return a.free > b.free end
-		return a.playing > b.playing
+		if a.score == b.score then return a.free > b.free end
+		return a.score > b.score
 	end)
 
 	local pool = (#freshGood > 0 and freshGood) or (#freshAny > 0 and freshAny) or nil
@@ -907,6 +920,8 @@ local function DoServerHop()
 	BusySince = 0
 	Teleporting = true
 	HopElapsed = 0
+	ClearTable(Attempted)
+	ClearTable(Seen)
 	SaveNow()
 	SetStatus("Смена сервера...")
 	slog("Хоп на PlaceId:", PLAZA_PLACE_ID)
@@ -1395,6 +1410,7 @@ function Presets:Load()
 			config = self:PackConfig(), filters = self:Clone(State.filters),
 			autoHop = State.autoHop, hopInterval = State.hopInterval,
 			optimized = State.optimized, blockDuration = Quarantine.Duration,
+			minProfit = State.minProfit or 0,
 			textColor = self:Clone(State.textColor)
 		}
 		createdDefault = true
@@ -1418,6 +1434,7 @@ function Presets:Snapshot()
 		hopInterval = State.hopInterval,
 		optimized = State.optimized,
 		blockDuration = Quarantine.Duration,
+		minProfit = State.minProfit or 0,
 		textColor = self:Clone(State.textColor)
 	}
 end
@@ -1453,6 +1470,7 @@ function Presets:Apply(name, silentSave)
 	State.optimized = preset.optimized == true
 	Quarantine.Duration = math.clamp(tonumber(preset.blockDuration) or 259200, 172800, 259200)
 	State.quarantineSeconds = Quarantine.Duration
+	State.minProfit = math.max(0, math.floor(tonumber(preset.minProfit) or 0))
 	if type(preset.textColor) == "table" and #preset.textColor >= 3 then
 		State.textColor = {
 			math.clamp(math.floor(tonumber(preset.textColor[1]) or 244), 0, 255),
@@ -1509,7 +1527,7 @@ function Presets:ResetDefault()
 		config = self:Clone(self.DefaultConfig or self:PackConfig()),
 		filters = {cats = {}, rules = {}, items = {}, ov = {}},
 		autoHop = DEFAULT_AUTO_HOP, hopInterval = DEFAULT_HOP_SECONDS,
-		optimized = false, blockDuration = 259200,
+		optimized = false, blockDuration = 259200, minProfit = 0,
 		textColor = {244, 248, 255}
 	}
 	self:Save()
@@ -1565,17 +1583,17 @@ local function BuildUI()
 	GuiRoot = gui
 
 	local win = Instance.new("Frame")
-	win.Size = UDim2.fromOffset(660, 500)
+	win.Size = UDim2.fromOffset(700, 530)
 	win.Position = UDim2.fromOffset(30, 60)
-	win.BackgroundColor3 = Color3.fromRGB(14, 17, 21)
-	win.BorderColor3 = Color3.fromRGB(84, 98, 112)
+	win.BackgroundColor3 = Color3.fromRGB(10, 11, 13)
+	win.BorderColor3 = Color3.fromRGB(82, 91, 101)
 	win.BorderSizePixel = 1
 	win.Active = true
 	win.Parent = gui
 
 	local top = Instance.new("Frame")
 	top.Size = UDim2.new(1, 0, 0, 44)
-	top.BackgroundColor3 = Color3.fromRGB(22, 27, 34)
+	top.BackgroundColor3 = Color3.fromRGB(20, 20, 23)
 	top.BorderColor3 = Color3.fromRGB(74, 88, 102)
 	top.BorderSizePixel = 1
 	top.Parent = win
@@ -1584,7 +1602,7 @@ local function BuildUI()
 	title.Size = UDim2.new(1, -140, 1, 0)
 	title.Position = UDim2.fromOffset(14, 0)
 	title.BackgroundTransparency = 1
-	title.Text = "PS99 SNIPER  " .. SCRIPT_VERSION
+	title.Text = "PS99  /  TRADING PLAZA     " .. SCRIPT_VERSION
 	title.TextSize = 17
 	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.Parent = top
@@ -1613,7 +1631,7 @@ local function BuildUI()
 	MakeTopBtn("-", -78, function()
 		minState = not minState
 		body.Visible = not minState
-		win.Size = minState and UDim2.fromOffset(660, 44) or UDim2.fromOffset(660, 500)
+		win.Size = minState and UDim2.fromOffset(700, 44) or UDim2.fromOffset(700, 530)
 	end)
 
 	MakeTopBtn("X", -40, function()
@@ -1644,8 +1662,8 @@ local function BuildUI()
 
 	local tabF = StyleText(Instance.new("TextButton"))
 	tabF.Size = UDim2.new(0.5, -5, 1, 0)
-	tabF.BackgroundColor3 = Color3.fromRGB(40, 138, 88)
-	tabF.BorderColor3 = Color3.fromRGB(108, 198, 142)
+	tabF.BackgroundColor3 = Color3.fromRGB(35, 132, 91)
+	tabF.BorderColor3 = Color3.fromRGB(93, 205, 151)
 	tabF.BorderSizePixel = 1
 	tabF.Text = "Фильтры предметов"
 	tabF.TextSize = 15
@@ -1664,8 +1682,8 @@ local function BuildUI()
 	Track(tabF.MouseButton1Click:Connect(function()
 		filtersPage.Visible = true
 		statsPage.Visible = false
-		tabF.BackgroundColor3 = Color3.fromRGB(40, 138, 88)
-		tabF.BorderColor3 = Color3.fromRGB(108, 198, 142)
+		tabF.BackgroundColor3 = Color3.fromRGB(35, 132, 91)
+		tabF.BorderColor3 = Color3.fromRGB(93, 205, 151)
 		tabS.BackgroundColor3 = Color3.fromRGB(24, 29, 37)
 		tabS.BorderColor3 = Color3.fromRGB(70, 82, 96)
 		pcall(RefreshUI)
@@ -1674,8 +1692,8 @@ local function BuildUI()
 	Track(tabS.MouseButton1Click:Connect(function()
 		filtersPage.Visible = false
 		statsPage.Visible = true
-		tabS.BackgroundColor3 = Color3.fromRGB(40, 138, 88)
-		tabS.BorderColor3 = Color3.fromRGB(108, 198, 142)
+		tabS.BackgroundColor3 = Color3.fromRGB(35, 132, 91)
+		tabS.BorderColor3 = Color3.fromRGB(93, 205, 151)
 		tabF.BackgroundColor3 = Color3.fromRGB(24, 29, 37)
 		tabF.BorderColor3 = Color3.fromRGB(70, 82, 96)
 		pcall(RefreshUI)
@@ -1706,8 +1724,8 @@ local function BuildUI()
 		local function Paint()
 			local enabled = getVal()
 			btn.Text = enabled and "ВКЛ" or "ВЫКЛ"
-			btn.BackgroundColor3 = enabled and Color3.fromRGB(40, 138, 88) or Color3.fromRGB(64, 70, 82)
-			btn.BorderColor3 = enabled and Color3.fromRGB(108, 198, 142) or Color3.fromRGB(92, 102, 116)
+			btn.BackgroundColor3 = enabled and Color3.fromRGB(35, 132, 91) or Color3.fromRGB(64, 70, 82)
+			btn.BorderColor3 = enabled and Color3.fromRGB(93, 205, 151) or Color3.fromRGB(92, 102, 116)
 		end
 		MarketUI.FilterPainters[#MarketUI.FilterPainters + 1] = Paint
 
@@ -1728,7 +1746,7 @@ local function BuildUI()
 	for _, cat in ipairs(CategoryList()) do
 		local catBlock = Instance.new("Frame")
 		catBlock.Size = UDim2.new(1, -8, 0, 34)
-		catBlock.BackgroundColor3 = Color3.fromRGB(22, 27, 34)
+		catBlock.BackgroundColor3 = Color3.fromRGB(20, 20, 23)
 		catBlock.BorderColor3 = Color3.fromRGB(72, 85, 98)
 		catBlock.BorderSizePixel = 1
 		catBlock.LayoutOrder = NextOrd()
@@ -1756,7 +1774,7 @@ local function BuildUI()
 			MarketUI.RenderedRules[rKey] = true
 			local rRow = Instance.new("Frame")
 			rRow.Size = UDim2.new(1, -8, 0, 32)
-			rRow.BackgroundColor3 = Color3.fromRGB(18, 22, 28)
+			rRow.BackgroundColor3 = Color3.fromRGB(17, 17, 20)
 			rRow.BorderColor3 = Color3.fromRGB(58, 68, 80)
 			rRow.BorderSizePixel = 1
 			rRow.LayoutOrder = NextOrd()
@@ -1851,7 +1869,7 @@ local function BuildUI()
 			for _, itemName in ipairs(rule) do
 				local iRow = Instance.new("Frame")
 				iRow.Size = UDim2.new(1, 0, 0, 26)
-				iRow.BackgroundColor3 = Color3.fromRGB(15, 18, 23)
+				iRow.BackgroundColor3 = Color3.fromRGB(13, 13, 16)
 				iRow.BorderColor3 = Color3.fromRGB(54, 64, 76)
 				iRow.BorderSizePixel = 1
 				iRow.Parent = itemsHolder
@@ -1914,7 +1932,7 @@ local function BuildUI()
 
 	local summaryLbl = StyleText(Instance.new("TextLabel"))
 	summaryLbl.Size = UDim2.new(1, 0, 0, 62)
-	summaryLbl.BackgroundColor3 = Color3.fromRGB(22, 27, 34)
+	summaryLbl.BackgroundColor3 = Color3.fromRGB(20, 20, 23)
 	summaryLbl.BorderColor3 = Color3.fromRGB(72, 85, 98)
 	summaryLbl.BorderSizePixel = 1
 	summaryLbl.TextSize = 15
@@ -1929,8 +1947,8 @@ local function BuildUI()
 
 	local autoHopBtn = StyleText(Instance.new("TextButton"))
 	autoHopBtn.Size = UDim2.new(0.46, 0, 1, 0)
-	autoHopBtn.BackgroundColor3 = Color3.fromRGB(40, 138, 88)
-	autoHopBtn.BorderColor3 = Color3.fromRGB(108, 198, 142)
+	autoHopBtn.BackgroundColor3 = Color3.fromRGB(35, 132, 91)
+	autoHopBtn.BorderColor3 = Color3.fromRGB(93, 205, 151)
 	autoHopBtn.BorderSizePixel = 1
 	autoHopBtn.TextSize = 14
 	autoHopBtn.Parent = hopBar
@@ -1938,7 +1956,7 @@ local function BuildUI()
 	local intervalLbl = StyleText(Instance.new("TextLabel"))
 	intervalLbl.Size = UDim2.new(0.26, -4, 1, 0)
 	intervalLbl.Position = UDim2.new(0.46, 4, 0, 0)
-	intervalLbl.BackgroundColor3 = Color3.fromRGB(22, 27, 34)
+	intervalLbl.BackgroundColor3 = Color3.fromRGB(20, 20, 23)
 	intervalLbl.BorderColor3 = Color3.fromRGB(72, 85, 98)
 	intervalLbl.BorderSizePixel = 1
 	intervalLbl.Text = "Хоп (сек):"
@@ -1992,9 +2010,41 @@ local function BuildUI()
 		task.spawn(DoServerHop)
 	end))
 
+	local minProfitLabel = StyleText(Instance.new("TextLabel"))
+	minProfitLabel.Size = UDim2.new(0.32, -4, 0, 30)
+	minProfitLabel.Position = UDim2.fromOffset(0, 112)
+	minProfitLabel.BackgroundColor3 = Color3.fromRGB(20, 20, 23)
+	minProfitLabel.BorderColor3 = Color3.fromRGB(82, 91, 101)
+	minProfitLabel.BorderSizePixel = 1
+	minProfitLabel.Text = "Мин. профит:"
+	minProfitLabel.TextSize = 13
+	minProfitLabel.Parent = statsPage
+
+	local minProfitBox = StyleText(Instance.new("TextBox"))
+	minProfitBox.Size = UDim2.new(0.22, -4, 0, 30)
+	minProfitBox.Position = UDim2.new(0.32, 2, 0, 112)
+	minProfitBox.BackgroundColor3 = Color3.fromRGB(9, 10, 12)
+	minProfitBox.BorderColor3 = Color3.fromRGB(82, 91, 101)
+	minProfitBox.BorderSizePixel = 1
+	minProfitBox.Text = tostring(State.minProfit or 0)
+	minProfitBox.TextSize = 13
+	minProfitBox.ClearTextOnFocus = false
+	minProfitBox.Parent = statsPage
+	Track(minProfitBox.FocusLost:Connect(function()
+		local amount = tonumber((minProfitBox.Text or ""):gsub("[%s,]", ""))
+		if amount and amount >= 0 then
+			State.minProfit = math.floor(amount)
+			minProfitBox.Text = tostring(State.minProfit)
+			SaveNow()
+			if PresetsReady then pcall(function() Presets:SaveActive() end) end
+		else
+			minProfitBox.Text = tostring(State.minProfit or 0)
+		end
+	end))
+
 	local optBtn = StyleText(Instance.new("TextButton"))
 	optBtn.Size = UDim2.new(0.5, -5, 0, 32)
-	optBtn.Position = UDim2.fromOffset(0, 112)
+	optBtn.Position = UDim2.fromOffset(0, 150)
 	optBtn.BackgroundColor3 = Color3.fromRGB(34, 40, 50)
 	optBtn.BorderColor3 = Color3.fromRGB(72, 85, 98)
 	optBtn.BorderSizePixel = 1
@@ -2003,7 +2053,7 @@ local function BuildUI()
 
 	local resetBtn = StyleText(Instance.new("TextButton"))
 	resetBtn.Size = UDim2.new(0.5, -5, 0, 32)
-	resetBtn.Position = UDim2.new(0.5, 5, 0, 112)
+	resetBtn.Position = UDim2.new(0.5, 5, 0, 150)
 	resetBtn.BackgroundColor3 = Color3.fromRGB(122, 42, 48)
 	resetBtn.BorderColor3 = Color3.fromRGB(182, 82, 90)
 	resetBtn.BorderSizePixel = 1
@@ -2012,8 +2062,8 @@ local function BuildUI()
 	resetBtn.Parent = statsPage
 
 	local hScroll = Instance.new("ScrollingFrame")
-	hScroll.Size = UDim2.new(1, 0, 1, -154)
-	hScroll.Position = UDim2.fromOffset(0, 154)
+	hScroll.Size = UDim2.new(1, 0, 1, -192)
+	hScroll.Position = UDim2.fromOffset(0, 192)
 	hScroll.BackgroundTransparency = 1
 	hScroll.BorderSizePixel = 0
 	hScroll.ScrollBarThickness = 6
@@ -2047,8 +2097,8 @@ local function BuildUI()
 			local profit = (rap - p) * q
 
 			local r = Instance.new("Frame")
-			r.Size = UDim2.new(1, -8, 0, 32)
-			r.BackgroundColor3 = Color3.fromRGB(19, 23, 29)
+			r.Size = UDim2.new(1, -8, 0, 36)
+			r.BackgroundColor3 = Color3.fromRGB(16, 16, 19)
 			r.BorderColor3 = Color3.fromRGB(58, 68, 80)
 			r.BorderSizePixel = 1
 			r.LayoutOrder = -seq
@@ -2058,8 +2108,10 @@ local function BuildUI()
 			l.Size = UDim2.new(1, -14, 1, 0)
 			l.Position = UDim2.fromOffset(7, 0)
 			l.BackgroundTransparency = 1
-			l.Text = string.format("%s x%d | Цена: %s | RAP: %s | Профит: %s",
-				tostring(e.n), q, Suffix(p * q), Suffix(rap * q), SuffixSigned(profit))
+			local stamp = os.date("%d.%m %H:%M", tonumber(e.t) or os.time())
+			local pct = tonumber(e.profitPct) or (p > 0 and ((rap - p) / p) * 100 or 0)
+			l.Text = string.format("%s | %s x%d | Цена %s | RAP %s | %s (%+.1f%%)",
+				stamp, tostring(e.n), q, Suffix(p * q), Suffix(rap * q), SuffixSigned(profit), pct)
 			l.TextColor3 = profit >= 0 and Color3.fromRGB(92, 238, 142) or Color3.fromRGB(248, 108, 118)
 			l.TextSize = 14
 			l.TextXAlignment = Enum.TextXAlignment.Left
@@ -2105,7 +2157,7 @@ local function BuildUI()
 			)
 			optBtn.Text = State.optimized and "Оптимизация 3D: ВКЛ" or "Оптимизация 3D: ВЫКЛ"
 			autoHopBtn.Text = State.autoHop and ("Авто-хоп: ВКЛ (" .. tostring(interval) .. "с)") or "Авто-хоп: ВЫКЛ"
-			autoHopBtn.BackgroundColor3 = State.autoHop and Color3.fromRGB(40, 138, 88) or Color3.fromRGB(64, 70, 82)
+			autoHopBtn.BackgroundColor3 = State.autoHop and Color3.fromRGB(35, 132, 91) or Color3.fromRGB(64, 70, 82)
 		end)
 	end
 
@@ -2139,8 +2191,8 @@ RebuildFilterList = function()
 		local function Paint()
 			local enabled = getVal()
 			btn.Text = enabled and "ВКЛ" or "ВЫКЛ"
-			btn.BackgroundColor3 = enabled and Color3.fromRGB(40, 138, 88) or Color3.fromRGB(64, 70, 82)
-			btn.BorderColor3 = enabled and Color3.fromRGB(108, 198, 142) or Color3.fromRGB(92, 102, 116)
+			btn.BackgroundColor3 = enabled and Color3.fromRGB(35, 132, 91) or Color3.fromRGB(64, 70, 82)
+			btn.BorderColor3 = enabled and Color3.fromRGB(93, 205, 151) or Color3.fromRGB(92, 102, 116)
 		end
 		MarketUI.FilterPainters[#MarketUI.FilterPainters + 1] = Paint
 
@@ -2155,7 +2207,7 @@ RebuildFilterList = function()
 	for _, cat in ipairs(CategoryList()) do
 		local catBlock = Instance.new("Frame")
 		catBlock.Size = UDim2.new(1, -8, 0, 34)
-		catBlock.BackgroundColor3 = Color3.fromRGB(22, 27, 34)
+		catBlock.BackgroundColor3 = Color3.fromRGB(20, 20, 23)
 		catBlock.BorderColor3 = Color3.fromRGB(72, 85, 98)
 		catBlock.BorderSizePixel = 1
 		catBlock.LayoutOrder = NextOrd()
@@ -2183,7 +2235,7 @@ RebuildFilterList = function()
 			MarketUI.RenderedRules[rKey] = true
 			local rRow = Instance.new("Frame")
 			rRow.Size = UDim2.new(1, -8, 0, 32)
-			rRow.BackgroundColor3 = Color3.fromRGB(18, 22, 28)
+			rRow.BackgroundColor3 = Color3.fromRGB(17, 17, 20)
 			rRow.BorderColor3 = Color3.fromRGB(58, 68, 80)
 			rRow.BorderSizePixel = 1
 			rRow.LayoutOrder = NextOrd()
@@ -2278,7 +2330,7 @@ RebuildFilterList = function()
 			for _, itemName in ipairs(rule) do
 				local iRow = Instance.new("Frame")
 				iRow.Size = UDim2.new(1, 0, 0, 26)
-				iRow.BackgroundColor3 = Color3.fromRGB(15, 18, 23)
+				iRow.BackgroundColor3 = Color3.fromRGB(13, 13, 16)
 				iRow.BorderColor3 = Color3.fromRGB(54, 64, 76)
 				iRow.BorderSizePixel = 1
 				iRow.Parent = itemsHolder
@@ -2407,7 +2459,7 @@ function MarketUI:RefreshSearch()
 		shown += 1
 		local row = Instance.new("Frame")
 		row.Size = UDim2.new(1, -8, 0, 34)
-		row.BackgroundColor3 = Color3.fromRGB(18, 22, 28)
+		row.BackgroundColor3 = Color3.fromRGB(17, 17, 20)
 		row.BorderColor3 = Color3.fromRGB(58, 68, 80)
 		row.BorderSizePixel = 1
 		row.Parent = list
@@ -2445,8 +2497,8 @@ function MarketUI:RefreshSearch()
 		local add = StyleText(Instance.new("TextButton"))
 		add.Size = UDim2.fromOffset(88, 24)
 		add.Position = UDim2.new(1, -94, 0.5, -12)
-		add.BackgroundColor3 = Color3.fromRGB(40, 138, 88)
-		add.BorderColor3 = Color3.fromRGB(108, 198, 142)
+		add.BackgroundColor3 = Color3.fromRGB(35, 132, 91)
+		add.BorderColor3 = Color3.fromRGB(93, 205, 151)
 		add.BorderSizePixel = 1
 		add.Text = inList and "В списке" or "Добавить"
 		add.TextSize = 12
@@ -2469,7 +2521,7 @@ function MarketUI:RefreshMiniBlocked()
 		if i > 5 then break end
 		local row = Instance.new("Frame")
 		row.Size = UDim2.new(1, -4, 0, 28)
-		row.BackgroundColor3 = Color3.fromRGB(19, 23, 29)
+		row.BackgroundColor3 = Color3.fromRGB(16, 16, 19)
 		row.BorderColor3 = Color3.fromRGB(58, 68, 80)
 		row.BorderSizePixel = 1
 		row.Parent = list
@@ -2542,7 +2594,7 @@ function MarketUI:RefreshBlocked()
 		if i > 40 then break end
 		local row = Instance.new("Frame")
 		row.Size = UDim2.new(1, -8, 0, 38)
-		row.BackgroundColor3 = Color3.fromRGB(18, 22, 28)
+		row.BackgroundColor3 = Color3.fromRGB(17, 17, 20)
 		row.BorderColor3 = Color3.fromRGB(58, 68, 80)
 		row.BorderSizePixel = 1
 		row.Parent = list
@@ -2590,7 +2642,7 @@ function MarketUI:RefreshPresets()
 		local row = Instance.new("Frame")
 		row.Size = UDim2.new(1, -8, 0, 34)
 		row.BackgroundColor3 = isActive and Color3.fromRGB(28, 66, 48) or Color3.fromRGB(20, 24, 30)
-		row.BorderColor3 = isActive and Color3.fromRGB(108, 198, 142) or Color3.fromRGB(58, 68, 80)
+		row.BorderColor3 = isActive and Color3.fromRGB(93, 205, 151) or Color3.fromRGB(58, 68, 80)
 		row.BorderSizePixel = 1
 		row.Parent = list
 
@@ -2628,14 +2680,14 @@ function MarketUI:Build()
 	win.Size = UDim2.fromOffset(740, 540)
 	win.Position = UDim2.fromOffset(705, 60)
 	win.BackgroundColor3 = Color3.fromRGB(12, 14, 18)
-	win.BorderColor3 = Color3.fromRGB(84, 98, 112)
+	win.BorderColor3 = Color3.fromRGB(82, 91, 101)
 	win.BorderSizePixel = 1
 	win.Active = true
 	win.Parent = gui
 
 	local top = Instance.new("Frame")
 	top.Size = UDim2.new(1, 0, 0, 40)
-	top.BackgroundColor3 = Color3.fromRGB(22, 27, 34)
+	top.BackgroundColor3 = Color3.fromRGB(20, 20, 23)
 	top.BorderColor3 = Color3.fromRGB(74, 88, 102)
 	top.BorderSizePixel = 1
 	top.Parent = win
@@ -2657,7 +2709,7 @@ function MarketUI:Build()
 	reopen.Size = UDim2.fromOffset(64, 34)
 	reopen.Position = UDim2.fromOffset(705, 60)
 	reopen.BackgroundColor3 = Color3.fromRGB(40, 122, 84)
-	reopen.BorderColor3 = Color3.fromRGB(108, 198, 142)
+	reopen.BorderColor3 = Color3.fromRGB(93, 205, 151)
 	reopen.BorderSizePixel = 1
 	reopen.Text = "MKT"
 	reopen.TextSize = 14
@@ -2708,7 +2760,7 @@ function MarketUI:Build()
 		button.Size = UDim2.new(1/3, -4, 1, 0)
 		button.Position = UDim2.new((index - 1)/3, (index - 1)*2, 0, 0)
 		button.BackgroundColor3 = isSel and Color3.fromRGB(40, 122, 84) or Color3.fromRGB(22, 26, 32)
-		button.BorderColor3 = isSel and Color3.fromRGB(108, 198, 142) or Color3.fromRGB(70, 82, 96)
+		button.BorderColor3 = isSel and Color3.fromRGB(93, 205, 151) or Color3.fromRGB(70, 82, 96)
 		button.BorderSizePixel = 1
 		button.Text = label
 		button.TextSize = 14
@@ -2719,7 +2771,7 @@ function MarketUI:Build()
 				if sibling:IsA("TextButton") then
 					local active = sibling == button
 					sibling.BackgroundColor3 = active and Color3.fromRGB(40, 122, 84) or Color3.fromRGB(22, 26, 32)
-					sibling.BorderColor3 = active and Color3.fromRGB(108, 198, 142) or Color3.fromRGB(70, 82, 96)
+					sibling.BorderColor3 = active and Color3.fromRGB(93, 205, 151) or Color3.fromRGB(70, 82, 96)
 				end
 			end
 		end))
@@ -2803,7 +2855,7 @@ function MarketUI:Build()
 	manualAddBtn.Size = UDim2.new(0.22, -4, 1, -4)
 	manualAddBtn.Position = UDim2.new(0.78, 1, 0, 2)
 	manualAddBtn.BackgroundColor3 = Color3.fromRGB(40, 122, 84)
-	manualAddBtn.BorderColor3 = Color3.fromRGB(108, 198, 142)
+	manualAddBtn.BorderColor3 = Color3.fromRGB(93, 205, 151)
 	manualAddBtn.BorderSizePixel = 1
 	manualAddBtn.Text = "+ В блок"
 	manualAddBtn.TextSize = 12
@@ -2918,7 +2970,7 @@ function MarketUI:Build()
 	durationSave.Size = UDim2.fromOffset(140, 30)
 	durationSave.Position = UDim2.fromOffset(118, 32)
 	durationSave.BackgroundColor3 = Color3.fromRGB(40, 122, 84)
-	durationSave.BorderColor3 = Color3.fromRGB(108, 198, 142)
+	durationSave.BorderColor3 = Color3.fromRGB(93, 205, 151)
 	durationSave.BorderSizePixel = 1
 	durationSave.Text = "Сохранить часы"
 	durationSave.TextSize = 13
@@ -3010,7 +3062,7 @@ function MarketUI:Build()
 	applyColBtn.Size = UDim2.fromOffset(84, 24)
 	applyColBtn.Position = UDim2.fromOffset(274, 4)
 	applyColBtn.BackgroundColor3 = Color3.fromRGB(40, 122, 84)
-	applyColBtn.BorderColor3 = Color3.fromRGB(108, 198, 142)
+	applyColBtn.BorderColor3 = Color3.fromRGB(93, 205, 151)
 	applyColBtn.BorderSizePixel = 1
 	applyColBtn.Text = "Применить"
 	applyColBtn.TextSize = 12
@@ -3364,7 +3416,10 @@ local function RecordBuy(DisplayName, Quantity, ItemPrice, Rap)
 	s.spent = (s.spent or 0) + totalCost
 	s.rap = (s.rap or 0) + totalRap
 
-	local rec = {t = os.time(), n = tostring(DisplayName), q = Quantity, p = ItemPrice, r = (Rap and Rap > 0 and Rap or ItemPrice)}
+	local safeRap = (Rap and Rap > 0 and Rap or ItemPrice)
+	local grossProfit = (safeRap - ItemPrice) * Quantity
+	local profitPct = ItemPrice > 0 and ((safeRap - ItemPrice) / ItemPrice) * 100 or 0
+	local rec = {t = os.time(), n = tostring(DisplayName), q = Quantity, p = ItemPrice, r = safeRap, profit = grossProfit, profitPct = profitPct}
 	State.history[#State.history + 1] = rec
 	while #State.history > MAX_HISTORY do table.remove(State.history, 1) end
 	AddHistoryRow(rec)
@@ -3597,15 +3652,20 @@ local function ProcessListing(ownerId, uid, v, key)
 	local am = (type(data) == "table" and (rawget(data, "_am") or rawget(data, "Amount"))) or rawget(v, "Amount") or 1
 	local qty = math.min(tonumber(am) or 1, math.floor(DiamondCount / ItemPrice))
 	if qty <= 0 then return end
+	local minProfit = math.max(0, tonumber(State.minProfit) or 0)
+	if rap <= 0 or ((rap - ItemPrice) * qty) < minProfit then return end
 
 	TeleportToBooth(ownerId)
 	task.wait(0.08)
 
 	local icon = (type(itemObj) == "table" and type(itemObj.GetIcon) == "function" and select(2, pcall(function() return itemObj:GetIcon() end))) or ""
-	Attempted[key] = true
+	Attempted[key] = os.clock()
 	if Purchase(ownerId, uid, qty, name, rap, ItemPrice, icon) then
+		Attempted[key] = math.huge
 		DiamondCount = math.max(0, DiamondCount - ItemPrice * qty)
 		pcall(RefreshUI)
+	else
+		Attempted[key] = os.clock()
 	end
 end
 
@@ -3630,7 +3690,9 @@ ScanBooths = function()
 					for uid, v in next, listings do
 						if not Alive or Teleporting then break end
 						local key = tostring(ownerId) .. ":" .. tostring(uid)
-						if not Seen[key] and not Attempted[key] and type(v) == "table" then
+						local attemptedAt = Attempted[key]
+						local canRetry = attemptedAt == nil or (attemptedAt ~= math.huge and (os.clock() - attemptedAt) >= AttemptCooldown)
+						if not Seen[key] and canRetry and type(v) == "table" then
 							Seen[key] = true
 							ProcessListing(ownerId, uid, v, key)
 						end
