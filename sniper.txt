@@ -286,7 +286,9 @@ local Config = {
 		{"Mystery Ticket", MaxPrice = "100m", PercentOffRap = "15%"}
 	},
 	["Potion"] = {
-		{"Customer Rarity Boost", "Customer Rarity Boost II", "Box Drops Boost", "Box Drops Boost II", "Booth Slot Voucher", MaxPrice = "2m", PercentOffRap = "99%"}
+		{"Customer Rarity Boost", "Customer Rarity Boost II", "Box Drops Boost", "Box Drops Boost II", "Booth Slot Voucher", MaxPrice = "2m", PercentOffRap = "99%"},
+		{"The Cocktail", MaxPrice = "155k", PercentOffRap = "20%"},
+		{"The Cocktail II", MaxPrice = "15m", PercentOffRap = "20%"}
 	}
 }
 
