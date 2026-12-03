@@ -1,5 +1,5 @@
 -- ============================================================================
--- PS99 SNIPER v4.4 Lite (SHARED SAVES)
+-- PS99 SNIPER v4.4 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
 local SCRIPT_VERSION = "v4.4 Lite"
 local PLAZA_PLACE_ID = 15502339080
@@ -9,6 +9,39 @@ local SCAN_INTERVAL = 1.2
 local MAX_HISTORY = 300
 local HISTORY_ROWS = 120
 
+local function ClearTable(tbl)
+	if type(tbl) ~= "table" then return end
+	if type(table) == "table" and type(table.clear) == "function" then
+		pcall(table.clear, tbl)
+		return
+	end
+	for k in pairs(tbl) do
+		tbl[k] = nil
+	end
+end
+
+local UnpackFn = (type(table) == "table" and type(table.unpack) == "function" and table.unpack)
+	or (type(unpack) == "function" and unpack)
+	or function(t, i, j)
+		i = i or 1
+		j = j or #t
+		if i > j then return end
+		return t[i], UnpackFn(t, i + 1, j)
+	end
+
+local function SafeGetEnv()
+	if type(getgenv) == "function" then
+		local ok, g = pcall(getgenv)
+		if ok and type(g) == "table" then
+			return g
+		end
+	end
+	if type(shared) == "table" then
+		return shared
+	end
+	return _G
+end
+
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
@@ -17,29 +50,47 @@ local Lighting = game:GetService("Lighting")
 local TeleportService = game:GetService("TeleportService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ReplicatedFirst = game:GetService("ReplicatedFirst")
-local CoreGui = game:GetService("CoreGui")
+
+local CoreGui = nil
+pcall(function()
+	CoreGui = game:GetService("CoreGui")
+end)
 
 pcall(function()
-	ReplicatedFirst:RemoveDefaultLoadingScreen()
+	if type(ReplicatedFirst.RemoveDefaultLoadingScreen) == "function" then
+		ReplicatedFirst:RemoveDefaultLoadingScreen()
+	end
 end)
+
 pcall(function()
-	local pg = (Players.LocalPlayer or Players:GetPropertyChangedSignal("LocalPlayer"):Wait()) and Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	local lp = Players.LocalPlayer
+	if not lp then
+		lp = Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
+		lp = Players.LocalPlayer
+	end
+	local pg = lp and lp:FindFirstChildOfClass("PlayerGui")
 	if pg then
 		for _, g in ipairs(pg:GetChildren()) do
-			local n = g.Name:lower()
+			local n = tostring(g.Name):lower()
 			if n:find("load") or n:find("teleport") or n:find("transition") then
-				g.Enabled = false
+				pcall(function() g.Enabled = false end)
 			end
 		end
 	end
 end)
 
-local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
-if not game:IsLoaded() then
-	game.Loaded:Wait()
+local LocalPlayer = Players.LocalPlayer
+if not LocalPlayer then
+	LocalPlayer = Players.PlayerAdded:Wait()
 end
 
-local env = getgenv()
+if not game:IsLoaded() then
+	pcall(function()
+		game.Loaded:Wait()
+	end)
+end
+
+local env = SafeGetEnv()
 if type(env.SNIPER_LITE_STOP) == "function" then
 	pcall(env.SNIPER_LITE_STOP)
 end
@@ -53,7 +104,7 @@ local HopElapsed = 0
 local BusySince = 0
 
 local function Track(conn)
-	if conn then
+	if conn and type(conn.Disconnect) == "function" then
 		Connections[#Connections + 1] = conn
 	end
 	return conn
@@ -64,7 +115,7 @@ local function StopScript()
 	for _, c in ipairs(Connections) do
 		pcall(function() c:Disconnect() end)
 	end
-	Connections = {}
+	ClearTable(Connections)
 	if GuiRoot then
 		pcall(function() GuiRoot:Destroy() end)
 		GuiRoot = nil
@@ -77,11 +128,19 @@ end
 env.SNIPER_LITE_STOP = StopScript
 
 local function slog(...)
-	pcall(print, "[SNIPER " .. SCRIPT_VERSION .. "] " .. table.concat({...}, " "))
+	local parts = {}
+	for i = 1, select("#", ...) do
+		parts[i] = tostring(select(i, ...))
+	end
+	pcall(print, "[SNIPER " .. SCRIPT_VERSION .. "] " .. table.concat(parts, " "))
 end
 
 local function swarn(...)
-	pcall(warn, "[SNIPER " .. SCRIPT_VERSION .. "] " .. table.concat({...}, " "))
+	local parts = {}
+	for i = 1, select("#", ...) do
+		parts[i] = tostring(select(i, ...))
+	end
+	pcall(warn, "[SNIPER " .. SCRIPT_VERSION .. "] " .. table.concat(parts, " "))
 end
 
 -- ============================================================================
@@ -163,7 +222,6 @@ local function IsBlacklisted(name, cls)
 	local s = tostring(name or ""):lower()
 	if s == "" then return false end
 
-	-- Убираем префиксы вариантов (Golden, Rainbow, Shiny и их комбинации) и суффикс Card
 	local base = s
 		:gsub("^%s+", "")
 		:gsub("%s+$", "")
@@ -291,7 +349,7 @@ local function FormatPct(n)
 end
 
 -- ============================================================================
--- ОБЩИЕ СОХРАНЕНИЯ ДЛЯ ВСЕХ АККАУНТОВ (JSON + getgenv)
+-- ОБЩИЕ СОХРАНЕНИЯ ДЛЯ ВСЕХ АККАУНТОВ (JSON + ENV)
 -- ============================================================================
 local SavePath = "ps99_sniper_shared_v45.json"
 
@@ -392,13 +450,15 @@ local function SaveNow()
 end
 
 -- ============================================================================
--- ШРИФТ MONDA REGULAR И ЦВЕТ БУКВ
+-- ШРИФТ И ЦВЕТ БУКВ
 -- ============================================================================
 local function ResolveMondaFont()
-	local ok, f = pcall(function()
-		return Font.fromName("Monda", Enum.FontWeight.Regular, Enum.FontStyle.Normal)
-	end)
-	if ok and f then return f end
+	if typeof(Font) == "Font" or (type(Font) == "table" and type(Font.fromName) == "function") then
+		local ok, f = pcall(function()
+			return Font.fromName("Monda", Enum.FontWeight.Regular, Enum.FontStyle.Normal)
+		end)
+		if ok and f then return f end
+	end
 	return nil
 end
 
@@ -427,7 +487,7 @@ local function ApplyTextColor(col)
 		local obj = entry and entry.obj
 		if obj and obj.Parent then
 			if not entry.lockedColor then
-				obj.TextColor3 = col
+				pcall(function() obj.TextColor3 = col end)
 			end
 		else
 			table.remove(RegisteredTexts, i)
@@ -570,7 +630,7 @@ local function CommitFilters(skipPresetSave)
 	if not skipPresetSave and PresetsReady and type(Presets) == "table" and type(Presets.SaveActive) == "function" then
 		pcall(function() Presets:SaveActive() end)
 	end
-	table.clear(Seen)
+	ClearTable(Seen)
 	Dirty, DirtyAt = true, os.clock()
 	pcall(RefreshUI)
 end
@@ -702,7 +762,7 @@ end
 -- ============================================================================
 -- СМЕНА СЕРВЕРА
 -- ============================================================================
-env.SNIPER_VISITED_JOBS = env.SNIPER_VISITED_JOBS or {}
+env.SNIPER_VISITED_JOBS = type(env.SNIPER_VISITED_JOBS) == "table" and env.SNIPER_VISITED_JOBS or {}
 if type(game.JobId) == "string" and game.JobId ~= "" then
 	env.SNIPER_VISITED_JOBS[game.JobId] = os.clock()
 end
@@ -726,7 +786,7 @@ function Hopper.FetchPage(sortOrder, cursor)
 			raw = resp.Body
 		end
 	end
-	if not raw then
+	if not raw and type(game.HttpGet) == "function" then
 		local ok, body = pcall(function()
 			return game:HttpGet(url)
 		end)
@@ -794,7 +854,7 @@ function Hopper.PickJobId()
 
 	local pool = (#freshGood > 0 and freshGood) or (#freshAny > 0 and freshAny) or nil
 	if not pool then
-		table.clear(visited)
+		ClearTable(visited)
 		if type(game.JobId) == "string" and game.JobId ~= "" then
 			visited[game.JobId] = os.clock()
 		end
@@ -825,17 +885,19 @@ local function ForceTeleportPlaza()
 	end)
 end
 
-Track(TeleportService.TeleportInitFailed:Connect(function(player, result)
-	if player == LocalPlayer then
-		Teleporting = false
-		HopElapsed = 0
-		if Hopper.lastJob then
-			env.SNIPER_VISITED_JOBS[Hopper.lastJob] = os.clock() + 1500
-			Hopper.lastJob = nil
+if TeleportService and TeleportService.TeleportInitFailed then
+	Track(TeleportService.TeleportInitFailed:Connect(function(player, result)
+		if player == LocalPlayer then
+			Teleporting = false
+			HopElapsed = 0
+			if Hopper.lastJob then
+				env.SNIPER_VISITED_JOBS[Hopper.lastJob] = os.clock() + 1500
+				Hopper.lastJob = nil
+			end
+			SetStatus("Телепорт отклонён (" .. tostring(result) .. ")")
 		end
-		SetStatus("Телепорт отклонён (" .. tostring(result) .. ")")
-	end
-end))
+	end))
+end
 
 local function DoServerHop()
 	if not Alive or Teleporting then return end
@@ -938,8 +1000,10 @@ function MarketSync:DateToEpoch(value)
 	if type(value) ~= "string" then return nil end
 	local numeric = tonumber(value)
 	if numeric then return self:DateToEpoch(numeric) end
-	local okIso, isoStamp = pcall(function() return DateTime.fromIsoDate(value):ToUnixTimestamp() end)
-	if okIso and type(isoStamp) == "number" and isoStamp > 0 then return isoStamp end
+	if type(DateTime) == "table" and type(DateTime.fromIsoDate) == "function" then
+		local okIso, isoStamp = pcall(function() return DateTime.fromIsoDate(value):ToUnixTimestamp() end)
+		if okIso and type(isoStamp) == "number" and isoStamp > 0 then return isoStamp end
+	end
 	local y, mo, d, h, mi, se = value:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)[Tt ](%d%d):(%d%d):(%d%d)")
 	if not y then y, mo, d = value:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)$") end
 	if not y then
@@ -971,7 +1035,7 @@ function MarketSync:HttpJson(url)
 			body = response.Body or response.body
 		end
 	end
-	if type(body) ~= "string" or body == "" then
+	if (type(body) ~= "string" or body == "") and type(game.HttpGet) == "function" then
 		local ok, result = pcall(function() return game:HttpGet(url) end)
 		if ok and type(result) == "string" then body = result end
 	end
@@ -1394,11 +1458,11 @@ function Presets:Apply(name, silentSave)
 			math.clamp(math.floor(tonumber(preset.textColor[3]) or 255), 0, 255),
 		}
 	end
-	table.clear(RT.disabledCat)
-	table.clear(RT.disabledRule)
-	table.clear(RT.disabledItem)
-	table.clear(RuleKeys)
-	table.clear(RuleDefaults)
+	ClearTable(RT.disabledCat)
+	ClearTable(RT.disabledRule)
+	ClearTable(RT.disabledItem)
+	ClearTable(RuleKeys)
+	ClearTable(RuleDefaults)
 	InitFilters()
 	self.Data.active = name
 	MarketUI.SelectedPreset = name
@@ -1470,9 +1534,8 @@ local function GetSafeGuiParent()
 		local okH, h = pcall(gethui)
 		if okH and h then return h end
 	end
-	local okCore, core = pcall(function() return CoreGui end)
-	if okCore and core then
-		return core
+	if CoreGui then
+		return CoreGui
 	end
 	return LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10)
 end
@@ -3075,7 +3138,8 @@ end)
 
 task.spawn(function()
 	pcall(function()
-		while not PresetsReady do task.wait(0.05) end
+		while not PresetsReady and Alive do task.wait(0.05) end
+		if not Alive then return end
 		MarketUI.SelectedPreset = Presets.Data.active or "Default"
 		MarketUI:Build()
 	end)
@@ -3136,7 +3200,9 @@ if game.PlaceId ~= PLAZA_PLACE_ID then
 end
 
 local loadWait = 0
-while not LocalPlayer:GetAttribute("__LOADED") and loadWait < 2.5 do
+while Alive and loadWait < 2.5 do
+	local okAttr, loadedAttr = pcall(function() return LocalPlayer:GetAttribute("__LOADED") end)
+	if okAttr and loadedAttr then break end
 	task.wait(0.15)
 	loadWait += 0.15
 end
@@ -3146,47 +3212,92 @@ local getUpvals = (type(getupvalues) == "function" and getupvalues)
 	or (debug and type(debug.getupvalues) == "function" and debug.getupvalues)
 	or nil
 
-local Library = ReplicatedStorage:WaitForChild("Library", 15)
-local ClientLib = Library and Library:WaitForChild("Client", 15)
+local Library = ReplicatedStorage:FindFirstChild("Library") or ReplicatedStorage:WaitForChild("Library", 15)
+local ClientLib = Library and (Library:FindFirstChild("Client") or Library:WaitForChild("Client", 15))
 local ItemsModule = Library and Library:FindFirstChild("Items")
-local ItemsLib = ItemsModule and require(ItemsModule) or nil
-local BoothCmds = ClientLib and require(ClientLib:WaitForChild("BoothCmds", 15))
-Currency = ClientLib and require(ClientLib:WaitForChild("CurrencyCmds", 15))
-local RAPCmds = ClientLib and ClientLib:FindFirstChild("RAPCmds") and require(ClientLib:FindFirstChild("RAPCmds")) or nil
-local Network = ReplicatedStorage:WaitForChild("Network", 15)
-local PurchaseThing = Network and Network:WaitForChild("Booths_RequestPurchase", 15)
+local ItemsLib = nil
+if ItemsModule and type(require) == "function" then
+	local okReq, mod = pcall(require, ItemsModule)
+	if okReq then ItemsLib = mod end
+end
 
-if not BoothCmds or not Currency or not Network or not PurchaseThing then
-	SetStatus("Ошибка модулей Plaza")
-	swarn("Не найдены модули/ремоуты")
+local BoothCmds = nil
+if ClientLib and type(require) == "function" then
+	local m = ClientLib:FindFirstChild("BoothCmds") or ClientLib:WaitForChild("BoothCmds", 15)
+	if m then
+		local okReq, mod = pcall(require, m)
+		if okReq then BoothCmds = mod end
+	end
+end
+
+if ClientLib and type(require) == "function" then
+	local m = ClientLib:FindFirstChild("CurrencyCmds") or ClientLib:WaitForChild("CurrencyCmds", 15)
+	if m then
+		local okReq, mod = pcall(require, m)
+		if okReq then Currency = mod end
+	end
+end
+
+local RAPCmds = nil
+if ClientLib and type(require) == "function" then
+	local m = ClientLib:FindFirstChild("RAPCmds")
+	if m then
+		local okReq, mod = pcall(require, m)
+		if okReq then RAPCmds = mod end
+	end
+end
+
+local Network = ReplicatedStorage:FindFirstChild("Network") or ReplicatedStorage:WaitForChild("Network", 15)
+local PurchaseThing = Network and (Network:FindFirstChild("Booths_RequestPurchase") or Network:WaitForChild("Booths_RequestPurchase", 15))
+
+if not BoothCmds or not Currency or type(Currency.Get) ~= "function" or not Network or not PurchaseThing or type(PurchaseThing.InvokeServer) ~= "function" then
+	SetStatus("Ошибка модулей Plaza (ожидание/UI активен)")
+	swarn("Не найдены модули/ремоуты или заблокирован require/InvokeServer")
 	return
 end
 
-DiamondCount = Currency.Get("Diamonds") or 0
+local okInitGems, initGems = pcall(Currency.Get, "Diamonds")
+DiamondCount = (okInitGems and type(initGems) == "number") and initGems or 0
 slog("Баланс гемов:", DiamondCount)
 SetStatus("Снайпер активен")
 
 local function SendWebhook(DisplayName, Quantity, Spent, Rap, Icon)
-	if not HttpRequest or Webhook == "Webhook Here" or Webhook == "" then return end
+	if type(HttpRequest) ~= "function" or type(Webhook) ~= "string" or Webhook == "" or Webhook == "Webhook Here" then return end
 	local SpentInfo = Quantity > 1 and string.format("**Spent** `%s ( %s Each )`", Suffix(Spent * Quantity), Suffix(Spent)) or string.format("**Spent** `%s`", Suffix(Spent))
 	local RapInfo = string.format("**RAP** `%s`", Suffix(Rap))
 	local Profit = Suffix((Rap * Quantity) - (Spent * Quantity))
 
 	pcall(function()
+		local thumbUrl = nil
+		if type(game.HttpGet) == "function" then
+			local assetClean = tostring(Icon or ""):gsub("rbxassetid://", "")
+			if assetClean ~= "" then
+				local rawThumb = game:HttpGet("https://thumbnails.roblox.com/v1/assets?assetIds=" .. assetClean .. "&size=250x250&format=Png")
+				local decThumb = HttpService:JSONDecode(rawThumb)
+				if type(decThumb) == "table" and type(decThumb.data) == "table" and decThumb.data[1] then
+					thumbUrl = decThumb.data[1].imageUrl
+				end
+			end
+		end
+
+		local embed = {
+			title = "**Sniped An Item**",
+			description = string.format("**Received** `%s x%d`\n%s\n%s\n**Profit** `%s`",
+				DisplayName, Quantity, SpentInfo, RapInfo, Profit),
+			color = math.random(0, 0xFFFFFF),
+			footer = {text = "Ps99 Booth Sniper | By FlexeR"}
+		}
+		if type(thumbUrl) == "string" and thumbUrl ~= "" then
+			embed.thumbnail = {url = thumbUrl}
+		end
+
 		HttpRequest({
 			Url = Webhook,
 			Method = "POST",
 			Headers = {["Content-Type"] = "application/json"},
 			Body = HttpService:JSONEncode({
 				username = "Flex Hub",
-				embeds = {{
-					title = "**Sniped An Item**",
-					description = string.format("**Received** `%s x%d`\n%s\n%s\n**Profit** `%s`",
-						DisplayName, Quantity, SpentInfo, RapInfo, Profit),
-					color = math.random(0, 0xFFFFFF),
-					thumbnail = {url = HttpService:JSONDecode(game:HttpGet("https://thumbnails.roblox.com/v1/assets?assetIds=" .. tostring(Icon or ""):gsub("rbxassetid://", "") .. "&size=250x250&format=Png")).data[1].imageUrl},
-					footer = {text = "Ps99 Booth Sniper | By FlexeR"}
-				}}
+				embeds = {embed}
 			})
 		})
 	end)
@@ -3280,7 +3391,7 @@ local function Purchase(UserId, ListingUid, Quantity, DisplayName, Rap, ItemPric
 	}
 
 	local Success, Result = pcall(function()
-		return PurchaseThing:InvokeServer(unpack(args))
+		return PurchaseThing:InvokeServer(UnpackFn(args))
 	end)
 
 	slog("PurchaseThing:", DisplayName, "x" .. tostring(Quantity), "Success=", tostring(Success), "Result=", tostring(Result))
@@ -3404,8 +3515,10 @@ local function GetUpvalSources()
 			end
 		end
 	end
-	for _, v in next, BoothCmds do
-		if type(v) == "function" then walk(v, 1) end
+	if type(BoothCmds) == "table" then
+		for _, v in next, BoothCmds do
+			if type(v) == "function" then walk(v, 1) end
+		end
 	end
 	UpvalSources = sources
 	return sources
@@ -3498,7 +3611,7 @@ ScanBooths = function()
 	if Busy or not Alive or Teleporting then return end
 	Busy = true
 	BusySince = os.clock()
-	table.clear(Seen)
+	ClearTable(Seen)
 	pcall(function()
 		local booths = CollectBooths()
 		if #booths == 0 then
@@ -3554,7 +3667,7 @@ end)
 
 task.spawn(function()
 	while Alive do
-		if not Busy then
+		if not Busy and Currency and type(Currency.Get) == "function" then
 			local ok, v = pcall(Currency.Get, "Diamonds")
 			if ok and type(v) == "number" then
 				DiamondCount = v
@@ -3563,4 +3676,3 @@ task.spawn(function()
 		task.wait(1)
 	end
 end)
-```[cite: 6, 7]
