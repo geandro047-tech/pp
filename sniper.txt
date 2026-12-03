@@ -1,7 +1,7 @@
 -- ============================================================================
 -- PS99 SNIPER v4.4 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.6 Carbon / MinProfit"
+local SCRIPT_VERSION = "v4.7 Carbon Sidebar / MinProfit"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -152,7 +152,7 @@ end
 -- ============================================================================
 -- НАСТРОЙКИ И ПРЕДМЕТЫ
 -- ============================================================================
-local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf" -- Добавьте новый webhook после ротации старого токена.
+local Webhook = "" -- Добавьте новый webhook после ротации старого токена.
 
 local Blacklist = {
 	-- 12 паков (Week 1 + Week 2 + оба варианта написания Superhero / Super Hero)
@@ -1583,8 +1583,8 @@ local function BuildUI()
 	GuiRoot = gui
 
 	local win = Instance.new("Frame")
-	win.Size = UDim2.fromOffset(700, 530)
-	win.Position = UDim2.fromOffset(30, 60)
+	win.Size = UDim2.fromOffset(730, 620)
+	win.Position = UDim2.new(0.5, -365, 0.5, -310)
 	win.BackgroundColor3 = Color3.fromRGB(10, 11, 13)
 	win.BorderColor3 = Color3.fromRGB(82, 91, 101)
 	win.BorderSizePixel = 1
@@ -1592,20 +1592,53 @@ local function BuildUI()
 	win.Parent = gui
 
 	local top = Instance.new("Frame")
-	top.Size = UDim2.new(1, 0, 0, 44)
-	top.BackgroundColor3 = Color3.fromRGB(20, 20, 23)
+	top.Size = UDim2.new(1, 0, 0, 70)
+	top.BackgroundColor3 = Color3.fromRGB(9, 10, 12)
 	top.BorderColor3 = Color3.fromRGB(74, 88, 102)
 	top.BorderSizePixel = 1
 	top.Parent = win
 
 	local title = StyleText(Instance.new("TextLabel"))
-	title.Size = UDim2.new(1, -140, 1, 0)
-	title.Position = UDim2.fromOffset(14, 0)
+	title.Size = UDim2.new(1, -260, 1, 0)
+	title.Position = UDim2.fromOffset(82, 0)
 	title.BackgroundTransparency = 1
-	title.Text = "PS99  /  TRADING PLAZA     " .. SCRIPT_VERSION
-	title.TextSize = 17
+	title.Text = "PS99 SNIPER  /  TRADING PLAZA\nMARKET AUTOMATION  •  " .. SCRIPT_VERSION
+	title.TextSize = 16
 	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.Parent = top
+
+	local logo = Instance.new("Frame")
+	logo.Size = UDim2.fromOffset(44, 44)
+	logo.Position = UDim2.fromOffset(18, 13)
+	logo.BackgroundColor3 = Color3.fromRGB(238, 241, 238)
+	logo.BorderColor3 = Color3.fromRGB(105, 117, 110)
+	logo.BorderSizePixel = 1
+	logo.Parent = top
+	local logoText = StyleText(Instance.new("TextLabel"))
+	logoText.Size = UDim2.fromScale(1, 1)
+	logoText.BackgroundTransparency = 1
+	logoText.Text = "PS"
+	logoText.TextColor3 = Color3.fromRGB(15, 20, 18)
+	logoText.TextSize = 18
+	logoText.Font = Enum.Font.GothamBlack
+	logoText.Parent = logo
+
+	local activeLbl = StyleText(Instance.new("TextLabel"))
+	activeLbl.Size = UDim2.fromOffset(76, 24)
+	activeLbl.Position = UDim2.new(1, -166, 0, 8)
+	activeLbl.BackgroundTransparency = 1
+	activeLbl.Text = "● ACTIVE"
+	activeLbl.TextColor3 = Color3.fromRGB(91, 220, 139)
+	activeLbl.TextSize = 12
+	activeLbl.TextXAlignment = Enum.TextXAlignment.Right
+	activeLbl.Parent = top
+
+	local headerLine = Instance.new("Frame")
+	headerLine.Size = UDim2.new(1, -36, 0, 1)
+	headerLine.Position = UDim2.new(0, 18, 1, -1)
+	headerLine.BackgroundColor3 = Color3.fromRGB(52, 57, 59)
+	headerLine.BorderSizePixel = 0
+	headerLine.Parent = top
 
 	local function MakeTopBtn(text, offsetX, onClick)
 		local b = StyleText(Instance.new("TextButton"))
@@ -1622,8 +1655,8 @@ local function BuildUI()
 	end
 
 	local body = Instance.new("Frame")
-	body.Size = UDim2.new(1, 0, 1, -44)
-	body.Position = UDim2.fromOffset(0, 44)
+	body.Size = UDim2.new(1, 0, 1, -104)
+	body.Position = UDim2.fromOffset(0, 70)
 	body.BackgroundTransparency = 1
 	body.Parent = win
 
@@ -1631,7 +1664,7 @@ local function BuildUI()
 	MakeTopBtn("-", -78, function()
 		minState = not minState
 		body.Visible = not minState
-		win.Size = minState and UDim2.fromOffset(700, 44) or UDim2.fromOffset(700, 530)
+		win.Size = minState and UDim2.fromOffset(730, 70) or UDim2.fromOffset(730, 620)
 	end)
 
 	MakeTopBtn("X", -40, function()
@@ -1640,50 +1673,90 @@ local function BuildUI()
 
 	AttachDrag(top, win)
 
+	local footer = Instance.new("Frame")
+	footer.Size = UDim2.new(1, -36, 0, 24)
+	footer.Position = UDim2.new(0, 18, 1, -30)
+	footer.BackgroundColor3 = Color3.fromRGB(9, 10, 12)
+	footer.BorderColor3 = Color3.fromRGB(54, 59, 61)
+	footer.BorderSizePixel = 1
+	footer.Parent = win
+	local footerStatus = StyleText(Instance.new("TextLabel"))
+	footerStatus.Size = UDim2.new(0.6, -8, 1, 0)
+	footerStatus.Position = UDim2.fromOffset(8, 0)
+	footerStatus.BackgroundTransparency = 1
+	footerStatus.Text = "● LOCAL HOST  /  READY"
+	footerStatus.TextColor3 = Color3.fromRGB(96, 201, 130)
+	footerStatus.TextSize = 11
+	footerStatus.TextXAlignment = Enum.TextXAlignment.Left
+	footerStatus.Parent = footer
+	local footerHint = StyleText(Instance.new("TextLabel"))
+	footerHint.Size = UDim2.new(0.4, -8, 1, 0)
+	footerHint.Position = UDim2.new(0.6, 0, 0, 0)
+	footerHint.BackgroundTransparency = 1
+	footerHint.Text = "INSERT TO HIDE"
+	footerHint.TextColor3 = Color3.fromRGB(101, 105, 109)
+	footerHint.TextSize = 10
+	footerHint.TextXAlignment = Enum.TextXAlignment.Right
+	footerHint.Parent = footer
+
 	local tabBar = Instance.new("Frame")
-	tabBar.Size = UDim2.new(1, -20, 0, 34)
-	tabBar.Position = UDim2.fromOffset(10, 8)
+	tabBar.Size = UDim2.new(0, 58, 1, -16)
+	tabBar.Position = UDim2.fromOffset(8, 8)
 	tabBar.BackgroundTransparency = 1
 	tabBar.Parent = body
 
 	local filtersPage = Instance.new("Frame")
-	filtersPage.Size = UDim2.new(1, -20, 1, -54)
-	filtersPage.Position = UDim2.fromOffset(10, 48)
+	filtersPage.Size = UDim2.new(1, -84, 1, -16)
+	filtersPage.Position = UDim2.fromOffset(76, 8)
 	filtersPage.BackgroundTransparency = 1
 	filtersPage.Visible = true
 	filtersPage.Parent = body
 
 	local statsPage = Instance.new("Frame")
-	statsPage.Size = UDim2.new(1, -20, 1, -54)
-	statsPage.Position = UDim2.fromOffset(10, 48)
+	statsPage.Size = UDim2.new(1, -84, 1, -16)
+	statsPage.Position = UDim2.fromOffset(76, 8)
 	statsPage.BackgroundTransparency = 1
 	statsPage.Visible = false
 	statsPage.Parent = body
 
 	local tabF = StyleText(Instance.new("TextButton"))
-	tabF.Size = UDim2.new(0.5, -5, 1, 0)
-	tabF.BackgroundColor3 = Color3.fromRGB(35, 132, 91)
-	tabF.BorderColor3 = Color3.fromRGB(93, 205, 151)
+	tabF.Size = UDim2.fromOffset(48, 48)
+	tabF.Position = UDim2.fromOffset(4, 12)
+	tabF.BackgroundColor3 = Color3.fromRGB(42, 116, 75)
+	tabF.BorderColor3 = Color3.fromRGB(103, 196, 137)
 	tabF.BorderSizePixel = 1
-	tabF.Text = "Фильтры предметов"
-	tabF.TextSize = 15
+	tabF.Text = "◎"
+	tabF.TextSize = 22
 	tabF.Parent = tabBar
 
 	local tabS = StyleText(Instance.new("TextButton"))
-	tabS.Size = UDim2.new(0.5, -5, 1, 0)
-	tabS.Position = UDim2.new(0.5, 5, 0, 0)
+	tabS.Size = UDim2.fromOffset(48, 48)
+	tabS.Position = UDim2.fromOffset(4, 72)
 	tabS.BackgroundColor3 = Color3.fromRGB(24, 29, 37)
 	tabS.BorderColor3 = Color3.fromRGB(70, 82, 96)
 	tabS.BorderSizePixel = 1
-	tabS.Text = "Статистика и покупки"
-	tabS.TextSize = 15
+	tabS.Text = "◉"
+	tabS.TextSize = 22
 	tabS.Parent = tabBar
+
+	local function SideCaption(txt, y)
+		local cap = StyleText(Instance.new("TextLabel"))
+		cap.Size = UDim2.fromOffset(58, 16)
+		cap.Position = UDim2.fromOffset(0, y)
+		cap.BackgroundTransparency = 1
+		cap.Text = txt
+		cap.TextSize = 9
+		cap.TextColor3 = Color3.fromRGB(126, 133, 137)
+		cap.Parent = tabBar
+	end
+	SideCaption("FILTER", 60)
+	SideCaption("STATS", 120)
 
 	Track(tabF.MouseButton1Click:Connect(function()
 		filtersPage.Visible = true
 		statsPage.Visible = false
-		tabF.BackgroundColor3 = Color3.fromRGB(35, 132, 91)
-		tabF.BorderColor3 = Color3.fromRGB(93, 205, 151)
+		tabF.BackgroundColor3 = Color3.fromRGB(42, 116, 75)
+		tabF.BorderColor3 = Color3.fromRGB(103, 196, 137)
 		tabS.BackgroundColor3 = Color3.fromRGB(24, 29, 37)
 		tabS.BorderColor3 = Color3.fromRGB(70, 82, 96)
 		pcall(RefreshUI)
@@ -1692,15 +1765,83 @@ local function BuildUI()
 	Track(tabS.MouseButton1Click:Connect(function()
 		filtersPage.Visible = false
 		statsPage.Visible = true
-		tabS.BackgroundColor3 = Color3.fromRGB(35, 132, 91)
-		tabS.BorderColor3 = Color3.fromRGB(93, 205, 151)
+		tabS.BackgroundColor3 = Color3.fromRGB(42, 116, 75)
+		tabS.BorderColor3 = Color3.fromRGB(103, 196, 137)
 		tabF.BackgroundColor3 = Color3.fromRGB(24, 29, 37)
 		tabF.BorderColor3 = Color3.fromRGB(70, 82, 96)
 		pcall(RefreshUI)
 	end))
 
+	-- Always-visible minimum profit control on the Filters page.
+	local profitPanel = Instance.new("Frame")
+	profitPanel.Name = "MinProfitPanel"
+	profitPanel.Size = UDim2.new(1, -8, 0, 46)
+	profitPanel.Position = UDim2.fromOffset(0, 0)
+	profitPanel.BackgroundColor3 = Color3.fromRGB(19, 21, 22)
+	profitPanel.BorderColor3 = Color3.fromRGB(74, 91, 82)
+	profitPanel.BorderSizePixel = 1
+	profitPanel.Parent = filtersPage
+
+	local profitTitle = StyleText(Instance.new("TextLabel"))
+	profitTitle.Size = UDim2.new(0.42, -8, 1, 0)
+	profitTitle.Position = UDim2.fromOffset(12, 0)
+	profitTitle.BackgroundTransparency = 1
+	profitTitle.Text = "MIN PROFIT / LOT"
+	profitTitle.TextColor3 = Color3.fromRGB(133, 225, 169)
+	profitTitle.TextSize = 13
+	profitTitle.TextXAlignment = Enum.TextXAlignment.Left
+	profitTitle.Parent = profitPanel
+
+	local profitHint = StyleText(Instance.new("TextLabel"))
+	profitHint.Size = UDim2.new(0.42, -8, 0, 14)
+	profitHint.Position = UDim2.fromOffset(12, 27)
+	profitHint.BackgroundTransparency = 1
+	profitHint.Text = "Чистая выгода в гемах"
+	profitHint.TextColor3 = Color3.fromRGB(132, 138, 142)
+	profitHint.TextSize = 10
+	profitHint.TextXAlignment = Enum.TextXAlignment.Left
+	profitHint.Parent = profitPanel
+
+	local profitBox = StyleText(Instance.new("TextBox"))
+	profitBox.Size = UDim2.fromOffset(112, 28)
+	profitBox.Position = UDim2.new(1, -206, 0.5, -14)
+	profitBox.BackgroundColor3 = Color3.fromRGB(8, 10, 11)
+	profitBox.BorderColor3 = Color3.fromRGB(79, 103, 89)
+	profitBox.BorderSizePixel = 1
+	profitBox.Text = tostring(State.minProfit or 0)
+	profitBox.PlaceholderText = "0"
+	profitBox.TextSize = 14
+	profitBox.ClearTextOnFocus = false
+	profitBox.Parent = profitPanel
+
+	local profitSave = StyleText(Instance.new("TextButton"))
+	profitSave.Size = UDim2.fromOffset(82, 28)
+	profitSave.Position = UDim2.new(1, -88, 0.5, -14)
+	profitSave.BackgroundColor3 = Color3.fromRGB(39, 111, 73)
+	profitSave.BorderColor3 = Color3.fromRGB(91, 194, 130)
+	profitSave.BorderSizePixel = 1
+	profitSave.Text = "APPLY"
+	profitSave.TextSize = 12
+	profitSave.Parent = profitPanel
+
+	local function SaveMinProfit()
+		local amount = tonumber((profitBox.Text or ""):gsub("[%s,]", ""))
+		if amount and amount >= 0 then
+			State.minProfit = math.floor(amount)
+			profitBox.Text = tostring(State.minProfit)
+			SaveNow()
+			if PresetsReady then pcall(function() Presets:SaveActive() end) end
+		else
+			profitBox.Text = tostring(State.minProfit or 0)
+		end
+		pcall(RefreshUI)
+	end
+	Track(profitSave.MouseButton1Click:Connect(SaveMinProfit))
+	Track(profitBox.FocusLost:Connect(SaveMinProfit))
+
 	local fScroll = Instance.new("ScrollingFrame")
-	fScroll.Size = UDim2.fromScale(1, 1)
+	fScroll.Size = UDim2.new(1, 0, 1, -54)
+	fScroll.Position = UDim2.fromOffset(0, 54)
 	fScroll.BackgroundTransparency = 1
 	fScroll.BorderSizePixel = 0
 	fScroll.ScrollBarThickness = 6
@@ -1724,8 +1865,8 @@ local function BuildUI()
 		local function Paint()
 			local enabled = getVal()
 			btn.Text = enabled and "ВКЛ" or "ВЫКЛ"
-			btn.BackgroundColor3 = enabled and Color3.fromRGB(35, 132, 91) or Color3.fromRGB(64, 70, 82)
-			btn.BorderColor3 = enabled and Color3.fromRGB(93, 205, 151) or Color3.fromRGB(92, 102, 116)
+			btn.BackgroundColor3 = enabled and Color3.fromRGB(42, 116, 75) or Color3.fromRGB(64, 70, 82)
+			btn.BorderColor3 = enabled and Color3.fromRGB(103, 196, 137) or Color3.fromRGB(92, 102, 116)
 		end
 		MarketUI.FilterPainters[#MarketUI.FilterPainters + 1] = Paint
 
@@ -1745,8 +1886,8 @@ local function BuildUI()
 
 	for _, cat in ipairs(CategoryList()) do
 		local catBlock = Instance.new("Frame")
-		catBlock.Size = UDim2.new(1, -8, 0, 34)
-		catBlock.BackgroundColor3 = Color3.fromRGB(20, 20, 23)
+		catBlock.Size = UDim2.new(1, -8, 0, 36)
+		catBlock.BackgroundColor3 = Color3.fromRGB(23, 23, 26)
 		catBlock.BorderColor3 = Color3.fromRGB(72, 85, 98)
 		catBlock.BorderSizePixel = 1
 		catBlock.LayoutOrder = NextOrd()
@@ -1774,7 +1915,7 @@ local function BuildUI()
 			MarketUI.RenderedRules[rKey] = true
 			local rRow = Instance.new("Frame")
 			rRow.Size = UDim2.new(1, -8, 0, 32)
-			rRow.BackgroundColor3 = Color3.fromRGB(17, 17, 20)
+			rRow.BackgroundColor3 = Color3.fromRGB(15, 15, 18)
 			rRow.BorderColor3 = Color3.fromRGB(58, 68, 80)
 			rRow.BorderSizePixel = 1
 			rRow.LayoutOrder = NextOrd()
@@ -1947,8 +2088,8 @@ local function BuildUI()
 
 	local autoHopBtn = StyleText(Instance.new("TextButton"))
 	autoHopBtn.Size = UDim2.new(0.46, 0, 1, 0)
-	autoHopBtn.BackgroundColor3 = Color3.fromRGB(35, 132, 91)
-	autoHopBtn.BorderColor3 = Color3.fromRGB(93, 205, 151)
+	autoHopBtn.BackgroundColor3 = Color3.fromRGB(42, 116, 75)
+	autoHopBtn.BorderColor3 = Color3.fromRGB(103, 196, 137)
 	autoHopBtn.BorderSizePixel = 1
 	autoHopBtn.TextSize = 14
 	autoHopBtn.Parent = hopBar
@@ -2016,12 +2157,12 @@ local function BuildUI()
 	minProfitLabel.BackgroundColor3 = Color3.fromRGB(20, 20, 23)
 	minProfitLabel.BorderColor3 = Color3.fromRGB(82, 91, 101)
 	minProfitLabel.BorderSizePixel = 1
-	minProfitLabel.Text = "Мин. профит:"
+	minProfitLabel.Text = "MIN PROFIT / LOT (GEMS):"
 	minProfitLabel.TextSize = 13
 	minProfitLabel.Parent = statsPage
 
 	local minProfitBox = StyleText(Instance.new("TextBox"))
-	minProfitBox.Size = UDim2.new(0.22, -4, 0, 30)
+	minProfitBox.Size = UDim2.new(0.30, -4, 0, 30)
 	minProfitBox.Position = UDim2.new(0.32, 2, 0, 112)
 	minProfitBox.BackgroundColor3 = Color3.fromRGB(9, 10, 12)
 	minProfitBox.BorderColor3 = Color3.fromRGB(82, 91, 101)
@@ -2157,7 +2298,7 @@ local function BuildUI()
 			)
 			optBtn.Text = State.optimized and "Оптимизация 3D: ВКЛ" or "Оптимизация 3D: ВЫКЛ"
 			autoHopBtn.Text = State.autoHop and ("Авто-хоп: ВКЛ (" .. tostring(interval) .. "с)") or "Авто-хоп: ВЫКЛ"
-			autoHopBtn.BackgroundColor3 = State.autoHop and Color3.fromRGB(35, 132, 91) or Color3.fromRGB(64, 70, 82)
+			autoHopBtn.BackgroundColor3 = State.autoHop and Color3.fromRGB(42, 116, 75) or Color3.fromRGB(64, 70, 82)
 		end)
 	end
 
@@ -2191,8 +2332,8 @@ RebuildFilterList = function()
 		local function Paint()
 			local enabled = getVal()
 			btn.Text = enabled and "ВКЛ" or "ВЫКЛ"
-			btn.BackgroundColor3 = enabled and Color3.fromRGB(35, 132, 91) or Color3.fromRGB(64, 70, 82)
-			btn.BorderColor3 = enabled and Color3.fromRGB(93, 205, 151) or Color3.fromRGB(92, 102, 116)
+			btn.BackgroundColor3 = enabled and Color3.fromRGB(42, 116, 75) or Color3.fromRGB(64, 70, 82)
+			btn.BorderColor3 = enabled and Color3.fromRGB(103, 196, 137) or Color3.fromRGB(92, 102, 116)
 		end
 		MarketUI.FilterPainters[#MarketUI.FilterPainters + 1] = Paint
 
@@ -2206,8 +2347,8 @@ RebuildFilterList = function()
 
 	for _, cat in ipairs(CategoryList()) do
 		local catBlock = Instance.new("Frame")
-		catBlock.Size = UDim2.new(1, -8, 0, 34)
-		catBlock.BackgroundColor3 = Color3.fromRGB(20, 20, 23)
+		catBlock.Size = UDim2.new(1, -8, 0, 36)
+		catBlock.BackgroundColor3 = Color3.fromRGB(23, 23, 26)
 		catBlock.BorderColor3 = Color3.fromRGB(72, 85, 98)
 		catBlock.BorderSizePixel = 1
 		catBlock.LayoutOrder = NextOrd()
@@ -2235,7 +2376,7 @@ RebuildFilterList = function()
 			MarketUI.RenderedRules[rKey] = true
 			local rRow = Instance.new("Frame")
 			rRow.Size = UDim2.new(1, -8, 0, 32)
-			rRow.BackgroundColor3 = Color3.fromRGB(17, 17, 20)
+			rRow.BackgroundColor3 = Color3.fromRGB(15, 15, 18)
 			rRow.BorderColor3 = Color3.fromRGB(58, 68, 80)
 			rRow.BorderSizePixel = 1
 			rRow.LayoutOrder = NextOrd()
@@ -2497,8 +2638,8 @@ function MarketUI:RefreshSearch()
 		local add = StyleText(Instance.new("TextButton"))
 		add.Size = UDim2.fromOffset(88, 24)
 		add.Position = UDim2.new(1, -94, 0.5, -12)
-		add.BackgroundColor3 = Color3.fromRGB(35, 132, 91)
-		add.BorderColor3 = Color3.fromRGB(93, 205, 151)
+		add.BackgroundColor3 = Color3.fromRGB(42, 116, 75)
+		add.BorderColor3 = Color3.fromRGB(103, 196, 137)
 		add.BorderSizePixel = 1
 		add.Text = inList and "В списке" or "Добавить"
 		add.TextSize = 12
@@ -2642,7 +2783,7 @@ function MarketUI:RefreshPresets()
 		local row = Instance.new("Frame")
 		row.Size = UDim2.new(1, -8, 0, 34)
 		row.BackgroundColor3 = isActive and Color3.fromRGB(28, 66, 48) or Color3.fromRGB(20, 24, 30)
-		row.BorderColor3 = isActive and Color3.fromRGB(93, 205, 151) or Color3.fromRGB(58, 68, 80)
+		row.BorderColor3 = isActive and Color3.fromRGB(103, 196, 137) or Color3.fromRGB(58, 68, 80)
 		row.BorderSizePixel = 1
 		row.Parent = list
 
@@ -2677,9 +2818,9 @@ function MarketUI:Build()
 	MarketGuiRoot = gui
 
 	local win = Instance.new("Frame")
-	win.Size = UDim2.fromOffset(740, 540)
-	win.Position = UDim2.fromOffset(705, 60)
-	win.BackgroundColor3 = Color3.fromRGB(12, 14, 18)
+	win.Size = UDim2.fromOffset(690, 520)
+	win.Position = UDim2.new(1, -710, 0, 60)
+	win.BackgroundColor3 = Color3.fromRGB(10, 10, 12)
 	win.BorderColor3 = Color3.fromRGB(82, 91, 101)
 	win.BorderSizePixel = 1
 	win.Active = true
@@ -2693,7 +2834,7 @@ function MarketUI:Build()
 	top.Parent = win
 
 	local heading = self:MakeLabel(top, "PS99 MARKET / QUARANTINE / PRESETS", 4, 32)
-	heading.TextSize = 15
+	heading.TextSize = 14
 
 	local close = StyleText(Instance.new("TextButton"))
 	close.Size = UDim2.fromOffset(32, 28)
@@ -2709,7 +2850,7 @@ function MarketUI:Build()
 	reopen.Size = UDim2.fromOffset(64, 34)
 	reopen.Position = UDim2.fromOffset(705, 60)
 	reopen.BackgroundColor3 = Color3.fromRGB(40, 122, 84)
-	reopen.BorderColor3 = Color3.fromRGB(93, 205, 151)
+	reopen.BorderColor3 = Color3.fromRGB(103, 196, 137)
 	reopen.BorderSizePixel = 1
 	reopen.Text = "MKT"
 	reopen.TextSize = 14
@@ -2760,7 +2901,7 @@ function MarketUI:Build()
 		button.Size = UDim2.new(1/3, -4, 1, 0)
 		button.Position = UDim2.new((index - 1)/3, (index - 1)*2, 0, 0)
 		button.BackgroundColor3 = isSel and Color3.fromRGB(40, 122, 84) or Color3.fromRGB(22, 26, 32)
-		button.BorderColor3 = isSel and Color3.fromRGB(93, 205, 151) or Color3.fromRGB(70, 82, 96)
+		button.BorderColor3 = isSel and Color3.fromRGB(103, 196, 137) or Color3.fromRGB(70, 82, 96)
 		button.BorderSizePixel = 1
 		button.Text = label
 		button.TextSize = 14
@@ -2771,7 +2912,7 @@ function MarketUI:Build()
 				if sibling:IsA("TextButton") then
 					local active = sibling == button
 					sibling.BackgroundColor3 = active and Color3.fromRGB(40, 122, 84) or Color3.fromRGB(22, 26, 32)
-					sibling.BorderColor3 = active and Color3.fromRGB(93, 205, 151) or Color3.fromRGB(70, 82, 96)
+					sibling.BorderColor3 = active and Color3.fromRGB(103, 196, 137) or Color3.fromRGB(70, 82, 96)
 				end
 			end
 		end))
@@ -2855,7 +2996,7 @@ function MarketUI:Build()
 	manualAddBtn.Size = UDim2.new(0.22, -4, 1, -4)
 	manualAddBtn.Position = UDim2.new(0.78, 1, 0, 2)
 	manualAddBtn.BackgroundColor3 = Color3.fromRGB(40, 122, 84)
-	manualAddBtn.BorderColor3 = Color3.fromRGB(93, 205, 151)
+	manualAddBtn.BorderColor3 = Color3.fromRGB(103, 196, 137)
 	manualAddBtn.BorderSizePixel = 1
 	manualAddBtn.Text = "+ В блок"
 	manualAddBtn.TextSize = 12
@@ -2970,7 +3111,7 @@ function MarketUI:Build()
 	durationSave.Size = UDim2.fromOffset(140, 30)
 	durationSave.Position = UDim2.fromOffset(118, 32)
 	durationSave.BackgroundColor3 = Color3.fromRGB(40, 122, 84)
-	durationSave.BorderColor3 = Color3.fromRGB(93, 205, 151)
+	durationSave.BorderColor3 = Color3.fromRGB(103, 196, 137)
 	durationSave.BorderSizePixel = 1
 	durationSave.Text = "Сохранить часы"
 	durationSave.TextSize = 13
@@ -3062,7 +3203,7 @@ function MarketUI:Build()
 	applyColBtn.Size = UDim2.fromOffset(84, 24)
 	applyColBtn.Position = UDim2.fromOffset(274, 4)
 	applyColBtn.BackgroundColor3 = Color3.fromRGB(40, 122, 84)
-	applyColBtn.BorderColor3 = Color3.fromRGB(93, 205, 151)
+	applyColBtn.BorderColor3 = Color3.fromRGB(103, 196, 137)
 	applyColBtn.BorderSizePixel = 1
 	applyColBtn.Text = "Применить"
 	applyColBtn.TextSize = 12
