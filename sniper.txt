@@ -1,730 +1,162 @@
--- ============================================================================
--- PS99 SNIPER v4.4 Lite (SHARED SAVES)
--- ============================================================================
-local SCRIPT_VERSION = "v4.4 Lite"
-local PLAZA_PLACE_ID = 15502339080
-local DEFAULT_HOP_SECONDS = 30
-local DEFAULT_AUTO_HOP = true
-local SCAN_INTERVAL = 1.2
-local MAX_HISTORY = 300
-local HISTORY_ROWS = 120
+local Blacklist = {
+	-- 12 паков (Week 1 + Week 2 + оба варианта написания Superhero / Super Hero)
+	"Axolotl Pack",
+	"Pog Pack",
+	"Ninja Pack",
+	"BIG Pack",
+	"Meme Pack",
+	"Retro Pack",
+	"Nightmare Pack",
+	"Fantasy Pack",
+	"Superhero Pack",
+	"Super Hero Pack",
+	"Ghostly Pack",
+	"Anime Pack",
 
-local Players = game:GetService("Players")
-local HttpService = game:GetService("HttpService")
-local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
-local Lighting = game:GetService("Lighting")
-local TeleportService = game:GetService("TeleportService")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local ReplicatedFirst = game:GetService("ReplicatedFirst")
-local CoreGui = game:GetService("CoreGui")
+	-- Все 46 карт из Trading Cards Event 2025 (базовые имена; Golden/Rainbow/Shiny/Card отсекаются в IsBlacklisted)
+	"Camo Axolotl",
+	"Chill Axolotl",
+	"Nature Axolotl",
+	"Fancy Axolotl",
+	"Huge Storm Axolotl",
+	"Pog Dog",
+	"Pog Dragon",
+	"Pog Monkey",
+	"Pog Shark",
+	"Huge Pog Cat",
+	"Ninja Snake",
+	"Ninja Otter",
+	"Kung Fu Monkey",
+	"Sensei Penguin",
+	"Huge Ninja Capybara",
+	"Empyrean Lion",
+	"Tech Chest Mimic",
+	"Red Balloon Panda",
+	"Blue BIG Maskot",
+	"Huge Arcane Dominus",
+	"Titanic Signature BIG Maskot",
+	"Noob",
+	"Hippomelon",
+	"Hot Dooooog",
+	"Huge Hubert",
+	"Titanic Pop Cat",
+	"Gamer Shiba",
+	"Error Cat",
+	"Pixel Dragon",
+	"Retro Bulldog",
+	"Huge Arcade Dog",
+	"Hellhound",
+	"Immortuus",
+	"Ghoul Horse",
+	"Phantom Wolf",
+	"Huge Nightmare Dog",
+	"Lumi Axolotl",
+	"Fairy Moth",
+	"Hydra Cat",
+	"Wicked Agony",
+	"Huge Blurred Axolotl",
+	"Titanic Cupcake Pegasus",
+	"Super Seal",
+	"Super Bat",
+	"Super Axolotl",
+	"Huge Super Spider",
+	"Titanic Super Wolf",
+}
 
-pcall(function()
-	ReplicatedFirst:RemoveDefaultLoadingScreen()
-end)
-pcall(function()
-	local pg = (Players.LocalPlayer or Players:GetPropertyChangedSignal("LocalPlayer"):Wait()) and Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
-	if pg then
-		for _, g in ipairs(pg:GetChildren()) do
-			local n = g.Name:lower()
-			if n:find("load") or n:find("teleport") or n:find("transition") then
-				g.Enabled = false
-			end
+local BlacklistSet = {}
+for _, v in ipairs(Blacklist) do
+	BlacklistSet[v:lower()] = true
+end
+
+local function IsBlacklisted(name, cls)
+	local s = tostring(name or ""):lower()
+	if s == "" then return false end
+
+	-- Убираем префиксы вариантов (Golden, Rainbow, Shiny и их комбинации) и суффикс Card
+	local base = s
+		:gsub("^%s+", "")
+		:gsub("%s+$", "")
+		:gsub("^shiny%s+", "")
+		:gsub("^golden%s+", "")
+		:gsub("^rainbow%s+", "")
+		:gsub("^shiny%s+", "")
+		:gsub("%s+card$", "")
+
+	if BlacklistSet[s] or BlacklistSet[base] then
+		if s:find("%f[%a]card%f[%A]") or s:find("%f[%a]pack%f[%A]") or tostring(cls or ""):lower() == "card" then
+			return true
 		end
-	end
-end)
-
-local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
-if not game:IsLoaded() then
-	game.Loaded:Wait()
-end
-
-local env = getgenv()
-if type(env.SNIPER_LITE_STOP) == "function" then
-	pcall(env.SNIPER_LITE_STOP)
-end
-
-local Alive = true
-local Connections = {}
-local GuiRoot = nil
-local MarketGuiRoot = nil
-local Teleporting = false
-local HopElapsed = 0
-local BusySince = 0
-
-local function Track(conn)
-	if conn then
-		Connections[#Connections + 1] = conn
-	end
-	return conn
-end
-
-local function StopScript()
-	Alive = false
-	for _, c in ipairs(Connections) do
-		pcall(function() c:Disconnect() end)
-	end
-	Connections = {}
-	if GuiRoot then
-		pcall(function() GuiRoot:Destroy() end)
-		GuiRoot = nil
-	end
-	if MarketGuiRoot then
-		pcall(function() MarketGuiRoot:Destroy() end)
-		MarketGuiRoot = nil
-	end
-end
-env.SNIPER_LITE_STOP = StopScript
-
-local function slog(...)
-	pcall(print, "[SNIPER " .. SCRIPT_VERSION .. "] " .. table.concat({...}, " "))
-end
-
-local function swarn(...)
-	pcall(warn, "[SNIPER " .. SCRIPT_VERSION .. "] " .. table.concat({...}, " "))
-end
-
--- ============================================================================
--- НАСТРОЙКИ И ПРЕДМЕТЫ
--- ============================================================================
-local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf"
-
-local Blacklist = {}
-
-local function IsBlacklisted(name)
-	for _, badName in ipairs(Blacklist) do
-		if badName == name then
+		if BlacklistSet[s] then
 			return true
 		end
 	end
+
 	return false
 end
 
-local Config = {
-	["Pet"] = {
-		{"All Huges", MaxPrice = "100m", PercentOffRap = "20%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
-		{"All Titanics", MaxPrice = "500m", PercentOffRap = "20%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
-		{"All Gargantuans", MaxPrice = "500m", PercentOffRap = "20%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
-		{"All Non Big Exclusives", MaxPrice = "50m", PercentOffRap = "70%", AllowGolden = true, AllowRainbow = true, AllowShiny = true}
-	},
-	["Enchant"] = {
-		{"All Exclusives", MaxPrice = "50m", PercentOffRap = "45%"}
-	},
-	["Egg"] = {
-		{"Active Huge Egg", "Buff Gym Egg", "Cosmic Basketball Egg", "Dark Unit Egg", "Event Cool Egg", "Exclusive Anime Egg", "Exclusive Atlantean Egg", "Exclusive Aura Egg", "Exclusive Balloon Egg", "Exclusive Beast Egg",
-		"Exclusive Bejeweled Egg", "Exclusive Black Hole Egg", "Exclusive Blazing Egg", "Exclusive Brainrot Egg", "Exclusive Capybara Egg", "Exclusive Cartoon Egg", "Exclusive Chad Egg", "Exclusive Classic Egg",
-		"Exclusive Cosmic Egg", "Exclusive Crystal Egg", "Exclusive Dominus Egg", "Exclusive Dot Matrix Egg", "Exclusive Dragon Egg", "Exclusive Elemental Egg", "Exclusive Emoji Egg", "Exclusive Flex Egg", "Exclusive Fruit Egg",
-		"Exclusive Googly Egg", "Exclusive Hologram Egg", "Exclusive Horror Egg", "Exclusive Hypnotic Egg", "Exclusive Jelly Egg", "Exclusive Jolly Egg", "Exclusive Jurassic Egg", "Exclusive Kaiju Egg", "Exclusive Luchador Egg",
-		"Exclusive Matryoshka Egg", "Exclusive Meme Egg", "Exclusive Midnight Egg", "Exclusive Neon Egg", "Exclusive Neon Twilight Egg", "Exclusive Nightmare Egg", "Exclusive Original Egg", "Exclusive Patchwork Egg", "Exclusive Sad Egg",
-		"Exclusive Sketch Egg", "Exclusive Snow Globe Egg", "Exclusive Snowflake Egg", "Exclusive Soul Egg", "Exclusive Spirit Egg", "Exclusive SpongeBob Egg", "Exclusive Stargazing Egg", "Exclusive Super Coral Egg", "Exclusive Super Jelly Egg",
-		"Exclusive Superhero Egg", "Exclusive Totem Egg", "Exclusive Treasure Egg", "Exclusive Valentine's Egg", "Exclusive Valkyrie Egg", "Exclusive Xmas Egg", "Exclusive Yin-Yang Egg", "Gargantuan Machine Grim Reaper Egg", "Grinch Egg", "Gym Egg",
-		"Huge Machine Angelus Egg", "Huge Machine Blurred Dominus Egg", "Huge Machine Butterfly Egg", "Huge Machine Kraken Egg", "Magma Unit Egg", "Valentine's Present", MaxPrice = "170m", PercentOffRap = "30%"}
-	},
-	["Lootbox"] = {
-		{"Hype Egg", "Hype Egg#2", "Hype Egg #3", "2026 New Year's Gift", "Adventurer's Lootbox", "Global Event Gift", "Halloween Lucky Block Gift", "Titanic Easter Gift", "Time Trial Gift", "2023 Titanic Christmas Present", "2024 Anniversary Gift", "2024 Gargantuan Christmas Present",
-		"2024 New Year's Gift", "2025 New Year's Gift", "Adoption Gift", "Autumn Gift", "Basketball Gift", "Buff Gym Gift", "Candy Corn Gift", "Clan Gift", "Clan Gift #2", "Color Gift", "Cosmic Basketball Gift", "Dino Gift", "Doodle Gift",
-		"Elemental Gift", "Evil Gift", "Ghostface Gift", "Glitched Gift", "Good Gift", "Good vs. Evil Gift", "Graffiti Gift", "Gym Gift", "Hellfire Gift", "Huge Easter Gift", "Jolly Gift", "Love Gift", "Lucky Gift", "Magma Tower Defense Gift",
-		"Matrix Tower Defense Gift", "Meteor Gift", "Pet Games Gift", "Pumpkin Gift", "Rave Gift", "School Gift", "Slime Gift", "Snowflake Gift", "Spider Gift", "Summer Gift", "Sun Angelus Gift", "Tower Defense Gift", "Tropical Gift",
-		"Turkey Gift", "Wooden Gift", MaxPrice = "100m", PercentOffRap = "25%"},
-		{"All Exclusives", MaxPrice = "100m", PercentOffRap = "30%"}
-	},
-	["Ultimate"] = {
-		{"All Exclusives", MaxPrice = "50m", PercentOffRap = "40%"}
-	},
-	["Misc"] = {
-		{"Customer Rarity Boost", "Customer Rarity Boost II", "Box Drops Boost", "Box Drops Boost II", "Booth Slot Voucher", MaxPrice = "5m", PercentOffRap = "99%"},
-		{"Crystal Key", MaxPrice = "10.5k", PercentOffRap = "15%"},
-		{"Crystal Key: Upper Half", "Crystal Key: Lower Half", MaxPrice = "500k", PercentOffRap = "15%"},
-		{"Exclusive Ticket", MaxPrice = "18m", PercentOffRap = "15%"},
-		{"Fantasy Key", MaxPrice = "16k", PercentOffRap = "15%"},
-		{"Tech Key", MaxPrice = "10k", PercentOffRap = "15%"},
-		{"MVP Key", MaxPrice = "1.2m", PercentOffRap = "10%"},
-		{"Clan Ticket", MaxPrice = "20m", PercentOffRap = "15%"},
-		{"Mystery Ticket", MaxPrice = "100m", PercentOffRap = "15%"}
-	},
-	["Potion"] = {
-		{"Customer Rarity Boost", "Customer Rarity Boost II", "Box Drops Boost", "Box Drops Boost II", "Booth Slot Voucher", MaxPrice = "2m", PercentOffRap = "99%"}
-	}
-}
-
-local ClassAliases = {
-	["Pet"] = "Pet", ["Pets"] = "Pet",
-	["Enchant"] = "Enchant", ["Enchants"] = "Enchant",
-	["Egg"] = "Egg", ["Eggs"] = "Egg",
-	["Lootbox"] = "Lootbox", ["Lootboxes"] = "Lootbox", ["Gift"] = "Lootbox", ["Gifts"] = "Lootbox",
-	["Ultimate"] = "Ultimate", ["Ultimates"] = "Ultimate",
-	["Misc"] = "Misc", ["Consumable"] = "Misc", ["Consumables"] = "Misc", ["Key"] = "Misc", ["Keys"] = "Misc",
-	["Potion"] = "Potion", ["Potions"] = "Potion"
-}
-
-local function NormalizeClass(rawClass)
-	if type(rawClass) == "table" then
-		rawClass = rawClass.Name or rawClass._id or rawClass.id
-	end
-	if type(rawClass) ~= "string" then return nil end
-	return ClassAliases[rawClass] or rawClass
+if visited[jid] and (os.clock() - visited[jid]) > 1500 then
+	visited[jid] = nil
 end
 
--- ============================================================================
--- ФОРМАТЫ И ПАРСИНГ
--- ============================================================================
-local Suffixes = {k = 1e3, m = 1e6, b = 1e9, t = 1e12}
+local freshGood, freshAny, fallbackGood = {}, {}, {}
+for _, order in ipairs({ "Desc", "Asc" }) do
+	local cursor = ""
+	for _ = 1, 3 do
+		local page = Hopper.FetchPage(order, cursor)
+		if not page or type(page.data) ~= "table" then break end
 
-local function Suffix(v)
-	v = tonumber(v) or 0
-	if v >= 1e12 then local x = v/1e12 return x % 1 == 0 and ("%.0ft"):format(x) or ("%.1ft"):format(x)
-	elseif v >= 1e9 then local x = v/1e9 return x % 1 == 0 and ("%.0fb"):format(x) or ("%.1fb"):format(x)
-	elseif v >= 1e6 then local x = v/1e6 return x % 1 == 0 and ("%.0fm"):format(x) or ("%.1fm"):format(x)
-	elseif v >= 1e3 then local x = v/1e3 return x % 1 == 0 and ("%.0fk"):format(x) or ("%.1fk"):format(x)
-	else return tostring(math.floor(v)) end
-end
-
-local function SuffixSigned(n)
-	n = tonumber(n) or 0
-	if n < 0 then return "-" .. Suffix(-n) end
-	return Suffix(n)
-end
-
-local function ParseMaxPrice(s)
-	local clean = tostring(s or ""):gsub("%s", ""):lower()
-	local num, suf = clean:match("^(%d+%.?%d*)([kmbt]?)$")
-	if not num then return nil, nil end
-	return tonumber(num) * (Suffixes[suf] or 1), clean
-end
-
-local function ParsePct(s)
-	local clean = tostring(s or ""):gsub("[%s%%]", "")
-	if clean == "" then return nil, true end
-	local n = tonumber(clean)
-	if not n or n < 0 or n > 100 then return nil, false end
-	return n, true
-end
-
-local function FormatPct(n)
-	if n % 1 == 0 then return string.format("%d%%", n) end
-	return tostring(n) .. "%"
-end
-
--- ============================================================================
--- ОБЩИЕ СОХРАНЕНИЯ ДЛЯ ВСЕХ АККАУНТОВ (JSON + getgenv)
--- ============================================================================
-local SavePath = "ps99_sniper_shared_v45.json"
-
-local function DefaultState()
-	return {
-		stats = {bought = 0, spent = 0, rap = 0, startedAt = os.time()},
-		history = {},
-		filters = {cats = {}, rules = {}, items = {}, ov = {}},
-		optimized = false,
-		autoHop = DEFAULT_AUTO_HOP,
-		hopInterval = DEFAULT_HOP_SECONDS,
-		quarantineSeconds = 259200,
-		textColor = {244, 248, 255},
-		updatedAt = 0,
-	}
-end
-
-local function ReadJsonFile(path)
-	if type(isfile) == "function" and type(readfile) == "function" then
-		local okEx, ex = pcall(isfile, path)
-		if okEx and ex then
-			local okR, txt = pcall(readfile, path)
-			if okR and type(txt) == "string" and #txt > 0 then
-				local okJ, dec = pcall(function() return HttpService:JSONDecode(txt) end)
-				if okJ and type(dec) == "table" then
-					return dec
+		for _, srv in ipairs(page.data) do
+			local jid = srv.id
+			if type(jid) == "string" and jid ~= "" and jid ~= game.JobId then
+				local playing = tonumber(srv.playing) or 0
+				local maxPlayers = tonumber(srv.maxPlayers) or 40
+				local free = maxPlayers - playing
+				if free > 0 then
+					local item = { id = jid, playing = playing, free = free }
+					if not visited[jid] then
+						table.insert(freshAny, item)
+						if free >= 2 and playing >= 4 then
+							table.insert(freshGood, item)
+						end
+					elseif free >= 2 and playing >= 4 then
+						table.insert(fallbackGood, item)
+					end
 				end
 			end
 		end
-	end
-	return nil
-end
 
-local function WriteJsonFile(path, tbl)
-	if type(writefile) == "function" then
-		pcall(function()
-			writefile(path, HttpService:JSONEncode(tbl))
-		end)
-	end
-end
-
-local function LoadState()
-	local d = DefaultState()
-	local rawData = ReadJsonFile(SavePath)
-	if type(rawData) ~= "table" and type(env.SNIPER_LITE_STATE) == "table" then
-		rawData = env.SNIPER_LITE_STATE
-	end
-
-	if type(rawData) ~= "table" then return d end
-	if type(rawData.stats) == "table" then
-		for k, v in pairs(d.stats) do
-			if type(rawData.stats[k]) == "number" then d.stats[k] = rawData.stats[k] end
-		end
-	end
-	if type(rawData.history) == "table" then
-		for _, item in ipairs(rawData.history) do
-			if type(item) == "table" then
-				d.history[#d.history + 1] = item
-				if #d.history > MAX_HISTORY then table.remove(d.history, 1) end
-			end
-		end
-	end
-	if type(rawData.filters) == "table" then
-		for _, k in ipairs({"cats", "rules", "items", "ov"}) do
-			if type(rawData.filters[k]) == "table" then d.filters[k] = rawData.filters[k] end
-		end
-	end
-	if type(rawData.optimized) == "boolean" then
-		d.optimized = rawData.optimized
-	end
-	if type(rawData.autoHop) == "boolean" then
-		d.autoHop = rawData.autoHop
-	end
-	if type(rawData.hopInterval) == "number" and rawData.hopInterval >= 10 and rawData.hopInterval <= 3600 then
-		d.hopInterval = math.floor(rawData.hopInterval)
-	end
-	if type(rawData.quarantineSeconds) == "number" then
-		d.quarantineSeconds = math.clamp(math.floor(rawData.quarantineSeconds), 172800, 259200)
-	end
-	if type(rawData.textColor) == "table" and #rawData.textColor >= 3 then
-		d.textColor = {
-			math.clamp(math.floor(tonumber(rawData.textColor[1]) or 244), 0, 255),
-			math.clamp(math.floor(tonumber(rawData.textColor[2]) or 248), 0, 255),
-			math.clamp(math.floor(tonumber(rawData.textColor[3]) or 255), 0, 255),
-		}
-	end
-	d.updatedAt = tonumber(rawData.updatedAt) or 0
-	return d
-end
-
-local State = LoadState()
-env.SNIPER_LITE_STATE = State
-
-local function SaveNow()
-	State.updatedAt = os.time()
-	env.SNIPER_LITE_STATE = State
-	WriteJsonFile(SavePath, State)
-end
-
--- ============================================================================
--- ШРИФТ MONDA REGULAR И ЦВЕТ БУКВ
--- ============================================================================
-local function ResolveMondaFont()
-	local ok, f = pcall(function()
-		return Font.fromName("Monda", Enum.FontWeight.Regular, Enum.FontStyle.Normal)
-	end)
-	if ok and f then return f end
-	return nil
-end
-
-local UIFontObj = ResolveMondaFont()
-local UIFont = Enum.Font.GothamBold
-local RegisteredTexts = {}
-
-local function GetTextColor()
-	local c = State.textColor
-	if type(c) == "table" and #c >= 3 then
-		return Color3.fromRGB(c[1] or 244, c[2] or 248, c[3] or 255)
-	end
-	return Color3.fromRGB(244, 248, 255)
-end
-
-local function ApplyTextColor(col)
-	if typeof(col) ~= "Color3" then return end
-	State.textColor = {
-		math.floor(col.R * 255 + 0.5),
-		math.floor(col.G * 255 + 0.5),
-		math.floor(col.B * 255 + 0.5),
-	}
-	SaveNow()
-	for i = #RegisteredTexts, 1, -1 do
-		local entry = RegisteredTexts[i]
-		local obj = entry and entry.obj
-		if obj and obj.Parent then
-			if not entry.lockedColor then
-				obj.TextColor3 = col
-			end
+		if #freshGood >= 12 then break end
+		if type(page.nextPageCursor) == "string" and page.nextPageCursor ~= "" then
+			cursor = page.nextPageCursor
 		else
-			table.remove(RegisteredTexts, i)
+			break
 		end
 	end
+	if #freshGood >= 6 then break end
 end
 
-local function StyleText(obj, lockedColor)
-	if not obj then return obj end
-	pcall(function()
-		if UIFontObj then
-			obj.FontFace = UIFontObj
-		else
-			obj.Font = UIFont
-		end
-		if not lockedColor then
-			obj.TextColor3 = GetTextColor()
-		end
-	end)
-	RegisteredTexts[#RegisteredTexts + 1] = { obj = obj, lockedColor = lockedColor == true }
-	return obj
+table.sort(freshGood, function(a, b)
+	if a.playing == b.playing then return a.free > b.free end
+	return a.playing > b.playing
+end)
+
+local pool = (#freshGood > 0 and freshGood) or (#freshAny > 0 and freshAny) or nil
+if not pool then
+	table.clear(visited)
+	if type(game.JobId) == "string" and game.JobId ~= "" then
+		visited[game.JobId] = os.clock()
+	end
+	pool = (#fallbackGood > 0 and fallbackGood) or nil
 end
 
--- ============================================================================
--- ФИЛЬТРЫ И СОСТОЯНИЕ РАБОТЫ
--- ============================================================================
-local RT = {disabledCat = {}, disabledRule = {}, disabledItem = {}}
-local RuleKeys, RuleDefaults = {}, {}
-local CategoryMaxPrice = {}
-local Seen = {}
-local Attempted = {}
-local Dirty, DirtyAt = true, 0
-local Busy = false
-local DiamondCount = 0
-local Currency = nil
-local StatusLine = "Запуск..."
-local RefreshUI = function() end
-local AddHistoryRow = function() end
-local ClearHistoryRows = function() end
-local ScanBooths = function() end
-local RebuildFilterList = function() end
-local MarketSync, Quarantine, Presets, MarketUI = {}, {}, {}, {}
-local PresetsReady = false
-
-local function SetStatus(msg)
-	StatusLine = tostring(msg)
-	pcall(RefreshUI)
+if pool and #pool > 0 then
+	local picked = pool[math.random(math.min(#pool, 10))]
+	visited[picked.id] = os.clock()
+	Hopper.lastJob = picked.id
+	return picked.id
 end
-
-local function CategoryList()
-	local list = {}
-	for _, c in ipairs({"Pet", "Enchant", "Egg", "Lootbox", "Ultimate", "Misc", "Potion"}) do
-		if Config[c] then list[#list + 1] = c end
-	end
-	return list
-end
-
-local function RecalcCategoryMax()
-	for cat, entries in pairs(Config) do
-		local best = 0
-		if not RT.disabledCat[cat] then
-			for _, entry in ipairs(entries) do
-				if not RT.disabledRule[entry] then
-					local val = ParseMaxPrice(entry.MaxPrice)
-					if val and val > best then best = val end
-				end
-			end
-		end
-		CategoryMaxPrice[cat] = best
-	end
-end
-
-local function InitFilters()
-	local f = State.filters
-	for cat, rules in pairs(Config) do
-		if f.cats[cat] then RT.disabledCat[cat] = true end
-		for idx, rule in ipairs(rules) do
-			local rk = cat .. "#" .. idx .. "#" .. tostring(rule[1])
-			RuleKeys[rule] = rk
-			RuleDefaults[rule] = {mp = rule.MaxPrice, pct = rule.PercentOffRap}
-			if f.rules[rk] then RT.disabledRule[rule] = true end
-
-			for _, itemName in ipairs(rule) do
-				if f.items[rk .. "#" .. tostring(itemName)] then
-					RT.disabledItem[rule] = RT.disabledItem[rule] or {}
-					RT.disabledItem[rule][itemName] = true
-				end
-			end
-
-			local ov = f.ov[rk]
-			if type(ov) == "table" then
-				if cat == "Egg" or cat == "Lootbox" then
-					f.ov[rk] = nil
-				elseif ov.bmp == rule.MaxPrice and ov.bpct == rule.PercentOffRap then
-					if type(ov.mp) == "string" and ParseMaxPrice(ov.mp) then
-						rule.MaxPrice = ov.mp
-					end
-					if type(ov.pct) == "string" then
-						local n, ok = ParsePct(ov.pct)
-						if ok then
-							rule.PercentOffRap = (n == nil) and nil or FormatPct(n)
-						end
-					end
-				end
-			end
-		end
-	end
-	RecalcCategoryMax()
-end
-
-local function SyncFilters()
-	local f = State.filters
-	f.cats, f.rules, f.items, f.ov = {}, {}, {}, {}
-	for cat, rules in pairs(Config) do
-		if RT.disabledCat[cat] then f.cats[cat] = true end
-		for _, rule in ipairs(rules) do
-			local rk = RuleKeys[rule]
-			if rk then
-				if RT.disabledRule[rule] then f.rules[rk] = true end
-				if RT.disabledItem[rule] then
-					for itemName, isDisabled in pairs(RT.disabledItem[rule]) do
-						if isDisabled then
-							f.items[rk .. "#" .. tostring(itemName)] = true
-						end
-					end
-				end
-				local d = RuleDefaults[rule]
-				if d and (rule.MaxPrice ~= d.mp or rule.PercentOffRap ~= d.pct) then
-					f.ov[rk] = {mp = rule.MaxPrice, pct = rule.PercentOffRap or "", bmp = d.mp, bpct = d.pct}
-				end
-			end
-		end
-	end
-end
-
-local function CommitFilters(skipPresetSave)
-	RecalcCategoryMax()
-	SyncFilters()
-	SaveNow()
-	if not skipPresetSave and PresetsReady and type(Presets) == "table" and type(Presets.SaveActive) == "function" then
-		pcall(function() Presets:SaveActive() end)
-	end
-	table.clear(Seen)
-	Dirty, DirtyAt = true, os.clock()
-	pcall(RefreshUI)
-end
-
-local function RemoveTargetItem(targetName, targetCategory)
-	local normTarget = (MarketSync and MarketSync.NormalizeName) and MarketSync:NormalizeName(targetName) or tostring(targetName or ""):lower()
-	if normTarget == "" then return false end
-	local removedAny = false
-
-	local categories = {}
-	if targetCategory and Config[targetCategory] then
-		categories[#categories + 1] = targetCategory
-	else
-		for cat in pairs(Config) do
-			categories[#categories + 1] = cat
-		end
-	end
-
-	for _, cat in ipairs(categories) do
-		local rules = Config[cat]
-		if type(rules) == "table" then
-			for rIdx = #rules, 1, -1 do
-				local rule = rules[rIdx]
-				if type(rule) == "table" then
-					for iIdx = #rule, 1, -1 do
-						local entryName = rule[iIdx]
-						local normEntry = (MarketSync and MarketSync.NormalizeName) and MarketSync:NormalizeName(entryName) or tostring(entryName or ""):lower()
-						if normEntry == normTarget then
-							table.remove(rule, iIdx)
-							removedAny = true
-						end
-					end
-					if #rule == 0 then
-						RT.disabledRule[rule] = nil
-						RT.disabledItem[rule] = nil
-						RuleKeys[rule] = nil
-						RuleDefaults[rule] = nil
-						table.remove(rules, rIdx)
-					end
-				end
-			end
-		end
-	end
-
-	if removedAny then
-		CommitFilters(false)
-		if type(MarketUI) == "table" and MarketUI.Built and type(MarketUI.RefreshSearch) == "function" then
-			pcall(function() MarketUI:RefreshSearch() end)
-		end
-		pcall(RebuildFilterList)
-	end
-	return removedAny
-end
-
-local function IsItemInConfig(itemName, category)
-	local normTarget = (MarketSync and MarketSync.NormalizeName) and MarketSync:NormalizeName(itemName) or tostring(itemName or ""):lower()
-	if normTarget == "" then return false end
-	local normCat = (MarketSync and MarketSync.NormalizeCategory) and MarketSync:NormalizeCategory(category) or category
-	local entries = Config[normCat] or Config[category]
-	if type(entries) == "table" then
-		for _, rule in ipairs(entries) do
-			for _, name in ipairs(rule) do
-				local normName = (MarketSync and MarketSync.NormalizeName) and MarketSync:NormalizeName(name) or tostring(name or ""):lower()
-				if normName == normTarget then return true end
-			end
-		end
-	end
-	for _, rules in pairs(Config) do
-		for _, rule in ipairs(rules) do
-			for _, name in ipairs(rule) do
-				local normName = (MarketSync and MarketSync.NormalizeName) and MarketSync:NormalizeName(name) or tostring(name or ""):lower()
-				if normName == normTarget then return true end
-			end
-		end
-	end
-	return false
-end
-
-local function ApplyOptimization(enable)
-	State.optimized = enable
-	SaveNow()
-	pcall(function()
-		if type(RunService.Set3dRenderingEnabled) == "function" then
-			RunService:Set3dRenderingEnabled(not enable)
-		end
-		Lighting.GlobalShadows = not enable
-	end)
-	pcall(RefreshUI)
-end
-
--- ============================================================================
--- БЕЗОПАСНОЕ ПЕРЕТАСКИВАНИЕ ОКОН
--- ============================================================================
-local function AttachDrag(handle, targetWindow)
-	local dragging = false
-	local dragStart = Vector2.zero
-	local startPos = targetWindow.Position
-
-	Track(handle.InputBegan:Connect(function(inp)
-		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-			dragging = true
-			dragStart = Vector2.new(inp.Position.X, inp.Position.Y)
-			local absPos = targetWindow.AbsolutePosition
-			local parent = targetWindow.Parent
-			if parent and parent:IsA("GuiObject") then
-				local pAbs = parent.AbsolutePosition
-				startPos = UDim2.fromOffset(absPos.X - pAbs.X, absPos.Y - pAbs.Y)
-			else
-				startPos = UDim2.fromOffset(absPos.X, absPos.Y)
-			end
-		end
-	end))
-
-	Track(UserInputService.InputChanged:Connect(function(inp)
-		if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
-			local cur = Vector2.new(inp.Position.X, inp.Position.Y)
-			local delta = cur - dragStart
-			targetWindow.Position = UDim2.fromOffset(startPos.X.Offset + delta.X, startPos.Y.Offset + delta.Y)
-		end
-	end))
-
-	Track(UserInputService.InputEnded:Connect(function(inp)
-		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-			dragging = false
-		end
-	end))
-end
-
--- ============================================================================
--- СМЕНА СЕРВЕРА
--- ============================================================================
-env.SNIPER_VISITED_JOBS = env.SNIPER_VISITED_JOBS or {}
-if type(game.JobId) == "string" and game.JobId ~= "" then
-	env.SNIPER_VISITED_JOBS[game.JobId] = os.clock()
-end
-
-local Hopper = { lastJob = nil }
-
-function Hopper.FetchPage(sortOrder, cursor)
-	local url = string.format(
-		"https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=%s&limit=100%s",
-		PLAZA_PLACE_ID,
-		sortOrder,
-		(cursor and cursor ~= "") and ("&cursor=" .. HttpService:UrlEncode(cursor)) or ""
-	)
-	local req = (syn and syn.request) or http_request or request or (http and http.request)
-	local raw = nil
-	if type(req) == "function" then
-		local ok, resp = pcall(function()
-			return req({ Url = url, Method = "GET" })
-		end)
-		if ok and type(resp) == "table" and type(resp.Body) == "string" and #resp.Body > 0 then
-			raw = resp.Body
-		end
-	end
-	if not raw then
-		local ok, body = pcall(function()
-			return game:HttpGet(url)
-		end)
-		if ok and type(body) == "string" and #body > 0 then
-			raw = body
-		end
-	end
-	if not raw then return nil end
-	local okDec, decoded = pcall(function()
-		return HttpService:JSONDecode(raw)
-	end)
-	return (okDec and type(decoded) == "table") and decoded or nil
-end
-
-function Hopper.PickJobId()
-	local visited = env.SNIPER_VISITED_JOBS
-	local now = os.clock()
-	for jid, ts in pairs(visited) do
-		if type(ts) == "number" and (now - ts) > 1500 then
-			visited[jid] = nil
-		end
-	end
-
-	local freshGood, freshAny, fallbackGood = {}, {}, {}
-	for _, order in ipairs({ "Desc", "Asc" }) do
-		local cursor = ""
-		for _ = 1, 3 do
-			local page = Hopper.FetchPage(order, cursor)
-			if not page or type(page.data) ~= "table" then break end
-
-			for _, srv in ipairs(page.data) do
-				local jid = srv.id
-				if type(jid) == "string" and jid ~= "" and jid ~= game.JobId then
-					local playing = tonumber(srv.playing) or 0
-					local maxPlayers = tonumber(srv.maxPlayers) or 40
-					local free = maxPlayers - playing
-					if free > 0 then
-						local item = { id = jid, playing = playing, free = free }
-						if not visited[jid] then
-							table.insert(freshAny, item)
-							if free >= 2 and playing >= 4 then
-								table.insert(freshGood, item)
-							end
-						elseif free >= 2 and playing >= 4 then
-							table.insert(fallbackGood, item)
-						end
-					end
-				end
-			end
-
-			if #freshGood >= 12 then break end
-			if type(page.nextPageCursor) == "string" and page.nextPageCursor ~= "" then
-				cursor = page.nextPageCursor
-			else
-				break
-			end
-		end
-		if #freshGood >= 6 then break end
-	end
-
-	table.sort(freshGood, function(a, b)
-		if a.playing == b.playing then return a.free > b.free end
-		return a.playing > b.playing
-	end)
-
-	local pool = (#freshGood > 0 and freshGood) or (#freshAny > 0 and freshAny) or nil
-	if not pool then
-		table.clear(visited)
-		if type(game.JobId) == "string" and game.JobId ~= "" then
-			visited[game.JobId] = os.clock()
-		end
-		pool = (#fallbackGood > 0 and fallbackGood) or nil
-	end
-
-	if pool and #pool > 0 then
-		local picked = pool[math.random(math.min(#pool, 10))]
-		visited[picked.id] = os.clock()
-		Hopper.lastJob = picked.id
-		return picked.id
-	end
-	Hopper.lastJob = nil
-	return nil
-end
+Hopper.lastJob = nil
+return nil
 
 local function ForceTeleportPlaza()
 	local targetJob = Hopper.PickJobId()
@@ -3379,7 +2811,7 @@ local function ProcessListing(ownerId, uid, v, key)
 
 	local name = (type(itemObj) == "table" and type(itemObj.GetName) == "function" and itemObj:GetName())
 		or (type(data) == "table" and (rawget(data, "id") or rawget(data, "Name")))
-	if not name or IsBlacklisted(name) then return end
+	if not name or IsBlacklisted(name, cls) then return end
 
 	local itemId = (type(itemObj) == "table" and type(itemObj.GetId) == "function" and itemObj:GetId())
 		or (type(data) == "table" and (rawget(data, "id") or rawget(data, "configName"))) or name
