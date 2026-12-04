@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.26 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v4.27 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.26 Lite"
+local SCRIPT_VERSION = "v4.27 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -2353,105 +2353,6 @@ local function BuildUI()
 	New("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 6)}, fScroll)
 	MarketUI.FilterScroll = fScroll
 
-	local function BindSafeClick(guiBtn, fn)
-		local lastClock = -10
-		Track(guiBtn.Activated:Connect(function()
-			local now = os.clock()
-			if now - lastClock < 0.08 then return end
-			lastClock = now
-			fn()
-		end))
-	end
-
-	local function ExtractNumericRap(v)
-		if type(v) == "number" and v > 0 then return v end
-		if type(v) == "table" then
-			for _, k in ipairs({"rap", "Rap", "RAP", "value", "Value", "price", "Price"}) do
-				local sub = v[k]
-				if type(sub) == "number" and sub > 0 then return sub end
-			end
-		end
-		return nil
-	end
-
-	local function GetRuleRap(cat, rule)
-		local itemName = tostring(rule[1] or "")
-		if itemName == "" then return nil end
-
-		local fnCandidates = {
-			GetItemRap, GetItemRAP, GetRap, GetRAP, GetRapValue, GetRAPValue, GetItemValue
-		}
-		for _, fn in ipairs(fnCandidates) do
-			if type(fn) == "function" then
-				for _, args in ipairs({
-					{itemName, cat, rule},
-					{itemName, cat},
-					{cat, itemName},
-					{itemName},
-				}) do
-					local ok, res = pcall(fn, unpack(args))
-					if ok then
-						local n = ExtractNumericRap(res)
-						if n then return n end
-					end
-				end
-			end
-		end
-
-		local tblCandidates = {
-			RapCache, RAPCache, RapMap, RAPMap, RapTable, RAPTable, ItemRap, ItemRAP
-		}
-		for _, tbl in ipairs(tblCandidates) do
-			if type(tbl) == "table" then
-				local n = ExtractNumericRap(tbl[itemName])
-					or ExtractNumericRap(tbl[itemName:lower()])
-					or (type(tbl[cat]) == "table" and (ExtractNumericRap(tbl[cat][itemName]) or ExtractNumericRap(tbl[cat][itemName:lower()])))
-				if n then return n end
-			end
-		end
-
-		if type(RAPCmds) == "table" and type(RAPCmds.Get) == "function" then
-			local ok, res = pcall(RAPCmds.Get, {
-				Class = cat,
-				ConfigData = {id = itemName}
-			})
-			if ok then
-				local n = ExtractNumericRap(res)
-				if n then return n end
-			end
-		end
-
-		return nil
-	end
-
-	local function FormatCalculatedPrice(num)
-		if type(FormatCompactNumber) == "function" then
-			local ok, s = pcall(FormatCompactNumber, num)
-			if ok and type(s) == "string" and s ~= "" then return s end
-		end
-		if type(FormatNumber) == "function" then
-			local ok, s = pcall(FormatNumber, num)
-			if ok and type(s) == "string" and s ~= "" then return s end
-		end
-		if num >= 1e9 then
-			return string.format("%.2fb", num / 1e9):gsub("%.?0+b$", "b")
-		elseif num >= 1e6 then
-			return string.format("%.2fm", num / 1e6):gsub("%.?0+m$", "m")
-		elseif num >= 1e3 then
-			return string.format("%.1fk", num / 1e3):gsub("%.0k$", "k")
-		end
-		return tostring(num)
-	end
-
-	local function CalcMaxFromDiscount(cat, rule, pctNum)
-		if type(pctNum) ~= "number" or pctNum <= 0 or pctNum >= 100 then return nil end
-		local rap = GetRuleRap(cat, rule)
-		if not rap or rap <= 0 then return nil end
-		local targetPrice = math.floor(rap * (1 - pctNum / 100))
-		if targetPrice <= 0 then return nil end
-		return FormatCalculatedPrice(targetPrice)
-	end
-
 	local collapsedCat = {}
 
 	local function ApplyFilterSearch()
@@ -2494,36 +2395,23 @@ local function BuildUI()
 				Size = UDim2.new(1, -4, 0, 32), BackgroundColor3 = Theme.card2, BorderSizePixel = 0, LayoutOrder = nextOrd()
 			}, scroll)
 			Round(catBlock, 8)
-			Lbl(catBlock, cat .. "  ·  " .. #catRules .. " правил", 13, {
-				Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -326, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd
-			})
-
-			local bulkPctBox = Box(catBlock, "", {
-				Size = UDim2.fromOffset(44, 22), AnchorPoint = Vector2.new(1, 0.5),
-				Position = UDim2.new(1, -246, 0.5, 0), TextSize = 11,
-				PlaceholderText = "%RAP", PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Center
-			})
-			local bulkMaxBox = Box(catBlock, "", {
-				Size = UDim2.fromOffset(52, 22), AnchorPoint = Vector2.new(1, 0.5),
-				Position = UDim2.new(1, -190, 0.5, 0), TextSize = 11,
-				PlaceholderText = "МАКС", PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Center
-			})
+			Lbl(catBlock, cat .. "  ·  " .. #catRules .. " правил", 13, {Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -205, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd})
 
 			local foldBtn = Btn(catBlock, "v", {
 				Size = UDim2.fromOffset(22, 22), AnchorPoint = Vector2.new(1, 0.5),
-				Position = UDim2.new(1, -162, 0.5, 0), TextSize = 12, BackgroundColor3 = Theme.card
+				Position = UDim2.new(1, -154, 0.5, 0), TextSize = 12, BackgroundColor3 = Theme.card
 			}, nil)
 
 			local onlyBtn = Btn(catBlock, RT.onlyCustomCat[cat] and "Только свои" or "Все в кат.", {
-				Size = UDim2.fromOffset(92, 22), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -66, 0.5, 0),
+				Size = UDim2.fromOffset(92, 22), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -54, 0.5, 0),
 				TextSize = 10, BackgroundColor3 = RT.onlyCustomCat[cat] and Theme.blue or Theme.card
 			}, nil)
-			BindSafeClick(onlyBtn, function()
+			Track(onlyBtn.MouseButton1Click:Connect(function()
 				RT.onlyCustomCat[cat] = (not RT.onlyCustomCat[cat]) or nil
 				onlyBtn.Text = RT.onlyCustomCat[cat] and "Только свои" or "Все в кат."
 				onlyBtn.BackgroundColor3 = RT.onlyCustomCat[cat] and Theme.blue or Theme.card
 				CommitFilters(false)
-			end)
+			end))
 
 			local catToggle = MakeToggle(catBlock,
 				function() return not RT.disabledCat[cat] end,
@@ -2535,65 +2423,6 @@ local function BuildUI()
 			catToggle.Position = UDim2.new(1, -10, 0.5, 0)
 
 			local catRuleRows = {}
-
-			local function ApplyBulkPctToCategory()
-				local raw = tostring(bulkPctBox.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
-				if raw == "" then
-					for _, rule in ipairs(catRules) do
-						rule.PercentOffRap = nil
-						local uiRow = MarketUI.RuleRows[cat .. "#" .. tostring(rule[1])]
-						if uiRow and uiRow.pctBox then uiRow.pctBox.Text = "" end
-					end
-					CommitFilters(false)
-					return
-				end
-				local n, ok = ParsePct(raw)
-				if ok and n ~= nil then
-					local fmt = FormatPct(n)
-					bulkPctBox.Text = fmt
-					for _, rule in ipairs(catRules) do
-						rule.PercentOffRap = fmt
-						local uiRow = MarketUI.RuleRows[cat .. "#" .. tostring(rule[1])]
-						if uiRow and uiRow.pctBox then uiRow.pctBox.Text = fmt end
-						local autoMax = CalcMaxFromDiscount(cat, rule, n)
-						if autoMax then
-							rule.MaxPrice = autoMax
-							if uiRow and uiRow.maxBox then uiRow.maxBox.Text = autoMax end
-						end
-					end
-					CommitFilters(false)
-				else
-					bulkPctBox.Text = ""
-				end
-			end
-
-			local function ApplyBulkMaxToCategory()
-				local raw = tostring(bulkMaxBox.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
-				if raw == "" then
-					for _, rule in ipairs(catRules) do
-						rule.MaxPrice = nil
-						local uiRow = MarketUI.RuleRows[cat .. "#" .. tostring(rule[1])]
-						if uiRow and uiRow.maxBox then uiRow.maxBox.Text = "" end
-					end
-					CommitFilters(false)
-					return
-				end
-				local val, clean = ParseMaxPrice(raw)
-				if val then
-					bulkMaxBox.Text = clean
-					for _, rule in ipairs(catRules) do
-						rule.MaxPrice = clean
-						local uiRow = MarketUI.RuleRows[cat .. "#" .. tostring(rule[1])]
-						if uiRow and uiRow.maxBox then uiRow.maxBox.Text = clean end
-					end
-					CommitFilters(false)
-				else
-					bulkMaxBox.Text = ""
-				end
-			end
-
-			Track(bulkPctBox.FocusLost:Connect(ApplyBulkPctToCategory))
-			Track(bulkMaxBox.FocusLost:Connect(ApplyBulkMaxToCategory))
 
 			local function UpdateCategoryFold()
 				local isCollapsed = collapsedCat[cat] == true
@@ -2607,10 +2436,10 @@ local function BuildUI()
 				ApplyFilterSearch()
 			end
 
-			BindSafeClick(foldBtn, function()
+			Track(foldBtn.MouseButton1Click:Connect(function()
 				collapsedCat[cat] = (not collapsedCat[cat]) or nil
 				UpdateCategoryFold()
-			end)
+			end))
 
 			MarketUI.FilterIndex[cat] = {header = catBlock, rules = catRuleRows, fold = UpdateCategoryFold}
 
@@ -2652,15 +2481,6 @@ local function BuildUI()
 					if ok then
 						rule.PercentOffRap = (n == nil) and nil or FormatPct(n)
 						pctBox.Text = rule.PercentOffRap or ""
-						if n ~= nil then
-							local autoMax = CalcMaxFromDiscount(cat, rule, n)
-							if autoMax then
-								rule.MaxPrice = autoMax
-								mpBox.Text = autoMax
-							else
-								warn("[SNIPER] RAP не найден для пересчёта МАКС: " .. tostring(rule[1]))
-							end
-						end
 						CommitFilters(false)
 					else
 						pctBox.Text = tostring(rule.PercentOffRap or "")
@@ -2717,24 +2537,21 @@ local function BuildUI()
 						Size = UDim2.fromOffset(40, 20), TextSize = 11, TextXAlignment = Enum.TextXAlignment.Center,
 						PlaceholderText = "0=∞", LayoutOrder = 1
 					})
-					local okLimBtn = Btn(iStrip, "✓", {Size = UDim2.fromOffset(24, 20), TextSize = 11, LayoutOrder = 2, BackgroundColor3 = Theme.accent}, nil)
-					BindSafeClick(okLimBtn, function()
+					Btn(iStrip, "✓", {Size = UDim2.fromOffset(24, 20), TextSize = 11, LayoutOrder = 2, BackgroundColor3 = Theme.accent}, function()
 						local n = tonumber((limBox.Text:gsub("%D", ""))) or 0
 						SetItemLimit(itemName, n)
 						limBox.Text = tostring(n)
 						ClearTable(Attempted)
 						Dirty, DirtyAt = true, os.clock()
 					end)
-					local rstLimBtn = Btn(iStrip, "⟲", {Size = UDim2.fromOffset(24, 20), TextSize = 11, LayoutOrder = 3, BackgroundColor3 = Theme.blue}, nil)
-					BindSafeClick(rstLimBtn, function()
+					Btn(iStrip, "⟲", {Size = UDim2.fromOffset(24, 20), TextSize = 11, LayoutOrder = 3, BackgroundColor3 = Theme.blue}, function()
 						ResetItemLimit(itemName)
 						local _, b2 = GetItemLimit(itemName)
 						iLbl.Text = tostring(itemName) .. "  [куп. " .. b2 .. "]"
 						ClearTable(Attempted)
 						Dirty, DirtyAt = true, os.clock()
 					end)
-					local remBtn = Btn(iStrip, "Убрать", {Size = UDim2.fromOffset(56, 20), TextSize = 11, BackgroundColor3 = Color3.fromRGB(110, 38, 44), LayoutOrder = 4}, nil)
-					BindSafeClick(remBtn, function()
+					Btn(iStrip, "Убрать", {Size = UDim2.fromOffset(56, 20), TextSize = 11, BackgroundColor3 = Color3.fromRGB(110, 38, 44), LayoutOrder = 4}, function()
 						RemoveTargetItem(itemName, cat, CollapseRuleItems)
 					end)
 					MakeToggle(iStrip,
@@ -2758,8 +2575,7 @@ local function BuildUI()
 
 				expBtn = Btn(rRow, ">", {
 					Size = UDim2.fromOffset(18, 20), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -4, 0.5, 0), TextSize = 13
-				}, nil)
-				BindSafeClick(expBtn, function()
+				}, function()
 					isOpen = not isOpen
 					itemsHolder.Visible = isOpen
 					expBtn.Text = isOpen and "v" or ">"
