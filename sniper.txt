@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.25 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v4.26 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.25 Lite"
+local SCRIPT_VERSION = "v4.26 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -2363,35 +2363,93 @@ local function BuildUI()
 		end))
 	end
 
-	-- Получает RAP предмета для правила (если есть своя функция RAP — подставь её здесь)
-	local function GetRuleRap(cat, rule)
-		if type(GetItemRap) == "function" then
-			local ok, v = pcall(GetItemRap, rule[1], cat, rule)
-			if ok and type(v) == "number" and v > 0 then return v end
-		end
-		if type(GetRap) == "function" then
-			local ok, v = pcall(GetRap, rule[1], cat)
-			if ok and type(v) == "number" and v > 0 then return v end
-		end
-		if type(RapCache) == "table" then
-			local v = RapCache[tostring(rule[1])] or RapCache[tostring(rule[1]):lower()]
-			if type(v) == "number" and v > 0 then return v end
-			if type(v) == "table" and type(v.rap) == "number" and v.rap > 0 then return v.rap end
+	local function ExtractNumericRap(v)
+		if type(v) == "number" and v > 0 then return v end
+		if type(v) == "table" then
+			for _, k in ipairs({"rap", "Rap", "RAP", "value", "Value", "price", "Price"}) do
+				local sub = v[k]
+				if type(sub) == "number" and sub > 0 then return sub end
+			end
 		end
 		return nil
 	end
 
-	-- Считает макс. цену покупки от RAP при заданном проценте скидки (pctOff = скидка в %, например 30 -> покупка до 70% от RAP)
+	local function GetRuleRap(cat, rule)
+		local itemName = tostring(rule[1] or "")
+		if itemName == "" then return nil end
+
+		local fnCandidates = {
+			GetItemRap, GetItemRAP, GetRap, GetRAP, GetRapValue, GetRAPValue, GetItemValue
+		}
+		for _, fn in ipairs(fnCandidates) do
+			if type(fn) == "function" then
+				for _, args in ipairs({
+					{itemName, cat, rule},
+					{itemName, cat},
+					{cat, itemName},
+					{itemName},
+				}) do
+					local ok, res = pcall(fn, unpack(args))
+					if ok then
+						local n = ExtractNumericRap(res)
+						if n then return n end
+					end
+				end
+			end
+		end
+
+		local tblCandidates = {
+			RapCache, RAPCache, RapMap, RAPMap, RapTable, RAPTable, ItemRap, ItemRAP
+		}
+		for _, tbl in ipairs(tblCandidates) do
+			if type(tbl) == "table" then
+				local n = ExtractNumericRap(tbl[itemName])
+					or ExtractNumericRap(tbl[itemName:lower()])
+					or (type(tbl[cat]) == "table" and (ExtractNumericRap(tbl[cat][itemName]) or ExtractNumericRap(tbl[cat][itemName:lower()])))
+				if n then return n end
+			end
+		end
+
+		if type(RAPCmds) == "table" and type(RAPCmds.Get) == "function" then
+			local ok, res = pcall(RAPCmds.Get, {
+				Class = cat,
+				ConfigData = {id = itemName}
+			})
+			if ok then
+				local n = ExtractNumericRap(res)
+				if n then return n end
+			end
+		end
+
+		return nil
+	end
+
+	local function FormatCalculatedPrice(num)
+		if type(FormatCompactNumber) == "function" then
+			local ok, s = pcall(FormatCompactNumber, num)
+			if ok and type(s) == "string" and s ~= "" then return s end
+		end
+		if type(FormatNumber) == "function" then
+			local ok, s = pcall(FormatNumber, num)
+			if ok and type(s) == "string" and s ~= "" then return s end
+		end
+		if num >= 1e9 then
+			return string.format("%.2fb", num / 1e9):gsub("%.?0+b$", "b")
+		elseif num >= 1e6 then
+			return string.format("%.2fm", num / 1e6):gsub("%.?0+m$", "m")
+		elseif num >= 1e3 then
+			return string.format("%.1fk", num / 1e3):gsub("%.0k$", "k")
+		end
+		return tostring(num)
+	end
+
 	local function CalcMaxFromDiscount(cat, rule, pctNum)
 		if type(pctNum) ~= "number" or pctNum <= 0 or pctNum >= 100 then return nil end
 		local rap = GetRuleRap(cat, rule)
 		if not rap or rap <= 0 then return nil end
 		local targetPrice = math.floor(rap * (1 - pctNum / 100))
 		if targetPrice <= 0 then return nil end
-		if type(FormatNumber) == "function" then
-			return tostring(FormatNumber(targetPrice))
-		end
-		return tostring(targetPrice)
+		return FormatCalculatedPrice(targetPrice)
 	end
 
 	local collapsedCat = {}
@@ -2599,6 +2657,8 @@ local function BuildUI()
 							if autoMax then
 								rule.MaxPrice = autoMax
 								mpBox.Text = autoMax
+							else
+								warn("[SNIPER] RAP не найден для пересчёта МАКС: " .. tostring(rule[1]))
 							end
 						end
 						CommitFilters(false)
