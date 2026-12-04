@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.4 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v4.7 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.6 Lite"
+local SCRIPT_VERSION = "v4.7 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -351,7 +351,6 @@ local function FormatPct(n)
 	return tostring(n) .. "%"
 end
 
--- "" / nil -> выключено (nil, ""); "500k"/"2m" -> число (nil, nil при неверном вводе)
 local function ParseMinProfit(s)
 	local clean = tostring(s or ""):gsub("%s", ""):lower()
 	if clean == "" then return nil, "" end
@@ -472,12 +471,10 @@ local function SaveNow()
 	WriteJsonFile(SavePath, State)
 end
 
--- ---------- лимиты покупок на конкретный предмет (MaxQty за сессию) ----------
 local function NormItemKey(name)
 	return tostring(name or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
 end
 
--- nil, bought  — лимита нет; number, bought — лимит задан
 local function GetItemLimit(name)
 	local e = State.itemLimits[NormItemKey(name)]
 	if type(e) ~= "table" then return nil, 0 end
@@ -493,7 +490,6 @@ local function SetItemLimit(name, max)
 	SaveNow()
 end
 
--- ручной сброс счётчика купленного для предмета (не трогает лимит)
 local function ResetItemLimit(name)
 	local k = NormItemKey(name)
 	if State.itemLimits[k] then
@@ -509,7 +505,6 @@ local function BumpItemBought(name, qty)
 	SaveNow()
 end
 
--- сколько ещё можно купить этого предмета (math.huge = без лимита)
 local function RemainingForItem(name)
 	local max, bought = GetItemLimit(name)
 	if not max then return math.huge end
@@ -627,9 +622,6 @@ local function RecalcCategoryMax()
 	end
 end
 
--- Итоговый порог минимального профита для правила: максимум из глобального
--- фильтра (Дом → "Мин. профит") и персонального порога самого правила.
--- nil = фильтр выключен (поведение как раньше, без MinProfit).
 local function EffectiveMinProfit(rule)
 	local global = ParseMinProfit(State.filters.minProfitGlobal)
 	local perRule = rule and ParseMinProfit(rule.MinProfit) or nil
@@ -855,8 +847,6 @@ end
 
 local Hopper = { lastJob = nil, failStreak = 0 }
 
--- Вес сервера для выбора: больше онлайна и свободных мест — выше приоритет
--- (такой сервер вероятнее активно торгует), но не переполненный.
 function Hopper.Score(item)
 	return (item.playing or 0) * 1.6 + (item.free or 0)
 end
@@ -954,8 +944,6 @@ function Hopper.PickJobId()
 	end
 
 	if pool and #pool > 0 then
-		-- берём случайный из топ-8 по очкам: сохраняет качество выбора, но
-		-- рассеивает несколько одновременно работающих ботов по разным серверам
 		local picked = pool[math.random(math.min(#pool, 8))]
 		visited[picked.id] = os.clock()
 		Hopper.lastJob = picked.id
@@ -985,7 +973,7 @@ local function DoServerHop()
 	BusySince = 0
 	Teleporting = true
 	HopElapsed = 0
-	ClearTable(Attempted) -- на новом сервере лоты и uid'ы другие — старые отказы не актуальны
+	ClearTable(Attempted)
 	SaveNow()
 	SetStatus("Смена сервера...")
 	slog("Хоп на PlaceId:", PLAZA_PLACE_ID)
@@ -1010,7 +998,6 @@ if TeleportService and TeleportService.TeleportInitFailed then
 				Hopper.lastJob = nil
 			end
 			SetStatus("Телепорт отклонён (" .. tostring(result) .. "), быстрый ретрай...")
-			-- быстрый fallback-ретрай без потери State/фильтров/статистики (SaveNow уже отработал в DoServerHop)
 			local backoff = math.min(2.5 + Hopper.failStreak * 1.5, 12)
 			task.delay(backoff, function()
 				if Alive and State.autoHop and not Teleporting then
@@ -1074,6 +1061,7 @@ MarketUI = {
 	FilterIndex = {},
 	MiniBlockedList = nil,
 	PresetNameBox = nil,
+	PresetQuickLbl = nil,
 }
 
 function MarketSync:NormalizeName(value)
@@ -1218,13 +1206,24 @@ function Quarantine:IsBlocked(name, itemId)
 	return false
 end
 
-function Quarantine:Block(name, releasedAt, icon, source, itemId, category)
+function Quarantine:Block(name, releasedAt, icon, source, itemId, category, forceManual)
 	self:Load()
 	local key = MarketSync:NormalizeName(name)
-	if key == "" or self.Unblocked[key] or (itemId ~= nil and self.Unblocked["id:" .. tostring(itemId)]) then return end
+	if key == "" then return false end
+	if not forceManual and (self.Unblocked[key] or (itemId ~= nil and self.Unblocked["id:" .. tostring(itemId)])) then
+		return false
+	end
+	if forceManual then
+		self.Unblocked[key] = nil
+		if itemId ~= nil then self.Unblocked["id:" .. tostring(itemId)] = nil end
+	end
 	local stamp = MarketSync:DateToEpoch(releasedAt) or tonumber(releasedAt)
-	if not stamp or stamp > os.time() or (os.time() - stamp) > self.Duration then
-		return
+	if not forceManual then
+		if not stamp or stamp > os.time() or (os.time() - stamp) > self.Duration then
+			return false
+		end
+	else
+		stamp = os.time()
 	end
 	local normCat = MarketSync:NormalizeCategory(category)
 	local existing = self.Entries[key]
@@ -1232,8 +1231,13 @@ function Quarantine:Block(name, releasedAt, icon, source, itemId, category)
 		if itemId ~= nil then existing.id = tostring(itemId) end
 		if icon and icon ~= "" then existing.icon = tostring(icon) end
 		if category then existing.category = normCat end
+		if forceManual then
+			existing.firstSeenAt = stamp
+			existing.blockedUntil = stamp + self.Duration
+			existing.source = tostring(source or "Ручной блок")
+		end
 		self:Save()
-		return
+		return true
 	end
 	self.Entries[key] = {
 		name = tostring(name),
@@ -1245,6 +1249,7 @@ function Quarantine:Block(name, releasedAt, icon, source, itemId, category)
 		source = tostring(source or "API")
 	}
 	self:Save()
+	return true
 end
 
 function Quarantine:CheckListing(name, itemId, _category, _icon)
@@ -1499,6 +1504,7 @@ function Presets:Load()
 	if not self.Data.presets.Default then
 		self.Data.presets.Default = {
 			config = self:PackConfig(), filters = self:Clone(State.filters),
+			itemLimits = self:Clone(State.itemLimits),
 			autoHop = State.autoHop, hopInterval = State.hopInterval,
 			optimized = State.optimized, blockDuration = Quarantine.Duration,
 			textColor = self:Clone(State.textColor)
@@ -1520,6 +1526,7 @@ function Presets:Snapshot()
 	return {
 		config = self:PackConfig(),
 		filters = self:Clone(State.filters),
+		itemLimits = self:Clone(State.itemLimits),
 		autoHop = State.autoHop,
 		hopInterval = State.hopInterval,
 		optimized = State.optimized,
@@ -1555,6 +1562,9 @@ function Presets:Apply(name, silentSave)
 	Config = self:UnpackConfig(preset.config)
 	State.filters = self:Clone(preset.filters or {cats = {}, rules = {}, items = {}, ov = {}, minProfitGlobal = ""})
 	if type(State.filters.minProfitGlobal) ~= "string" then State.filters.minProfitGlobal = "" end
+	if type(preset.itemLimits) == "table" then
+		State.itemLimits = self:Clone(preset.itemLimits)
+	end
 	State.autoHop = preset.autoHop ~= false
 	State.hopInterval = math.clamp(tonumber(preset.hopInterval) or DEFAULT_HOP_SECONDS, 10, 3600)
 	State.optimized = preset.optimized == true
@@ -1576,13 +1586,15 @@ function Presets:Apply(name, silentSave)
 	self.Data.active = name
 	MarketUI.SelectedPreset = name
 	if MarketUI.PresetNameBox and MarketUI.PresetNameBox.Parent then MarketUI.PresetNameBox.Text = name end
+	if MarketUI.PresetQuickLbl and MarketUI.PresetQuickLbl.Parent then
+		MarketUI.PresetQuickLbl.Text = "Активный пресет: " .. tostring(name)
+	end
 	if not silentSave then
 		self:Save()
 		SaveNow()
 	end
 	CommitFilters(true)
 	ApplyTextColor(GetTextColor())
-	pcall(RefreshUI)
 	pcall(RebuildFilterList)
 	for _, list in ipairs({MarketUI.FilterPainters, MarketUI.FilterRulePainters}) do
 		for _, paint in ipairs(list or {}) do pcall(paint) end
@@ -1617,6 +1629,7 @@ function Presets:ResetDefault()
 	self.Data.presets.Default = {
 		config = self:Clone(self.DefaultConfig or self:PackConfig()),
 		filters = {cats = {}, rules = {}, items = {}, ov = {}, minProfitGlobal = ""},
+		itemLimits = {},
 		autoHop = DEFAULT_AUTO_HOP, hopInterval = DEFAULT_HOP_SECONDS,
 		optimized = false, blockDuration = 259200,
 		textColor = {244, 248, 255}
@@ -1639,7 +1652,6 @@ end)
 
 -- ============================================================================
 -- КРУПНЫЙ UI — ОДНО ОКНО, 5 ВКЛАДОК (ГЛАВНАЯ / ФИЛЬТРЫ / МАРКЕТ / ИСТОРИЯ / ПРЕСЕТЫ)
--- Редизайн в стиле CS-чита: тёмная палитра, боковая панель иконок, пилюли-тумблеры.
 -- ============================================================================
 local function GetSafeGuiParent()
 	if type(gethui) == "function" then
@@ -1652,7 +1664,6 @@ local function GetSafeGuiParent()
 	return LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10)
 end
 
--- ---------- тема ----------
 local Theme = {
 	bg = Color3.fromRGB(10, 12, 15),
 	card = Color3.fromRGB(18, 21, 26),
@@ -1666,7 +1677,6 @@ local Theme = {
 	muted = Color3.fromRGB(130, 140, 154),
 }
 
--- ---------- примитивы ----------
 local function New(class, props, parent)
 	local o = Instance.new(class)
 	for k, v in pairs(props) do o[k] = v end
@@ -1741,9 +1751,6 @@ local function Btn(parent, text, props, onClick)
 	return b
 end
 
--- registryList: куда складывать функцию перекраски (для repaint после Presets:Apply).
--- По умолчанию — общий MarketUI.FilterPainters; для строк фильтров передаём
--- MarketUI.FilterRulePainters, который чистится при каждой перестройке списка.
 local function MakeToggle(parent, getVal, setVal, registryList)
 	local host = New("TextButton", {
 		Text = "", AutoButtonColor = false, Size = UDim2.fromOffset(36, 20),
@@ -1820,8 +1827,6 @@ local function ToggleRow(card, caption, order, getVal, setVal)
 	return tg
 end
 
--- Горизонтальная "полоса управления" справа в строке (боксы/кнопки идут по
--- порядку через UIListLayout — так позиции всегда без наложений).
 local function ControlStrip(parent, width, height)
 	local strip = New("Frame", {
 		Size = UDim2.fromOffset(width, height or 24), AnchorPoint = Vector2.new(1, 0.5),
@@ -1834,7 +1839,6 @@ local function ControlStrip(parent, width, height)
 	return strip
 end
 
--- ---------- простые векторные иконки для боковой панели ----------
 local function IconHome(p)
 	local ring = New("Frame", {Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(9, 4), BackgroundTransparency = 1}, p)
 	Round(ring, 8)
@@ -2020,7 +2024,7 @@ local function BuildUI()
 	MakeTabIcon(IconSliders, 58, "Filters")
 	MakeTabIcon(IconEye, 106, "Market")
 	MakeTabIcon(IconList, 154, "History")
-	MakeTabIcon(IconLayers, 212, "Presets") -- с отступом — как отдельная группа на скрине-референсе
+	MakeTabIcon(IconLayers, 212, "Presets")
 
 	local homePage = MakePage("Home")
 	local filtersPage = MakePage("Filters")
@@ -2096,8 +2100,12 @@ local function BuildUI()
 			resetArmedAt = -100
 			State.stats = {bought = 0, spent = 0, rap = 0, startedAt = os.time()}
 			State.history = {}
+			for _, lim in pairs(State.itemLimits or {}) do
+				if type(lim) == "table" then lim.bought = 0 end
+			end
 			ClearHistoryRows()
 			SaveNow()
+			pcall(RebuildFilterList)
 		else
 			resetArmedAt = os.clock()
 		end
@@ -2143,6 +2151,7 @@ local function BuildUI()
 	Track(minProfitBox.FocusLost:Connect(CommitGlobalMinProfit))
 
 	local presetQuickLbl = Lbl(profitCard, "Активный пресет: " .. tostring(Presets.Data.active or "Default"), 12, {LayoutOrder = profitOrd()})
+	MarketUI.PresetQuickLbl = presetQuickLbl
 	local quickRow = New("Frame", {Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, LayoutOrder = profitOrd()}, profitCard)
 	Btn(quickRow, "Сохранить", {Size = UDim2.new(0.5, -3, 1, 0)}, function()
 		if PresetsReady then Presets:SaveActive() end
@@ -2404,34 +2413,62 @@ local function BuildUI()
 		task.spawn(function() pcall(function() MarketSync:Refresh(true) end) end)
 	end)
 
-	-- ручное добавление предмета по имени (если его нет в кэше каталога)
+	-- ручное добавление предмета в карантин (блок) или в закупку
 	local addBar = New("Frame", {Size = UDim2.new(1, 0, 0, 30), Position = UDim2.fromOffset(0, 34), BackgroundTransparency = 1}, marketTop)
 	local manualNameBox = Box(addBar, "", {
-		Size = UDim2.new(0.46, -4, 1, 0), PlaceholderText = "Имя предмета для ручного добавления...",
+		Size = UDim2.new(0.62, -4, 1, 0), PlaceholderText = "Имя предмета для ручного добавления...",
 		PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Left
 	})
 	Pad(manualNameBox, 8, 0)
-	local manualAddBtn = Btn(addBar, "+ В блок", {
-		Size = UDim2.new(0.18, -4, 1, 0), Position = UDim2.new(0.82, 4, 0, 0), BackgroundColor3 = Theme.accent, TextSize = 12
+
+	local manualBuyBtn = Btn(addBar, "+ В закуп", {
+		Size = UDim2.new(0.18, -4, 1, 0), Position = UDim2.new(0.62, 4, 0, 0), BackgroundColor3 = Theme.accent, TextSize = 12
 	})
-	Track(manualAddBtn.MouseButton1Click:Connect(function()
+	Track(manualBuyBtn.MouseButton1Click:Connect(function()
 		local chosenName = manualNameBox.Text:gsub("^%s+", ""):gsub("%s+$", "")
 		if chosenName == "" then chosenName = mSearchBox.Text:gsub("^%s+", ""):gsub("%s+$", "") end
 		if chosenName == "" then
-			manualAddBtn.Text = "Пусто"
-			task.delay(0.8, function() if manualAddBtn.Parent then manualAddBtn.Text = "+ В блок" end end)
+			manualBuyBtn.Text = "Пусто"
+			task.delay(0.8, function() if manualBuyBtn.Parent then manualBuyBtn.Text = "+ В закуп" end end)
 			return
 		end
 		local norm = MarketSync:NormalizeName(chosenName)
 		local known = MarketSync.ByName[norm]
 		local itemObj = known or {name = chosenName, category = MarketUI.SelectedCat ~= "Auto" and MarketUI.SelectedCat or "Misc", rap = 0}
 		local ok, msg = MarketUI:AddItem(itemObj, MarketUI.SelectedCat, customPriceBox.Text, MarketUI.CustomPercent)
-		manualAddBtn.Text = ok and "Добавлено" or msg
+		manualBuyBtn.Text = ok and "Добавлено" or msg
 		if ok then
 			manualNameBox.Text = ""
 			MarketUI:RefreshSearch()
 		end
-		task.delay(0.9, function() if manualAddBtn.Parent then manualAddBtn.Text = "+ В блок" end end)
+		task.delay(0.9, function() if manualBuyBtn.Parent then manualBuyBtn.Text = "+ В закуп" end end)
+	end))
+
+	local manualBlockBtn = Btn(addBar, "+ В блок", {
+		Size = UDim2.new(0.20, -4, 1, 0), Position = UDim2.new(0.80, 4, 0, 0), BackgroundColor3 = Color3.fromRGB(160, 48, 56), TextSize = 12
+	})
+	Track(manualBlockBtn.MouseButton1Click:Connect(function()
+		local chosenName = manualNameBox.Text:gsub("^%s+", ""):gsub("%s+$", "")
+		if chosenName == "" then chosenName = mSearchBox.Text:gsub("^%s+", ""):gsub("%s+$", "") end
+		if chosenName == "" then
+			manualBlockBtn.Text = "Пусто"
+			task.delay(0.8, function() if manualBlockBtn.Parent then manualBlockBtn.Text = "+ В блок" end end)
+			return
+		end
+		local norm = MarketSync:NormalizeName(chosenName)
+		local known = MarketSync.ByName[norm]
+		local realName = (known and known.name) or chosenName
+		local cat = (MarketUI.SelectedCat ~= "Auto" and MarketUI.SelectedCat) or (known and known.category) or "Misc"
+		local itemId = known and known.id or nil
+		local ok = Quarantine:Block(realName, os.time(), known and known.icon or "", "Ручной блок", itemId, cat, true)
+		manualBlockBtn.Text = ok and "В блоке" or "Ошибка"
+		if ok then
+			manualNameBox.Text = ""
+			MarketUI:RefreshBlocked()
+			ClearTable(Seen)
+			Dirty, DirtyAt = true, os.clock()
+		end
+		task.delay(0.9, function() if manualBlockBtn.Parent then manualBlockBtn.Text = "+ В блок" end end)
 	end))
 
 	local resultList = New("ScrollingFrame", {
@@ -2474,7 +2511,7 @@ local function BuildUI()
 	MarketUI.Pages.Quarantine = marketBottom
 
 	-- ========================================================================
-	-- ИСТОРИЯ (расширенная: время, цена, RAP, профит, %)
+	-- ИСТОРИЯ
 	-- ========================================================================
 	local histHeader = Lbl(historyPage, "", 11, {Size = UDim2.new(1, 0, 0, 18)}, true)
 	local hScroll = New("ScrollingFrame", {
@@ -2552,7 +2589,6 @@ local function BuildUI()
 	end)
 	PresetBtn("Применить", 0.4, 0.2, Theme.accent, function()
 		if Presets:Apply(MarketUI.SelectedPreset) then
-			local c = State.textColor or {244, 248, 255}
 			presetQuickLbl.Text = "Активный пресет: " .. tostring(Presets.Data.active or "Default")
 			MarketUI:RefreshPresets()
 		end
@@ -2784,8 +2820,6 @@ function MarketUI:RefreshBlocked()
 end
 
 function MarketUI:RefreshMiniBlocked()
-	-- отдельное мини-окно убрано при объединении в одно окно; список карантина
-	-- показывается во вкладке «Маркет» через RefreshBlocked().
 end
 
 function MarketUI:RefreshPresets()
@@ -2813,8 +2847,6 @@ function MarketUI:RefreshPresets()
 	end
 end
 
--- Сохраняет API MarketUI:Build (как требовалось), но теперь он не создаёт своё
--- окно — вкладки Market/Presets уже встроены в единое окно, построенное BuildUI().
 function MarketUI:Build()
 	if self.Built then return end
 	self.Built = true
@@ -2886,6 +2918,8 @@ if game.PlaceId ~= PLAZA_PLACE_ID then
 	end)
 	return
 end
+
+Hopper.failStreak = 0
 
 local loadWait = 0
 while Alive and loadWait < 2.5 do
@@ -2998,46 +3032,79 @@ local function ResolveItemObj(rawListing)
 	end
 	local data = type(rawListing) == "table" and (rawget(rawListing, "ItemData") or rawget(rawListing, "itemData") or rawget(rawListing, "_data") or rawListing) or nil
 	if type(data) == "table" and ItemsLib then
-		local rawCat = rawget(data, "Category") or rawget(data, "Class") or (type(rawget(data, "_data")) == "table" and (rawget(rawget(data, "_data"), "Category") or rawget(rawget(data, "_data"), "Class"))) or nil
+		local inner = type(rawget(data, "_data")) == "table" and rawget(data, "_data") or data
+		local rawCat = rawget(data, "Category") or rawget(data, "Class") or rawget(inner, "Category") or rawget(inner, "Class")
+		if type(rawCat) == "table" then
+			rawCat = rawCat.Name or rawCat._id or rawCat.id
+		end
 		local normCat = NormalizeClass(rawCat)
-		local id = rawget(data, "id") or (type(rawget(data, "_data")) == "table" and rawget(rawget(data, "_data"), "id")) or nil
+		local id = rawget(data, "id") or rawget(inner, "id")
 		if id and type(ItemsLib) == "table" then
+			local pluralMap = {
+				Pet = "Pets",
+				Enchant = "Enchants",
+				Egg = "Eggs",
+				Lootbox = "Lootboxes",
+				Ultimate = "Ultimates",
+				Misc = "MiscItems",
+				Potion = "Potions",
+			}
 			local candidates = {}
 			if type(rawCat) == "string" then table.insert(candidates, rawCat) end
 			if normCat and normCat ~= rawCat then table.insert(candidates, normCat) end
+			if normCat and pluralMap[normCat] then table.insert(candidates, pluralMap[normCat]) end
 			if normCat == "Misc" then
 				table.insert(candidates, "Consumable")
+				table.insert(candidates, "Consumables")
 				table.insert(candidates, "Misc")
-			elseif normCat == "Potion" then
-				table.insert(candidates, "Potion")
-			elseif normCat == "Lootbox" then
-				table.insert(candidates, "Lootbox")
 			end
 			for _, cName in ipairs(candidates) do
 				local ok, built = pcall(function()
 					if ItemsLib[cName] and type(ItemsLib[cName]) == "function" then
-						return ItemsLib[cName](id, rawget(data, "_data") or data)
+						return ItemsLib[cName](id, inner)
 					end
 				end)
 				if ok and type(built) == "table" then
-					return built, data
+					return built, inner
 				end
 			end
 		end
+		return item, inner
 	end
 	return item, data
 end
 
-local function GetItemRap(itemObj, className, itemId, data)
+local function RomanTier(tn)
+	tn = tonumber(tn)
+	if not tn or tn <= 1 then return "" end
+	local map = {[2] = " II", [3] = " III", [4] = " IV", [5] = " V", [6] = " VI", [7] = " VII", [8] = " VIII", [9] = " IX", [10] = " X"}
+	return map[tn] or (" " .. tostring(tn))
+end
+
+local function GetItemRap(itemObj, className, itemId, data, displayName)
 	if type(itemObj) == "table" and type(itemObj.GetRAP) == "function" then
 		local ok, r = pcall(function() return itemObj:GetRAP() end)
-		if ok and type(r) == "number" then return r end
+		if ok and type(r) == "number" and r > 0 then return r end
 	end
 	if RAPCmds and type(RAPCmds.Get) == "function" then
 		local ok, r = pcall(function()
+			if type(itemObj) == "table" then
+				return RAPCmds.Get(itemObj)
+			end
 			return RAPCmds.Get({Class = {Name = className}, GetId = function() return itemId end, _data = data or {}})
 		end)
-		if ok and type(r) == "number" then return r end
+		if ok and type(r) == "number" and r > 0 then return r end
+	end
+	if MarketSync and MarketSync.ByName then
+		local candidates = {displayName, itemId}
+		for _, cand in ipairs(candidates) do
+			if cand then
+				local cached = MarketSync.ByName[MarketSync:NormalizeName(cand)]
+				if cached and tonumber(cached.rap) and tonumber(cached.rap) > 0 then
+					return tonumber(cached.rap)
+				end
+			end
+		end
 	end
 	return 0
 end
@@ -3102,12 +3169,14 @@ end
 
 local function ConfigHelper(entries, name, itemObj)
 	if type(entries) ~= "table" then return nil end
+	local normName = (MarketSync and MarketSync.NormalizeName) and MarketSync:NormalizeName(name) or tostring(name or ""):lower()
 	for _, rule in ipairs(entries) do
 		if not RT.disabledRule[rule] and CheckVariants(rule, itemObj) then
 			local dis = RT.disabledItem[rule]
 			for _, entry in ipairs(rule) do
 				if not (dis and dis[entry]) then
-					if entry == name or (MarketSync and MarketSync.NormalizeName and MarketSync:NormalizeName(entry) == MarketSync:NormalizeName(name)) or entry == "All" then return rule
+					local normEntry = (MarketSync and MarketSync.NormalizeName) and MarketSync:NormalizeName(entry) or tostring(entry or ""):lower()
+					if entry == name or normEntry == normName or entry == "All" then return rule
 					elseif entry == "All Huges" and itemObj and itemObj.IsHuge and itemObj:IsHuge() then return rule
 					elseif entry == "All Titanics" and itemObj and itemObj.IsTitanic and itemObj:IsTitanic() then return rule
 					elseif entry == "All Gargantuans" and itemObj and itemObj.IsGargantuan and itemObj:IsGargantuan() then return rule
@@ -3135,6 +3204,7 @@ end
 local function PercentOffRap(rule, cost, rap)
 	if not rule.PercentOffRap then return true end
 	local minPct = tonumber((tostring(rule.PercentOffRap):gsub("%%", ""))) or 0
+	if minPct <= 0 then return true end
 	if not rap or rap <= 0 then
 		return false
 	end
@@ -3242,9 +3312,6 @@ local function CollectBooths()
 	return out
 end
 
--- Неудавшаяся попытка покупки не блокирует uid навсегда — переоценим его через
--- ATTEMPT_RETRY_COOLDOWN секунд (лавка могла обновиться / баланс измениться).
--- Успешная покупка блокирует uid насовсем (не покупаем один и тот же лот дважды).
 local function IsAttemptedBlocking(key)
 	local rec = Attempted[key]
 	if not rec then return false end
@@ -3272,11 +3339,23 @@ local function ProcessListing(ownerId, uid, v, key)
 	local maxCat = CategoryMaxPrice[cls]
 	if not maxCat or ItemPrice > maxCat then return end
 
-	local name = (type(itemObj) == "table" and type(itemObj.GetName) == "function" and itemObj:GetName())
-		or (type(data) == "table" and (rawget(data, "id") or rawget(data, "Name")))
+	local resolvedName = nil
+	if type(itemObj) == "table" and type(itemObj.GetName) == "function" then
+		local okN, nVal = pcall(function() return itemObj:GetName() end)
+		if okN and type(nVal) == "string" and nVal ~= "" then
+			resolvedName = nVal
+		end
+	end
+	if not resolvedName and type(data) == "table" then
+		local baseId = rawget(data, "id") or rawget(data, "Name")
+		if baseId then
+			resolvedName = tostring(baseId) .. RomanTier(rawget(data, "tn"))
+		end
+	end
+	local name = resolvedName
 	if not name or IsBlacklisted(name, cls) then return end
 
-	local itemId = (type(itemObj) == "table" and type(itemObj.GetId) == "function" and itemObj:GetId())
+	local itemId = (type(itemObj) == "table" and type(itemObj.GetId) == "function" and select(2, pcall(function() return itemObj:GetId() end)))
 		or (type(data) == "table" and (rawget(data, "id") or rawget(data, "configName"))) or name
 	local iconForBlock = (type(data) == "table" and (rawget(data, "thumbnail") or rawget(data, "icon"))) or ""
 	if Quarantine.CheckListing and Quarantine:CheckListing(name, itemId, cls, iconForBlock) then return end
@@ -3284,7 +3363,7 @@ local function ProcessListing(ownerId, uid, v, key)
 	local rule = ConfigHelper(Config[cls], name, itemObj)
 	if not rule then return end
 
-	local rap = GetItemRap(itemObj, cls, itemId, data)
+	local rap = GetItemRap(itemObj, cls, itemId, data, name)
 
 	if not MaxPrice(rule, ItemPrice) then return end
 	if not PercentOffRap(rule, ItemPrice, rap) then return end
@@ -3314,6 +3393,9 @@ local function ProcessListing(ownerId, uid, v, key)
 	if bought then
 		DiamondCount = math.max(0, DiamondCount - ItemPrice * qty)
 		BumpItemBought(name, qty)
+		if MarketUI.FilterScroll and MarketUI.FilterScroll.Parent then
+			pcall(RebuildFilterList)
+		end
 		pcall(RefreshUI)
 	end
 end
