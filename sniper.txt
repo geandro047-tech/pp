@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.28 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v2 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.28 Lite"
+local SCRIPT_VERSION = "v2 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -151,47 +151,35 @@ end
 -- ============================================================================
 local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf"
 
-local Blacklist = {
-	"Axolotl Pack", "Pog Pack", "Ninja Pack", "BIG Pack", "Meme Pack", "Retro Pack",
-	"Nightmare Pack", "Fantasy Pack", "Superhero Pack", "Super Hero Pack", "Ghostly Pack", "Anime Pack",
-	"Camo Axolotl", "Chill Axolotl", "Nature Axolotl", "Fancy Axolotl", "Huge Storm Axolotl",
-	"Pog Dog", "Pog Dragon", "Pog Monkey", "Pog Shark", "Huge Pog Cat",
-	"Ninja Snake", "Ninja Otter", "Kung Fu Monkey", "Sensei Penguin", "Huge Ninja Capybara",
-	"Empyrean Lion", "Tech Chest Mimic", "Red Balloon Panda", "Blue BIG Maskot", "Huge Arcane Dominus",
-	"Titanic Signature BIG Maskot", "Noob", "Hippomelon", "Hot Dooooog", "Huge Hubert", "Titanic Pop Cat",
-	"Gamer Shiba", "Error Cat", "Pixel Dragon", "Retro Bulldog", "Huge Arcade Dog",
-	"Hellhound", "Immortuus", "Ghoul Horse", "Phantom Wolf", "Huge Nightmare Dog",
-	"Lumi Axolotl", "Fairy Moth", "Hydra Cat", "Wicked Agony", "Huge Blurred Axolotl",
-	"Titanic Cupcake Pegasus", "Super Seal", "Super Bat", "Super Axolotl", "Huge Super Spider", "Titanic Super Wolf",
-}
+-- Карточки и паки вынесены из локальной блокировки в категорию "Cards"
+local Blacklist = {}
 
 local BlacklistSet = {}
 for _, v in ipairs(Blacklist) do
 	BlacklistSet[v:lower()] = true
 end
 
-local function IsBlacklisted(name, cls)
+local function IsCardOrPackItem(name, cls, data)
+	local s = tostring(name or ""):lower()
+	local c = tostring(cls or ""):lower()
+	local idStr = type(data) == "table" and tostring(rawget(data, "id") or rawget(data, "Name") or ""):lower() or ""
+	if c == "card" or c == "cards" or c == "pack" or c == "packs" then
+		return true
+	end
+	if s:find("%f[%a]card%f[%A]") or s:find("%f[%a]pack%f[%A]")
+		or idStr:find("%f[%a]card%f[%A]") or idStr:find("%f[%a]pack%f[%A]") then
+		return true
+	end
+	return false
+end
+
+local function IsBlacklisted(name, cls, data)
+	if IsCardOrPackItem(name, cls, data) then
+		return false
+	end
 	local s = tostring(name or ""):lower()
 	if s == "" then return false end
-
-	local base = s
-		:gsub("^%s+", "")
-		:gsub("%s+$", "")
-		:gsub("^shiny%s+", "")
-		:gsub("^golden%s+", "")
-		:gsub("^rainbow%s+", "")
-		:gsub("%s+card$", "")
-
-	if BlacklistSet[s] or BlacklistSet[base] then
-		if s:find("%f[%a]card%f[%A]") or s:find("%f[%a]pack%f[%A]") or tostring(cls or ""):lower() == "card" then
-			return true
-		end
-		if BlacklistSet[s] then
-			return true
-		end
-	end
-
-	return false
+	return BlacklistSet[s] == true
 end
 
 local AllPotionTiers = {
@@ -199,7 +187,7 @@ local AllPotionTiers = {
 	"Mastery XP Potion", "Titanic XP Potion", "Huge XP Potion", "Ultimate XP Potion", "Ultra Mastery XP Potion",
 	"Lucky Eggs Potion", "Lucky Eggs Potion II", "Lucky Eggs Potion III", "Lucky Eggs Potion IV", "Lucky Eggs Potion V", "Lucky Eggs Potion VI", "Lucky Eggs Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
 	"Lucky Eggs IX", "Lucky Eggs X", "Lucky Eggs XI",
-	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Eggs Potion VII", "Lucky Egg Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
+	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Egg Potion VIII", "Lucky Egg Potion IX", "Lucky Egg Potion X", "Lucky Egg Potion XI",
 	"Coins Potion", "Coins Potion II", "Coins Potion III", "Coins Potion IV", "Coins Potion V", "Coins Potion VI", "Coins Potion VII", "Coins Potion VIII", "Coins Potion IX", "Coins Potion X", "Coins Potion XI",
 	"Coins IX", "Coins X", "Coins XI",
 	"Damage Potion", "Damage Potion II", "Damage Potion III", "Damage Potion IV", "Damage Potion V", "Damage Potion VI", "Damage Potion VII", "Damage Potion VIII", "Damage Potion IX", "Damage Potion X", "Damage Potion XI",
@@ -213,7 +201,26 @@ local AllPotionTiers = {
 	"Huge Potion",
 }
 
+local DefaultCardPackItems = {
+	"Axolotl Pack", "Pog Pack", "Ninja Pack", "BIG Pack", "Meme Pack", "Retro Pack",
+	"Nightmare Pack", "Fantasy Pack", "Superhero Pack", "Super Hero Pack", "Ghostly Pack", "Anime Pack",
+	"Camo Axolotl Card", "Chill Axolotl Card", "Nature Axolotl Card", "Fancy Axolotl Card", "Huge Storm Axolotl Card",
+	"Pog Dog Card", "Pog Dragon Card", "Pog Monkey Card", "Pog Shark Card", "Huge Pog Cat Card",
+	"Ninja Snake Card", "Ninja Otter Card", "Kung Fu Monkey Card", "Sensei Penguin Card", "Huge Ninja Capybara Card",
+	"Empyrean Lion Card", "Tech Chest Mimic Card", "Red Balloon Panda Card", "Blue BIG Maskot Card", "Huge Arcane Dominus Card",
+	"Titanic Signature BIG Maskot Card", "Noob Card", "Hippomelon Card", "Hot Dooooog Card", "Huge Hubert Card", "Titanic Pop Cat Card",
+	"Gamer Shiba Card", "Error Cat Card", "Pixel Dragon Card", "Retro Bulldog Card", "Huge Arcade Dog Card",
+	"Hellhound Card", "Immortuus Card", "Ghoul Horse Card", "Phantom Wolf Card", "Huge Nightmare Dog Card",
+	"Lumi Axolotl Card", "Fairy Moth Card", "Hydra Cat Card", "Wicked Agony Card", "Huge Blurred Axolotl Card",
+	"Titanic Cupcake Pegasus Card", "Super Seal Card", "Super Bat Card", "Super Axolotl Card", "Huge Super Spider Card", "Titanic Super Wolf Card",
+}
+
 local function BuildDefaultConfig()
+	local cardRules = {}
+	for _, cName in ipairs(DefaultCardPackItems) do
+		cardRules[#cardRules + 1] = {cName, MaxPrice = "50m", PercentOffRap = "25%"}
+	end
+
 	local cfg = {
 		["Pet"] = {
 			{"All Huges", MaxPrice = "100m", PercentOffRap = "20%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
@@ -240,6 +247,7 @@ local function BuildDefaultConfig()
 			"Turkey Gift", "Wooden Gift", MaxPrice = "100m", PercentOffRap = "25%"},
 			{"All Exclusives", MaxPrice = "100m", PercentOffRap = "30%"}
 		},
+		["Cards"] = cardRules,
 		["Ultimate"] = {},
 		["Booth"] = {},
 		["Hoverboard"] = {},
@@ -287,13 +295,14 @@ end
 
 local Config = BuildDefaultConfig()
 
-local ALL_CATEGORIES = {"Pet", "Enchant", "Egg", "Lootbox", "Ultimate", "Booth", "Hoverboard", "Misc", "Potion"}
+local ALL_CATEGORIES = {"Pet", "Enchant", "Egg", "Lootbox", "Cards", "Ultimate", "Booth", "Hoverboard", "Misc", "Potion"}
 
 local ClassAliases = {
 	["Pet"] = "Pet", ["Pets"] = "Pet", ["Huge"] = "Pet", ["Titanic"] = "Pet", ["Gargantuan"] = "Pet",
 	["Enchant"] = "Enchant", ["Enchants"] = "Enchant", ["Book"] = "Enchant", ["Books"] = "Enchant",
 	["Egg"] = "Egg", ["Eggs"] = "Egg",
 	["Lootbox"] = "Lootbox", ["Lootboxes"] = "Lootbox", ["Gift"] = "Lootbox", ["Gifts"] = "Lootbox", ["Present"] = "Lootbox", ["Presents"] = "Lootbox",
+	["Card"] = "Cards", ["Cards"] = "Cards", ["Pack"] = "Cards", ["Packs"] = "Cards",
 	["Ultimate"] = "Ultimate", ["Ultimates"] = "Ultimate",
 	["Booth"] = "Booth", ["Booths"] = "Booth", ["BoothSkin"] = "Booth", ["BoothSkins"] = "Booth",
 	["Hoverboard"] = "Hoverboard", ["Hoverboards"] = "Hoverboard", ["Board"] = "Hoverboard", ["Boards"] = "Hoverboard",
@@ -347,7 +356,6 @@ end
 local function IsGargantuanPet(itemObj, data, name, itemId)
 	return CallPetFlag(itemObj, "IsGargantuan") or ContainsTierKeyword("gargantuan", name, itemId, data)
 end
-
 -- ============================================================================
 -- ФОРМАТЫ И ПАРСИНГ
 -- ============================================================================
@@ -1162,6 +1170,7 @@ function MarketSync:NormalizeCategory(raw)
 	local s = tostring(raw or ""):lower()
 	if s == "" then return "Misc" end
 	if s == "huge" or s == "titanic" or s == "gargantuan" or s == "pet" or s == "pets" then return "Pet" end
+	if s == "card" or s == "cards" or s == "pack" or s == "packs" or s:find("%f[%a]card%f[%A]") or s:find("%f[%a]pack%f[%A]") then return "Cards" end
 	if s:find("potion") or s:find("cocktail") then return "Potion" end
 	if s:find("%f[%a]enchant") or s:find("%f[%a]book") or s:find("chest breaker") then return "Enchant" end
 	if s:find("booth") then return "Booth" end
@@ -1178,6 +1187,9 @@ local function DetectListingCategory(rawClass, name, itemId, data, itemObj)
 	local idStr = type(data) == "table" and (rawget(data, "id") or rawget(data, "Name") or "") or ""
 	local checkStr = (tostring(name or "") .. " " .. tostring(itemId or "") .. " " .. tostring(idStr)):lower()
 
+	if IsCardOrPackItem(name, rawClass, data) or norm == "Cards" then
+		return "Cards"
+	end
 	if norm == "Enchant" or checkStr:find("%f[%a]enchant") or checkStr:find("chest breaker") or checkStr:find("mimic") or checkStr:find("boss chest")
 		or checkStr:find("super lightning") or checkStr:find("tap power") or checkStr:find("magnet")
 		or checkStr:find("strong pet") or checkStr:find("huge hunter")
@@ -1279,6 +1291,9 @@ function MarketSync:LoadCache()
 	self.ByName, self.ById = {}, {}
 	for _, item in ipairs(self.Items) do
 		if type(item) == "table" and item.name then
+			if IsCardOrPackItem(item.name, item.category, nil) then
+				item.category = "Cards"
+			end
 			self.ByName[self:NormalizeName(item.name)] = item
 			if item.id ~= nil then self.ById[tostring(item.id)] = item end
 		end
@@ -1305,6 +1320,21 @@ function Quarantine:Load()
 		self.Entries = raw.entries
 		self.Unblocked = type(raw.unblocked) == "table" and raw.unblocked or {}
 	end
+	-- Достаём все карточки и паки из локальной блокировки в категорию Cards
+	local cleaned = false
+	for k, entry in pairs(self.Entries) do
+		if type(entry) == "table" and IsCardOrPackItem(entry.name or k, entry.category, nil) then
+			self.Entries[k] = nil
+			self.Unblocked[k] = true
+			if entry.id ~= nil then
+				self.Unblocked["id:" .. tostring(entry.id)] = true
+			end
+			cleaned = true
+		end
+	end
+	if cleaned then
+		self:Save()
+	end
 end
 
 function Quarantine:Save()
@@ -1315,6 +1345,9 @@ end
 
 function Quarantine:IsBlocked(name, itemId)
 	self:Load()
+	if IsCardOrPackItem(name, nil, nil) then
+		return false
+	end
 	local key = MarketSync:NormalizeName(name)
 	local entry = key ~= "" and self.Entries[key] or nil
 	if not entry and itemId ~= nil then
@@ -1326,6 +1359,11 @@ function Quarantine:IsBlocked(name, itemId)
 		end
 	end
 	if not entry then return false end
+	if IsCardOrPackItem(entry.name or key, entry.category, nil) then
+		self.Entries[key] = nil
+		self:Save()
+		return false
+	end
 	if tonumber(entry.blockedUntil) and tonumber(entry.blockedUntil) > os.time() then return true end
 	self.Entries[key] = nil
 	self:Save()
@@ -1334,6 +1372,9 @@ end
 
 function Quarantine:Block(name, releasedAt, icon, source, itemId, category, forceManual)
 	self:Load()
+	if not forceManual and IsCardOrPackItem(name, category, nil) then
+		return false
+	end
 	local key = MarketSync:NormalizeName(name)
 	if key == "" then return false end
 	if not forceManual and (self.Unblocked[key] or (itemId ~= nil and self.Unblocked["id:" .. tostring(itemId)])) then
@@ -1378,8 +1419,9 @@ function Quarantine:Block(name, releasedAt, icon, source, itemId, category, forc
 	return true
 end
 
-function Quarantine:CheckListing(name, itemId, _category, _icon)
+function Quarantine:CheckListing(name, itemId, category, _icon)
 	self:Load()
+	if IsCardOrPackItem(name, category, nil) then return false end
 	if self:IsBlocked(name, itemId) then return true end
 	return false
 end
@@ -1422,13 +1464,14 @@ function MarketSync:MergeItem(name, category, rap, firstSeenAt, icon, source, it
 	if type(name) ~= "string" or name == "" then return end
 	local key = self:NormalizeName(name)
 	if key == "" then return end
+	local resolvedCat = IsCardOrPackItem(name, category, nil) and "Cards" or self:NormalizeCategory(category)
 	local existing = self.ByName[key]
 	if not existing then
-		existing = {name = name, category = self:NormalizeCategory(category), rap = 0, firstSeenAt = firstSeenAt, icon = icon or "", id = itemId ~= nil and tostring(itemId) or nil}
+		existing = {name = name, category = resolvedCat, rap = 0, firstSeenAt = firstSeenAt, icon = icon or "", id = itemId ~= nil and tostring(itemId) or nil}
 		self.ByName[key] = existing
 		self.Items[#self.Items + 1] = existing
 	end
-	if category and category ~= "" then existing.category = self:NormalizeCategory(category) end
+	if resolvedCat and resolvedCat ~= "" then existing.category = resolvedCat end
 	if tonumber(rap) and tonumber(rap) > 0 then existing.rap = tonumber(rap) end
 	if firstSeenAt and (not existing.firstSeenAt or firstSeenAt < existing.firstSeenAt) then existing.firstSeenAt = firstSeenAt end
 	if icon and icon ~= "" then existing.icon = icon end
@@ -1470,7 +1513,7 @@ function MarketSync:RefreshPrices()
 end
 
 function MarketSync:RefreshCatalog()
-	local collections = {"Pets", "Potions", "Eggs", "Enchants", "Lootboxes", "MiscItems", "Ultimates", "Booths", "Hoverboards", "Charms", "Fruits"}
+	local collections = {"Pets", "Potions", "Eggs", "Enchants", "Lootboxes", "Cards", "MiscItems", "Ultimates", "Booths", "Hoverboards", "Charms", "Fruits"}
 	local changed = false
 	for _, collection in ipairs(collections) do
 		local payload = self:HttpJson(self.CatalogBase .. collection)
@@ -1480,7 +1523,7 @@ function MarketSync:RefreshCatalog()
 				if type(row) == "table" then
 					local cfg = row.configData or {}
 					local name = row.displayName or cfg.name or row.configName
-					local category = row.category or collection
+					local category = (collection == "Cards") and "Cards" or (row.category or collection)
 					local created = self:DateToEpoch(row.dateCreated or row.publishedAt or row.importedAt or cfg.dateCreated)
 					local icon = cfg.thumbnail or cfg.icon or row.icon or ""
 					local itemId = row.configName or row.id or cfg.id
@@ -1520,7 +1563,7 @@ function MarketSync:RefreshReleases()
 							for _, fresh in ipairs(added) do
 								if type(fresh) == "table" then
 									local name = fresh.displayName or fresh.configName or fresh.name
-									local category = fresh.category or collection
+									local category = (collection == "Cards") and "Cards" or (fresh.category or collection)
 									local itemId = fresh.configName or fresh.id
 									if name then
 										self:MergeItem(name, category, nil, stamp, fresh.icon or fresh.thumbnail, "BIG Games release", itemId)
@@ -1719,6 +1762,9 @@ function Presets:Apply(name, silentSave)
 	local preset = self.Data.presets[name]
 	if type(preset) ~= "table" or type(preset.config) ~= "table" then return false end
 	Config = self:UnpackConfig(preset.config)
+	if type(Config["Cards"]) ~= "table" then
+		Config["Cards"] = self:Clone(BuildDefaultConfig()["Cards"] or {})
+	end
 	State.filters = self:Clone(preset.filters or {cats = {}, onlyCustomCat = {}, rules = {}, items = {}, ov = {}, minProfitGlobal = ""})
 	if type(State.filters.minProfitGlobal) ~= "string" then State.filters.minProfitGlobal = "" end
 	if type(preset.itemLimits) == "table" then
@@ -2328,7 +2374,7 @@ local function BuildUI()
 	local rapVal = InfoRow(sumCard, "RAP покупок", sumOrd())
 	local profitVal = InfoRow(sumCard, "Профит", sumOrd(), true)
 
-	-- ФИЛЬТРЫ
+-- ФИЛЬТРЫ
 	local searchRow = New("Frame", {Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1}, filtersPage)
 	local searchBox = Box(searchRow, "", {
 		Size = UDim2.new(1, 0, 1, 0), PlaceholderText = "Поиск по правилам и предметам...",
@@ -2418,40 +2464,6 @@ local function BuildUI()
 	BindSafeClick(buyToggleBtn, function()
 		SetBuyActive(not IsBuyActive())
 	end)
-
-	local function GetRuleRapValue(cat, rule)
-		local itemName = tostring(rule[1] or "")
-		if itemName == "" then return nil end
-		local norm = MarketSync:NormalizeName(itemName)
-		if MarketSync and type(MarketSync.ByName) == "table" then
-			local entry = MarketSync.ByName[norm] or MarketSync.ByName[itemName:lower()]
-			if type(entry) == "table" and tonumber(entry.rap) and tonumber(entry.rap) > 0 then
-				return tonumber(entry.rap)
-			end
-		end
-		if type(RAPCmds) == "table" and type(RAPCmds.Get) == "function" then
-			local ok, res = pcall(function()
-				return RAPCmds.Get({
-					Class = {Name = cat},
-					GetId = function() return itemName end,
-					_data = {id = itemName}
-				})
-			end)
-			if ok and type(res) == "number" and res > 0 then
-				return res
-			end
-		end
-		return nil
-	end
-
-	local function CalcMaxPriceText(cat, rule, pctNum)
-		if type(pctNum) ~= "number" or pctNum <= 0 or pctNum >= 100 then return nil end
-		local rap = GetRuleRapValue(cat, rule)
-		if not rap or rap <= 0 then return nil end
-		local target = math.floor(rap * (1 - pctNum / 100))
-		if target <= 0 then return nil end
-		return Suffix(target)
-	end
 
 	local collapsedCat = {}
 
@@ -2556,11 +2568,6 @@ local function BuildUI()
 						rule.PercentOffRap = fmt
 						local uiRow = MarketUI.RuleRows[cat .. "#" .. tostring(rule[1])]
 						if uiRow and uiRow.pctBox then uiRow.pctBox.Text = fmt end
-						local autoMax = CalcMaxPriceText(cat, rule, n)
-						if autoMax then
-							rule.MaxPrice = autoMax
-							if uiRow and uiRow.maxBox then uiRow.maxBox.Text = autoMax end
-						end
 					end
 					CommitFilters(false)
 				else
@@ -2653,13 +2660,6 @@ local function BuildUI()
 					if ok then
 						rule.PercentOffRap = (n == nil) and nil or FormatPct(n)
 						pctBox.Text = rule.PercentOffRap or ""
-						if n ~= nil then
-							local autoMax = CalcMaxPriceText(cat, rule, n)
-							if autoMax then
-								rule.MaxPrice = autoMax
-								mpBox.Text = autoMax
-							end
-						end
 						CommitFilters(false)
 					else
 						pctBox.Text = tostring(rule.PercentOffRap or "")
@@ -2781,12 +2781,12 @@ local function BuildUI()
 	local marketBottom = New("Frame", {Size = UDim2.new(1, 0, 0.44, -4), Position = UDim2.new(0, 0, 0.56, 4), BackgroundTransparency = 1}, marketPage)
 
 	local mSearchBox = Box(marketTop, "", {
-		Size = UDim2.new(0.54, -4, 0, 30), PlaceholderText = "Поиск предмета (зелья, Chest Breaker, буты, борды, петы)...",
+		Size = UDim2.new(0.54, -4, 0, 30), PlaceholderText = "Поиск предмета (зелья, Chest Breaker, буты, борды, петы, карты)...",
 		PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Left
 	})
 	Pad(mSearchBox, 10, 0)
 
-	local catChoices = {"Auto", "Pet", "Enchant", "Egg", "Lootbox", "Ultimate", "Booth", "Hoverboard", "Misc", "Potion"}
+	local catChoices = {"Auto", "Pet", "Enchant", "Egg", "Lootbox", "Cards", "Ultimate", "Booth", "Hoverboard", "Misc", "Potion"}
 	local catIdx = 1
 	local catCycleBtn = Btn(marketTop, "Кат: Auto", {
 		Size = UDim2.new(0.16, -4, 0, 30), Position = UDim2.new(0.54, 4, 0, 0), TextSize = 11
@@ -3398,6 +3398,16 @@ local function IsBuyPaused()
 	return (type(RT) == "table" and RT.buyPaused == true) or (BuyPaused == true)
 end
 
+local function IsCardsDisabled(cls, name, itemId, data)
+	if RT.disabledCat["Cards"] ~= true then
+		return false
+	end
+	if cls == "Cards" or IsCardOrPackItem(name, cls, data) or IsCardOrPackItem(itemId, cls, data) then
+		return true
+	end
+	return false
+end
+
 local function SendWebhook(DisplayName, Quantity, Spent, Rap, Icon)
 	if type(HttpRequest) ~= "function" or type(Webhook) ~= "string" or Webhook == "" or Webhook == "Webhook Here" then return end
 	local SpentInfo = Quantity > 1 and string.format("**Spent** `%s ( %s Each )`", Suffix(Spent * Quantity), Suffix(Spent)) or string.format("**Spent** `%s`", Suffix(Spent))
@@ -3497,6 +3507,11 @@ local function ResolveItemObj(rawListing)
 			elseif normCat == "Enchant" then
 				table.insert(candidates, "Enchants")
 				table.insert(candidates, "Enchant")
+			elseif normCat == "Cards" then
+				table.insert(candidates, "Cards")
+				table.insert(candidates, "Card")
+				table.insert(candidates, "Packs")
+				table.insert(candidates, "Pack")
 			elseif normCat == "Hoverboard" then
 				table.insert(candidates, "Hoverboards")
 				table.insert(candidates, "Hoverboard")
@@ -3803,6 +3818,10 @@ local function IsAttemptedBlocking(key)
 end
 
 local function FindMatchingRule(cls, name, itemId, itemObj, data)
+	if IsCardsDisabled(cls, name, itemId, data) then
+		return nil, cls
+	end
+
 	local orderedCats = {}
 	if cls and Config[cls] then
 		orderedCats[#orderedCats + 1] = cls
@@ -3844,13 +3863,17 @@ local function ProcessListing(ownerId, uid, v, key)
 		or (type(data) == "table" and (rawget(data, "id") or rawget(data, "configName"))) or resolvedName
 
 	local cls = DetectListingCategory(rawClass, resolvedName, itemId, data, itemObj)
+	local name = resolvedName or (itemId and tostring(itemId))
+
+	if IsCardsDisabled(cls, name, itemId, data) then
+		return
+	end
 
 	if RT.disabledCat[cls] then
 		return
 	end
 
-	local name = resolvedName or (itemId and tostring(itemId))
-	if not name or IsBlacklisted(name, cls) then return end
+	if not name or IsBlacklisted(name, cls, data) then return end
 
 	local iconForBlock = (type(data) == "table" and (rawget(data, "thumbnail") or rawget(data, "icon"))) or ""
 	if Quarantine.CheckListing and Quarantine:CheckListing(name, itemId, cls, iconForBlock) then
@@ -3862,6 +3885,10 @@ local function ProcessListing(ownerId, uid, v, key)
 		return
 	end
 	cls = matchedCat or cls
+
+	if IsCardsDisabled(cls, name, itemId, data) then
+		return
+	end
 
 	local maxCat = CategoryMaxPrice[cls]
 	if not maxCat or ItemPrice > maxCat then
@@ -3892,10 +3919,10 @@ local function ProcessListing(ownerId, uid, v, key)
 		if (rap - ItemPrice) * qty < minProfitReq then return end
 	end
 
-	if IsBuyPaused() then return end
+	if IsBuyPaused() or IsCardsDisabled(cls, name, itemId, data) then return end
 	TeleportToBooth(ownerId)
 	task.wait(0.08)
-	if IsBuyPaused() then return end
+	if IsBuyPaused() or IsCardsDisabled(cls, name, itemId, data) then return end
 
 	local icon = (type(itemObj) == "table" and type(itemObj.GetIcon) == "function" and select(2, pcall(function() return itemObj:GetIcon() end))) or ""
 	Attempted[key] = {ts = os.clock(), ok = false}
