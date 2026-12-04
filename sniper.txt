@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.24 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v4.25 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.24 Lite"
+local SCRIPT_VERSION = "v4.25 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -2363,6 +2363,37 @@ local function BuildUI()
 		end))
 	end
 
+	-- Получает RAP предмета для правила (если есть своя функция RAP — подставь её здесь)
+	local function GetRuleRap(cat, rule)
+		if type(GetItemRap) == "function" then
+			local ok, v = pcall(GetItemRap, rule[1], cat, rule)
+			if ok and type(v) == "number" and v > 0 then return v end
+		end
+		if type(GetRap) == "function" then
+			local ok, v = pcall(GetRap, rule[1], cat)
+			if ok and type(v) == "number" and v > 0 then return v end
+		end
+		if type(RapCache) == "table" then
+			local v = RapCache[tostring(rule[1])] or RapCache[tostring(rule[1]):lower()]
+			if type(v) == "number" and v > 0 then return v end
+			if type(v) == "table" and type(v.rap) == "number" and v.rap > 0 then return v.rap end
+		end
+		return nil
+	end
+
+	-- Считает макс. цену покупки от RAP при заданном проценте скидки (pctOff = скидка в %, например 30 -> покупка до 70% от RAP)
+	local function CalcMaxFromDiscount(cat, rule, pctNum)
+		if type(pctNum) ~= "number" or pctNum <= 0 or pctNum >= 100 then return nil end
+		local rap = GetRuleRap(cat, rule)
+		if not rap or rap <= 0 then return nil end
+		local targetPrice = math.floor(rap * (1 - pctNum / 100))
+		if targetPrice <= 0 then return nil end
+		if type(FormatNumber) == "function" then
+			return tostring(FormatNumber(targetPrice))
+		end
+		return tostring(targetPrice)
+	end
+
 	local collapsedCat = {}
 
 	local function ApplyFilterSearch()
@@ -2409,7 +2440,6 @@ local function BuildUI()
 				Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -326, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd
 			})
 
-			-- Массовые поля для всей категории: %RAP и МАКС (мин. закуп / потолок цены в правиле) рядом со стрелкой
 			local bulkPctBox = Box(catBlock, "", {
 				Size = UDim2.fromOffset(44, 22), AnchorPoint = Vector2.new(1, 0.5),
 				Position = UDim2.new(1, -246, 0.5, 0), TextSize = 11,
@@ -2467,6 +2497,11 @@ local function BuildUI()
 						rule.PercentOffRap = fmt
 						local uiRow = MarketUI.RuleRows[cat .. "#" .. tostring(rule[1])]
 						if uiRow and uiRow.pctBox then uiRow.pctBox.Text = fmt end
+						local autoMax = CalcMaxFromDiscount(cat, rule, n)
+						if autoMax then
+							rule.MaxPrice = autoMax
+							if uiRow and uiRow.maxBox then uiRow.maxBox.Text = autoMax end
+						end
 					end
 					CommitFilters(false)
 				else
@@ -2559,6 +2594,13 @@ local function BuildUI()
 					if ok then
 						rule.PercentOffRap = (n == nil) and nil or FormatPct(n)
 						pctBox.Text = rule.PercentOffRap or ""
+						if n ~= nil then
+							local autoMax = CalcMaxFromDiscount(cat, rule, n)
+							if autoMax then
+								rule.MaxPrice = autoMax
+								mpBox.Text = autoMax
+							end
+						end
 						CommitFilters(false)
 					else
 						pctBox.Text = tostring(rule.PercentOffRap or "")
