@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.15 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v4.16 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.15 Lite"
+local SCRIPT_VERSION = "v4.16 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -82,7 +82,7 @@ end)
 
 local LocalPlayer = Players.LocalPlayer
 if not LocalPlayer then
-	LocalPlayer = Players.PlayerAdded:Wait()
+	LocalPlayer = Players:PlayerAdded:Wait()
 end
 
 if not game:IsLoaded() then
@@ -197,7 +197,7 @@ local AllPotionTiers = {
 	"Mastery XP Potion", "Titanic XP Potion", "Huge XP Potion", "Ultimate XP Potion", "Ultra Mastery XP Potion",
 	"Lucky Eggs Potion", "Lucky Eggs Potion II", "Lucky Eggs Potion III", "Lucky Eggs Potion IV", "Lucky Eggs Potion V", "Lucky Eggs Potion VI", "Lucky Eggs Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
 	"Lucky Eggs IX", "Lucky Eggs X", "Lucky Eggs XI",
-	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
+	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Egg Potion VIII", "Lucky Egg Potion IX", "Lucky Egg Potion X", "Lucky Egg Potion XI",
 	"Coins Potion", "Coins Potion II", "Coins Potion III", "Coins Potion IV", "Coins Potion V", "Coins Potion VI", "Coins Potion VII", "Coins Potion VIII", "Coins Potion IX", "Coins Potion X", "Coins Potion XI",
 	"Coins IX", "Coins X", "Coins XI",
 	"Damage Potion", "Damage Potion II", "Damage Potion III", "Damage Potion IV", "Damage Potion V", "Damage Potion VI", "Damage Potion VII", "Damage Potion VIII", "Damage Potion IX", "Damage Potion X", "Damage Potion XI",
@@ -242,6 +242,12 @@ local Config = {
 	["Ultimate"] = {
 		{"All Exclusives", MaxPrice = "50m", PercentOffRap = "40%"}
 	},
+	["Booth"] = {
+		{"All Exclusives", MaxPrice = "50m", PercentOffRap = "40%"}
+	},
+	["Hoverboard"] = {
+		{"All Exclusives", MaxPrice = "50m", PercentOffRap = "40%"}
+	},
 	["Misc"] = {
 		{"Customer Rarity Boost", "Customer Rarity Boost II", "Box Drops Boost", "Box Drops Boost II", "Booth Slot Voucher", MaxPrice = "5m", PercentOffRap = "99%"},
 		{"Crystal Key", MaxPrice = "10.5k", PercentOffRap = "15%"},
@@ -260,13 +266,17 @@ local Config = {
 	}
 }
 
+local ALL_CATEGORIES = {"Pet", "Enchant", "Egg", "Lootbox", "Ultimate", "Booth", "Hoverboard", "Misc", "Potion"}
+
 local ClassAliases = {
-	["Pet"] = "Pet", ["Pets"] = "Pet",
+	["Pet"] = "Pet", ["Pets"] = "Pet", ["Huge"] = "Pet", ["Titanic"] = "Pet", ["Gargantuan"] = "Pet",
 	["Enchant"] = "Enchant", ["Enchants"] = "Enchant", ["Book"] = "Enchant", ["Books"] = "Enchant",
 	["Egg"] = "Egg", ["Eggs"] = "Egg",
-	["Lootbox"] = "Lootbox", ["Lootboxes"] = "Lootbox", ["Gift"] = "Lootbox", ["Gifts"] = "Lootbox",
+	["Lootbox"] = "Lootbox", ["Lootboxes"] = "Lootbox", ["Gift"] = "Lootbox", ["Gifts"] = "Lootbox", ["Present"] = "Lootbox", ["Presents"] = "Lootbox",
 	["Ultimate"] = "Ultimate", ["Ultimates"] = "Ultimate",
-	["Misc"] = "Misc", ["MiscItems"] = "Misc", ["Consumable"] = "Misc", ["Consumables"] = "Misc", ["Key"] = "Misc", ["Keys"] = "Misc",
+	["Booth"] = "Booth", ["Booths"] = "Booth", ["BoothSkin"] = "Booth", ["BoothSkins"] = "Booth",
+	["Hoverboard"] = "Hoverboard", ["Hoverboards"] = "Hoverboard", ["Board"] = "Hoverboard", ["Boards"] = "Hoverboard",
+	["Misc"] = "Misc", ["MiscItems"] = "Misc", ["Consumable"] = "Misc", ["Consumables"] = "Misc", ["Key"] = "Misc", ["Keys"] = "Misc", ["Ticket"] = "Misc", ["Tickets"] = "Misc", ["Charm"] = "Misc", ["Charms"] = "Misc", ["Fruit"] = "Misc", ["Fruits"] = "Misc",
 	["Potion"] = "Potion", ["Potions"] = "Potion"
 }
 
@@ -574,7 +584,7 @@ end
 
 local function CategoryList()
 	local list = {}
-	for _, c in ipairs({"Pet", "Enchant", "Egg", "Lootbox", "Ultimate", "Misc", "Potion"}) do
+	for _, c in ipairs(ALL_CATEGORIES) do
 		if Config[c] then list[#list + 1] = c end
 	end
 	return list
@@ -1067,14 +1077,55 @@ end
 
 function MarketSync:NormalizeCategory(raw)
 	local s = tostring(raw or ""):lower()
+	if s == "" then return "Misc" end
 	if s == "huge" or s == "titanic" or s == "gargantuan" or s == "pet" or s == "pets" then return "Pet" end
 	if s:find("potion") or s:find("cocktail") then return "Potion" end
-	if s:find("enchant") or s:find("book") then return "Enchant" end
-	if s:find("egg") then return "Egg" end
-	if s:find("loot") or s:find("gift") then return "Lootbox" end
+	if s:find("enchant") or s:find("book") or s:find("chest breaker") then return "Enchant" end
+	if s:find("booth") then return "Booth" end
+	if s:find("hoverboard") or s:find("board") then return "Hoverboard" end
 	if s:find("ultimate") then return "Ultimate" end
-	if s:find("misc") or s:find("consumable") or s:find("key") or s:find("boost") then return "Misc" end
+	if s:find("egg") and not s:find("gift") and not s:find("loot") then return "Egg" end
+	if s:find("loot") or s:find("gift") or s:find("present") then return "Lootbox" end
+	if s:find("misc") or s:find("consumable") or s:find("key") or s:find("boost") or s:find("ticket") or s:find("charm") or s:find("fruit") then return "Misc" end
 	return NormalizeClass(raw) or "Misc"
+end
+
+local function DetectListingCategory(rawClass, name, itemId, data, itemObj)
+	local norm = NormalizeClass(rawClass)
+	local idStr = type(data) == "table" and (rawget(data, "id") or rawget(data, "Name") or "") or ""
+	local checkStr = (tostring(name or "") .. " " .. tostring(itemId or "") .. " " .. tostring(idStr)):lower()
+
+	if checkStr:find("potion") or checkStr:find("cocktail") or checkStr:find("lucky egg") or checkStr:find("xp") then
+		return "Potion"
+	end
+	if checkStr:find("booth") then
+		return "Booth"
+	end
+	if checkStr:find("hoverboard") or checkStr:find("%f[%a]board%f[%A]") then
+		return "Hoverboard"
+	end
+	if checkStr:find("ultimate") then
+		return "Ultimate"
+	end
+	if checkStr:find("enchant") or checkStr:find("chest breaker") or checkStr:find("mimic") or checkStr:find("boss chest")
+		or checkStr:find("super lightning") or checkStr:find("tap power") or checkStr:find("magnet")
+		or checkStr:find("strong pet") or checkStr:find("lucky block") or checkStr:find("huge hunter")
+		or checkStr:find("diamond gift hunter") or checkStr:find("secret hunter") or checkStr:find("fortune") then
+		return "Enchant"
+	end
+	if checkStr:find("gift") or checkStr:find("present") or checkStr:find("lootbox") or checkStr:find("hype egg") then
+		return "Lootbox"
+	end
+	if checkStr:find("%f[%a]egg%f[%A]") then
+		return "Egg"
+	end
+	if norm == "Pet" or (itemObj and ((itemObj.IsHuge and itemObj:IsHuge()) or (itemObj.IsTitanic and itemObj:IsTitanic()) or (itemObj.IsGargantuan and itemObj:IsGargantuan()))) then
+		return "Pet"
+	end
+	if norm then
+		return norm
+	end
+	return "Misc"
 end
 
 function MarketSync:DateToEpoch(value)
@@ -1336,7 +1387,7 @@ function MarketSync:RefreshPrices()
 end
 
 function MarketSync:RefreshCatalog()
-	local collections = {"Pets", "Potions", "Eggs", "Enchants", "Lootboxes", "MiscItems", "Ultimates", "Hoverboards", "Charms", "Fruits"}
+	local collections = {"Pets", "Potions", "Eggs", "Enchants", "Lootboxes", "MiscItems", "Ultimates", "Booths", "Hoverboards", "Charms", "Fruits"}
 	local changed = false
 	for _, collection in ipairs(collections) do
 		local payload = self:HttpJson(self.CatalogBase .. collection)
@@ -1491,7 +1542,8 @@ end
 function Presets:UnpackConfig(packed)
 	local result = {}
 	for category, rules in pairs(packed or {}) do
-		result[category] = {}
+		local normCat = NormalizeClass(category) or category
+		result[normCat] = result[normCat] or {}
 		for _, saved in ipairs(rules) do
 			local rule = {}
 			if type(saved.items) == "table" then
@@ -1505,7 +1557,12 @@ function Presets:UnpackConfig(packed)
 			rule.AllowGolden = saved.AllowGolden
 			rule.AllowRainbow = saved.AllowRainbow
 			rule.AllowShiny = saved.AllowShiny
-			result[category][#result[category] + 1] = rule
+			result[normCat][#result[normCat] + 1] = rule
+		end
+	end
+	for _, catName in ipairs(ALL_CATEGORIES) do
+		if not result[catName] and Config[catName] then
+			result[catName] = self:Clone(Config[catName])
 		end
 	end
 	return result
@@ -2241,11 +2298,12 @@ local function BuildUI()
 		local nextOrd = Counter()
 
 		for _, cat in ipairs(CategoryList()) do
+			local catRules = Config[cat] or {}
 			local catBlock = New("Frame", {
 				Size = UDim2.new(1, -4, 0, 32), BackgroundColor3 = Theme.card2, BorderSizePixel = 0, LayoutOrder = nextOrd()
 			}, scroll)
 			Round(catBlock, 8)
-			Lbl(catBlock, cat .. "  ·  " .. #Config[cat] .. " правил", 13, {Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -70, 1, 0)})
+			Lbl(catBlock, cat .. "  ·  " .. #catRules .. " правил", 13, {Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -70, 1, 0)})
 			local catToggle = MakeToggle(catBlock,
 				function() return not RT.disabledCat[cat] end,
 				function(v)
@@ -2258,7 +2316,7 @@ local function BuildUI()
 			local catRuleRows = {}
 			MarketUI.FilterIndex[cat] = {header = catBlock, rules = catRuleRows}
 
-			for _, rule in ipairs(Config[cat]) do
+			for _, rule in ipairs(catRules) do
 				local rKey = cat .. "#" .. tostring(rule[1])
 				MarketUI.RenderedRules[rKey] = true
 
@@ -2412,12 +2470,12 @@ local function BuildUI()
 	local marketBottom = New("Frame", {Size = UDim2.new(1, 0, 0.44, -4), Position = UDim2.new(0, 0, 0.56, 4), BackgroundTransparency = 1}, marketPage)
 
 	local mSearchBox = Box(marketTop, "", {
-		Size = UDim2.new(0.54, -4, 0, 30), PlaceholderText = "Поиск предмета (зелья XP, Lucky Eggs, книги, петы)...",
+		Size = UDim2.new(0.54, -4, 0, 30), PlaceholderText = "Поиск предмета (зелья, Chest Breaker, буты, борды, петы)...",
 		PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Left
 	})
 	Pad(mSearchBox, 10, 0)
 
-	local catChoices = {"Auto", "Pet", "Enchant", "Egg", "Lootbox", "Ultimate", "Misc", "Potion"}
+	local catChoices = {"Auto", "Pet", "Enchant", "Egg", "Lootbox", "Ultimate", "Booth", "Hoverboard", "Misc", "Potion"}
 	local catIdx = 1
 	local catCycleBtn = Btn(marketTop, "Кат: Auto", {
 		Size = UDim2.new(0.16, -4, 0, 30), Position = UDim2.new(0.54, 4, 0, 0), TextSize = 11
@@ -2456,7 +2514,7 @@ local function BuildUI()
 
 	local addBar = New("Frame", {Size = UDim2.new(1, 0, 0, 30), Position = UDim2.fromOffset(0, 34), BackgroundTransparency = 1}, marketTop)
 	local manualNameBox = Box(addBar, "", {
-		Size = UDim2.new(0.62, -4, 1, 0), PlaceholderText = "Имя предмета (например: Lucky Eggs Potion II, Mastery XP Potion)...",
+		Size = UDim2.new(0.62, -4, 1, 0), PlaceholderText = "Имя предмета (например: Chest Breaker, Lucky Eggs Potion II)...",
 		PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Left
 	})
 	Pad(manualNameBox, 8, 0)
@@ -2475,9 +2533,7 @@ local function BuildUI()
 		local norm = MarketSync:NormalizeName(chosenName)
 		local known = MarketSync.ByName[norm]
 		local fallbackCat = MarketUI.SelectedCat ~= "Auto" and MarketUI.SelectedCat
-			or (chosenName:lower():find("enchant") and "Enchant")
-			or (chosenName:lower():find("potion") and "Potion")
-			or "Misc"
+			or DetectListingCategory(known and known.category, chosenName, known and known.id, nil, nil)
 		local itemObj = known or {name = chosenName, category = fallbackCat, rap = 0}
 		local ok, msg = MarketUI:AddItem(itemObj, MarketUI.SelectedCat, customPriceBox.Text, MarketUI.CustomPercent)
 		manualBuyBtn.Text = ok and "Добавлено" or msg
@@ -2502,7 +2558,9 @@ local function BuildUI()
 		local norm = MarketSync:NormalizeName(chosenName)
 		local known = MarketSync.ByName[norm]
 		local realName = (known and known.name) or chosenName
-		local cat = (MarketUI.SelectedCat ~= "Auto" and MarketUI.SelectedCat) or (known and known.category) or "Misc"
+		local cat = (MarketUI.SelectedCat ~= "Auto" and MarketUI.SelectedCat)
+			or (known and known.category)
+			or DetectListingCategory(nil, realName, known and known.id, nil, nil)
 		local itemId = known and known.id or nil
 		local ok = Quarantine:Block(realName, os.time(), known and known.icon or "", "Ручной блок", itemId, cat, true)
 		manualBlockBtn.Text = ok and "В блоке" or "Ошибка"
@@ -2754,8 +2812,9 @@ end
 
 function MarketUI:AddItem(item, customCat, customMaxPrice, customPercent)
 	if type(item) ~= "table" or not item.name then return false, "Нет предмета" end
-	local category = (customCat and customCat ~= "Auto" and Config[customCat]) and customCat or MarketSync:NormalizeCategory(item.category)
-	if not Config[category] then category = "Misc" end
+	local category = (customCat and customCat ~= "Auto" and Config[customCat]) and customCat
+		or DetectListingCategory(item.category, item.name, item.id, nil, nil)
+	if not Config[category] then Config[category] = {} end
 	local normalized = MarketSync:NormalizeName(item.name)
 	for _, rule in ipairs(Config[category]) do
 		for _, name in ipairs(rule) do
@@ -3123,6 +3182,15 @@ local function ResolveItemObj(rawListing)
 			elseif normCat == "Enchant" then
 				table.insert(candidates, "Enchants")
 				table.insert(candidates, "Enchant")
+			elseif normCat == "Hoverboard" then
+				table.insert(candidates, "Hoverboards")
+				table.insert(candidates, "Hoverboard")
+			elseif normCat == "Booth" then
+				table.insert(candidates, "Booths")
+				table.insert(candidates, "Booth")
+			elseif normCat == "Ultimate" then
+				table.insert(candidates, "Ultimates")
+				table.insert(candidates, "Ultimate")
 			elseif normCat == "Misc" then
 				table.insert(candidates, "MiscItems")
 				table.insert(candidates, "Consumable")
@@ -3233,9 +3301,10 @@ local function CheckVariants(rule, itemObj)
 	return true
 end
 
-local function ConfigHelper(entries, name, itemObj, cls)
+local function ConfigHelper(entries, name, itemObj, cls, altName)
 	if type(entries) ~= "table" then return nil end
 	local normName = MarketSync:NormalizeName(name)
+	local normAlt = MarketSync:NormalizeName(altName)
 	for _, rule in ipairs(entries) do
 		if not RT.disabledRule[rule] and CheckVariants(rule, itemObj) then
 			local dis = RT.disabledItem[rule]
@@ -3243,14 +3312,21 @@ local function ConfigHelper(entries, name, itemObj, cls)
 				if not (dis and dis[entry]) then
 					local normEntry = MarketSync:NormalizeName(entry)
 					if entry == name
+						or (altName and entry == altName)
 						or (normName ~= "" and normEntry == normName)
+						or (normAlt ~= "" and normEntry == normAlt)
 						or entry == "All"
 						or (entry == "All Potions" and cls == "Potion") then
 						return rule
 					elseif entry == "All Huges" and itemObj and itemObj.IsHuge and itemObj:IsHuge() then return rule
 					elseif entry == "All Titanics" and itemObj and itemObj.IsTitanic and itemObj:IsTitanic() then return rule
 					elseif entry == "All Gargantuans" and itemObj and itemObj.IsGargantuan and itemObj:IsGargantuan() then return rule
-					elseif entry == "All Exclusives" and itemObj and itemObj.GetRarity and itemObj:GetRarity() and itemObj:GetRarity()._id == "Exclusive" then return rule
+					elseif entry == "All Exclusives" then
+						if itemObj and itemObj.GetRarity and itemObj:GetRarity() and itemObj:GetRarity()._id == "Exclusive" then
+							return rule
+						elseif cls == "Booth" or cls == "Hoverboard" or cls == "Ultimate" or cls == "Enchant" then
+							return rule
+						end
 					elseif entry == "All Non Big Exclusives" and itemObj and itemObj.GetRarity and itemObj:GetRarity() and itemObj:GetRarity()._id == "Exclusive"
 						and not (itemObj.IsHuge and itemObj:IsHuge())
 						and not (itemObj.IsTitanic and itemObj:IsTitanic())
@@ -3393,6 +3469,31 @@ local function IsAttemptedBlocking(key)
 	return true
 end
 
+local function FindMatchingRule(cls, name, itemId, itemObj)
+	local orderedCats = {}
+	if cls and Config[cls] then
+		orderedCats[#orderedCats + 1] = cls
+	end
+	for _, c in ipairs(ALL_CATEGORIES) do
+		if c ~= cls and Config[c] then
+			orderedCats[#orderedCats + 1] = c
+		end
+	end
+
+	for _, c in ipairs(orderedCats) do
+		if not RT.disabledCat[c] then
+			local maxC = CategoryMaxPrice[c]
+			if maxC and maxC > 0 then
+				local rule = ConfigHelper(Config[c], name, itemObj, c, itemId)
+				if rule then
+					return rule, c
+				end
+			end
+		end
+	end
+	return nil, cls
+end
+
 local function ProcessListing(ownerId, uid, v, key)
 	local ItemPrice = rawget(v, "DiamondCost")
 	if type(ItemPrice) ~= "number" or ItemPrice <= 0 then return end
@@ -3403,40 +3504,32 @@ local function ProcessListing(ownerId, uid, v, key)
 	local itemObj, resolvedData = ResolveItemObj(v)
 	local data = resolvedData or rawget(v, "ItemData") or (type(itemObj) == "table" and rawget(itemObj, "_data")) or {}
 	local rawClass = (type(itemObj) == "table" and itemObj.Class) or (type(data) == "table" and (rawget(data, "Category") or rawget(data, "Class")))
-	local cls = NormalizeClass(rawClass)
 	local resolvedName = BuildItemDisplayName(itemObj, data)
+	local itemId = (type(itemObj) == "table" and type(itemObj.GetId) == "function" and select(2, pcall(function() return itemObj:GetId() end)))
+		or (type(data) == "table" and (rawget(data, "id") or rawget(data, "configName"))) or resolvedName
 
-	local checkStr = (tostring(resolvedName or "") .. " " .. tostring(type(data) == "table" and (rawget(data, "id") or rawget(data, "Name") or "") or "")):lower()
-	if checkStr:find("potion") or checkStr:find("cocktail") or checkStr:find("lucky egg") or checkStr:find("xp") then
-		cls = "Potion"
-	elseif not cls or cls == "Misc" then
-		if Config["Enchant"] and ConfigHelper(Config["Enchant"], resolvedName or "", itemObj, "Enchant") then
-			cls = "Enchant"
-		end
-		if not cls then cls = "Misc" end
-	end
+	local cls = DetectListingCategory(rawClass, resolvedName, itemId, data, itemObj)
 
 	if RT.disabledCat[cls] then
 		return
 	end
 
-	local maxCat = CategoryMaxPrice[cls]
-	if not maxCat or ItemPrice > maxCat then
-		return
-	end
-
-	local name = resolvedName
+	local name = resolvedName or (itemId and tostring(itemId))
 	if not name or IsBlacklisted(name, cls) then return end
 
-	local itemId = (type(itemObj) == "table" and type(itemObj.GetId) == "function" and select(2, pcall(function() return itemObj:GetId() end)))
-		or (type(data) == "table" and (rawget(data, "id") or rawget(data, "configName"))) or name
 	local iconForBlock = (type(data) == "table" and (rawget(data, "thumbnail") or rawget(data, "icon"))) or ""
 	if Quarantine.CheckListing and Quarantine:CheckListing(name, itemId, cls, iconForBlock) then
 		return
 	end
 
-	local rule = ConfigHelper(Config[cls], name, itemObj, cls)
+	local rule, matchedCat = FindMatchingRule(cls, name, itemId, itemObj)
 	if not rule then
+		return
+	end
+	cls = matchedCat or cls
+
+	local maxCat = CategoryMaxPrice[cls]
+	if not maxCat or ItemPrice > maxCat then
 		return
 	end
 
