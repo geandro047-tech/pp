@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.13 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v4.14 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.13 Lite"
+local SCRIPT_VERSION = "v4.14 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -196,12 +196,18 @@ local AllPotionTiers = {
 	"XP Potion", "XP Potion II", "XP Potion III", "XP Potion IV", "XP Potion V", "XP Potion VI", "XP Potion VII", "XP Potion VIII", "XP Potion IX", "XP Potion X", "XP Potion XI",
 	"Mastery XP Potion", "Titanic XP Potion", "Huge XP Potion", "Ultimate XP Potion", "Ultra Mastery XP Potion",
 	"Lucky Eggs Potion", "Lucky Eggs Potion II", "Lucky Eggs Potion III", "Lucky Eggs Potion IV", "Lucky Eggs Potion V", "Lucky Eggs Potion VI", "Lucky Eggs Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
+	"Lucky Eggs IX", "Lucky Eggs X", "Lucky Eggs XI",
 	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Egg Potion VIII", "Lucky Egg Potion IX", "Lucky Egg Potion X", "Lucky Egg Potion XI",
 	"Coins Potion", "Coins Potion II", "Coins Potion III", "Coins Potion IV", "Coins Potion V", "Coins Potion VI", "Coins Potion VII", "Coins Potion VIII", "Coins Potion IX", "Coins Potion X", "Coins Potion XI",
+	"Coins IX", "Coins X", "Coins XI",
 	"Damage Potion", "Damage Potion II", "Damage Potion III", "Damage Potion IV", "Damage Potion V", "Damage Potion VI", "Damage Potion VII", "Damage Potion VIII", "Damage Potion IX", "Damage Potion X", "Damage Potion XI",
+	"Damage IX", "Damage X", "Damage XI",
 	"Diamonds Potion", "Diamonds Potion II", "Diamonds Potion III", "Diamonds Potion IV", "Diamonds Potion V", "Diamonds Potion VI", "Diamonds Potion VII", "Diamonds Potion VIII", "Diamonds Potion IX", "Diamonds Potion X", "Diamonds Potion XI",
+	"Diamonds IX", "Diamonds X", "Diamonds XI",
 	"Treasure Hunter Potion", "Treasure Hunter Potion II", "Treasure Hunter Potion III", "Treasure Hunter Potion IV", "Treasure Hunter Potion V", "Treasure Hunter Potion VI", "Treasure Hunter Potion VII", "Treasure Hunter Potion VIII", "Treasure Hunter Potion IX", "Treasure Hunter Potion X", "Treasure Hunter Potion XI",
+	"Treasure Hunter IX", "Treasure Hunter X", "Treasure Hunter XI",
 	"Speed Potion", "Speed Potion II", "Speed Potion III", "Speed Potion IV", "Speed Potion V", "Speed Potion VI", "Speed Potion VII", "Speed Potion VIII", "Speed Potion IX", "Speed Potion X", "Speed Potion XI",
+	"Speed IX", "Speed X", "Speed XI",
 	"Huge Potion",
 }
 
@@ -687,7 +693,7 @@ local function CommitFilters(skipPresetSave)
 	pcall(RefreshUI)
 end
 
-local function RemoveTargetItem(targetName, targetCategory)
+local function RemoveTargetItem(targetName, targetCategory, onAfterRemove)
 	local normTarget = (MarketSync and MarketSync.NormalizeName) and MarketSync:NormalizeName(targetName) or tostring(targetName or ""):lower()
 	if normTarget == "" then return false end
 	local removedAny = false
@@ -733,6 +739,9 @@ local function RemoveTargetItem(targetName, targetCategory)
 			pcall(function() MarketUI:RefreshSearch() end)
 		end
 		pcall(RebuildFilterList)
+		if type(onAfterRemove) == "function" then
+			pcall(onAfterRemove)
+		end
 	end
 	return removedAny
 end
@@ -2022,7 +2031,7 @@ local function BuildUI()
 	local footer = New("Frame", {
 		Position = UDim2.new(0, 0, 1, -FOOTER_H), Size = UDim2.new(1, 0, 0, FOOTER_H - 1), BackgroundTransparency = 1
 	}, win)
-	local _footLine = New("Frame", {Size = UDim2.new(1, -28, 0, 1), Position = UDim2.new(0, 14, 0, 0), BackgroundColor3 = Theme.stroke, BorderSizePixel = 0}, footer)
+	local _footLine = New("Frame", {Size = UDim2.new(1, -28, 0, 1), Position = UDim2.fromOffset(14, 0), BackgroundColor3 = Theme.stroke, BorderSizePixel = 0}, footer)
 	local footDot = New("Frame", {Size = UDim2.fromOffset(6, 6), Position = UDim2.fromOffset(16, 11), BackgroundColor3 = Theme.accent, BorderSizePixel = 0}, footer)
 	Round(footDot, 3)
 	Lbl(footer, LocalPlayer.Name, 11, {Position = UDim2.fromOffset(28, 4), Size = UDim2.new(0.6, 0, 1, 0)}, true)
@@ -2295,6 +2304,15 @@ local function BuildUI()
 				}, scroll)
 				New("UIListLayout", {Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder}, itemsHolder)
 
+				local isOpen = false
+				local expBtn
+
+				local function CollapseRuleItems()
+					isOpen = false
+					itemsHolder.Visible = false
+					if expBtn then expBtn.Text = ">" end
+				end
+
 				local itemNames = {}
 				for _, itemName in ipairs(rule) do
 					itemNames[#itemNames + 1] = tostring(itemName)
@@ -2323,7 +2341,7 @@ local function BuildUI()
 						Dirty, DirtyAt = true, os.clock()
 					end)
 					Btn(iStrip, "Убрать", {Size = UDim2.fromOffset(56, 20), TextSize = 11, BackgroundColor3 = Color3.fromRGB(110, 38, 44), LayoutOrder = 4}, function()
-						if RemoveTargetItem(itemName, cat) then iRow:Destroy() end
+						RemoveTargetItem(itemName, cat, CollapseRuleItems)
 					end)
 					MakeToggle(iStrip,
 						function()
@@ -2344,8 +2362,6 @@ local function BuildUI()
 						end, MarketUI.FilterRulePainters).LayoutOrder = 5
 				end
 
-				local isOpen = false
-				local expBtn
 				expBtn = Btn(rRow, ">", {
 					Size = UDim2.fromOffset(18, 20), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -4, 0.5, 0), TextSize = 13
 				}, function()
@@ -2773,9 +2789,10 @@ function MarketUI:RefreshSearch()
 			BackgroundColor3 = inList and Color3.fromRGB(110, 38, 44) or Theme.card2
 		}, nil)
 		Track(del.MouseButton1Click:Connect(function()
-			local okRem = RemoveTargetItem(item.name, item.category)
+			local okRem = RemoveTargetItem(item.name, item.category, function()
+				if row and row.Parent then row.Visible = false end
+			end)
 			del.Text = okRem and "Убрано" or "Нет"
-			task.delay(0.8, function() if del.Parent then self:RefreshSearch() end end)
 		end))
 
 		local add = Btn(strip, inList and "В списке" or "Добавить", {Size = UDim2.fromOffset(84, 22), TextSize = 11, LayoutOrder = 2, BackgroundColor3 = Theme.accent}, nil)
@@ -3373,16 +3390,12 @@ local function ProcessListing(ownerId, uid, v, key)
 		if not cls then cls = "Misc" end
 	end
 
-	local isPotion = (cls == "Potion") or checkStr:find("potion")
-
 	if RT.disabledCat[cls] then
-		if isPotion then slog("[DEBUG POTION] кат. выкл:", resolvedName, "cls=", cls) end
 		return
 	end
 
 	local maxCat = CategoryMaxPrice[cls]
 	if not maxCat or ItemPrice > maxCat then
-		if isPotion then slog("[DEBUG POTION] цена > макс кат.:", resolvedName, "cost=", ItemPrice, "maxCat=", maxCat) end
 		return
 	end
 
@@ -3393,24 +3406,20 @@ local function ProcessListing(ownerId, uid, v, key)
 		or (type(data) == "table" and (rawget(data, "id") or rawget(data, "configName"))) or name
 	local iconForBlock = (type(data) == "table" and (rawget(data, "thumbnail") or rawget(data, "icon"))) or ""
 	if Quarantine.CheckListing and Quarantine:CheckListing(name, itemId, cls, iconForBlock) then
-		if isPotion then slog("[DEBUG POTION] в карантине:", name) end
 		return
 	end
 
 	local rule = ConfigHelper(Config[cls], name, itemObj, cls)
 	if not rule then
-		if isPotion then slog("[DEBUG POTION] нет правила:", name, "id=", tostring(itemId), "cls=", cls) end
 		return
 	end
 
 	local rap = GetItemRap(itemObj, cls, itemId, data, name)
 
 	if not MaxPrice(rule, ItemPrice) then
-		if isPotion then slog("[DEBUG POTION] цена > MaxPrice:", name, "cost=", ItemPrice, "max=", rule.MaxPrice) end
 		return
 	end
 	if not PercentOffRap(rule, ItemPrice, rap) then
-		if isPotion then slog("[DEBUG POTION] %RAP не прошёл:", name, "cost=", ItemPrice, "rap=", rap, "pct=", rule.PercentOffRap) end
 		return
 	end
 
