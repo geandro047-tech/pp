@@ -2353,14 +2353,19 @@ local function BuildUI()
 	New("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 6)}, fScroll)
 	MarketUI.FilterScroll = fScroll
 
+	local collapsedCat = {}
+
 	local function ApplyFilterSearch()
 		local q = tostring(MarketUI.FilterQuery or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
-		for _, info in pairs(MarketUI.FilterIndex) do
+		for catKey, info in pairs(MarketUI.FilterIndex) do
+			local isCatCollapsed = collapsedCat[catKey] == true
 			local anyVisible = (q == "")
 			for _, entry in ipairs(info.rules) do
 				local match = (q == "") or (entry.text:find(q, 1, true) ~= nil)
-				entry.row.Visible = match
-				if entry.items then entry.items.Visible = match and entry.isOpen() end
+				entry.row.Visible = (not isCatCollapsed) and match
+				if entry.items then
+					entry.items.Visible = (not isCatCollapsed) and match and entry.isOpen()
+				end
 				if match then anyVisible = true end
 			end
 			info.header.Visible = anyVisible
@@ -2390,7 +2395,12 @@ local function BuildUI()
 				Size = UDim2.new(1, -4, 0, 32), BackgroundColor3 = Theme.card2, BorderSizePixel = 0, LayoutOrder = nextOrd()
 			}, scroll)
 			Round(catBlock, 8)
-			Lbl(catBlock, cat .. "  ·  " .. #catRules .. " правил", 13, {Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -180, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd})
+			Lbl(catBlock, cat .. "  ·  " .. #catRules .. " правил", 13, {Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -205, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd})
+
+			local foldBtn = Btn(catBlock, "v", {
+				Size = UDim2.fromOffset(22, 22), AnchorPoint = Vector2.new(1, 0.5),
+				Position = UDim2.new(1, -154, 0.5, 0), TextSize = 12, BackgroundColor3 = Theme.card
+			}, nil)
 
 			local onlyBtn = Btn(catBlock, RT.onlyCustomCat[cat] and "Только свои" or "Все в кат.", {
 				Size = UDim2.fromOffset(92, 22), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -54, 0.5, 0),
@@ -2413,7 +2423,25 @@ local function BuildUI()
 			catToggle.Position = UDim2.new(1, -10, 0.5, 0)
 
 			local catRuleRows = {}
-			MarketUI.FilterIndex[cat] = {header = catBlock, rules = catRuleRows}
+
+			local function UpdateCategoryFold()
+				local isCollapsed = collapsedCat[cat] == true
+				foldBtn.Text = isCollapsed and ">" or "v"
+				for _, entry in ipairs(catRuleRows) do
+					entry.row.Visible = not isCollapsed
+					if entry.items then
+						entry.items.Visible = (not isCollapsed) and entry.isOpen()
+					end
+				end
+				ApplyFilterSearch()
+			end
+
+			Track(foldBtn.MouseButton1Click:Connect(function()
+				collapsedCat[cat] = (not collapsedCat[cat]) or nil
+				UpdateCategoryFold()
+			end))
+
+			MarketUI.FilterIndex[cat] = {header = catBlock, rules = catRuleRows, fold = UpdateCategoryFold}
 
 			for _, rule in ipairs(catRules) do
 				local rKey = cat .. "#" .. tostring(rule[1])
