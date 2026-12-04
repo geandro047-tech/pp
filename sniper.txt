@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v5 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v4.10 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v5 Lite"
+local SCRIPT_VERSION = "v4.10 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -237,7 +237,9 @@ local Config = {
 	["Potion"] = {
 		{"Customer Rarity Boost", "Customer Rarity Boost II", "Box Drops Boost", "Box Drops Boost II", "Booth Slot Voucher", MaxPrice = "2m", PercentOffRap = "99%"},
 		{"The Cocktail", MaxPrice = "155k", PercentOffRap = "20%"},
-		{"The Cocktail II", MaxPrice = "15m", PercentOffRap = "20%"}
+		{"The Cocktail II", MaxPrice = "15m", PercentOffRap = "20%"},
+		{"XP Potion", "XP Potion II", "XP Potion III", "XP Potion IV", MaxPrice = "5m", PercentOffRap = "0%"},
+		{"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", MaxPrice = "5m", PercentOffRap = "0%"}
 	}
 }
 
@@ -1023,7 +1025,6 @@ function MarketSync:NormalizeName(value)
 	s = s:gsub("™", ""):gsub("®", ""):gsub("’", "'")
 	s = s:gsub("[%p]", " ")
 	s = s:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
-	s = s:gsub("%s+potions?$", ""):gsub("%s+enchants?$", ""):gsub("%s+books?$", "")
 	s = s:gsub("%f[%w](x|ix|viii|vii|vi|iv|v|iii|ii|i)%f[%W]", function(r)
 		return tostring(RomanToNum[r] or r)
 	end)
@@ -1384,18 +1385,31 @@ end
 function MarketSync:Search(query)
 	self:LoadCache()
 	local q = self:NormalizeName(query)
-	local out = {}
+	local matched, potions = {}, {}
 	for _, item in ipairs(self.Items) do
 		if type(item) == "table" and item.name then
-			if q == "" or self:NormalizeName(item.name):find(q, 1, true) then
-				out[#out + 1] = item
+			local normItem = self:NormalizeName(item.name)
+			local isMatch = (q == "") or normItem:find(q, 1, true)
+			if isMatch then
+				if self:NormalizeCategory(item.category) == "Potion" or normItem:find("potion", 1, true) then
+					potions[#potions + 1] = item
+				else
+					matched[#matched + 1] = item
+				end
 			end
 		end
 	end
-	table.sort(out, function(a, b)
-		if (a.rap or 0) == (b.rap or 0) then return a.name < b.name end
+
+	local function byRapOrName(a, b)
+		if (a.rap or 0) == (b.rap or 0) then return tostring(a.name) < tostring(b.name) end
 		return (a.rap or 0) > (b.rap or 0)
-	end)
+	end
+	table.sort(potions, byRapOrName)
+	table.sort(matched, byRapOrName)
+
+	local out = {}
+	for _, p in ipairs(potions) do out[#out + 1] = p end
+	for _, m in ipairs(matched) do out[#out + 1] = m end
 	return out
 end
 
@@ -2339,7 +2353,7 @@ local function BuildUI()
 	local marketBottom = New("Frame", {Size = UDim2.new(1, 0, 0.44, -4), Position = UDim2.new(0, 0, 0.56, 4), BackgroundTransparency = 1}, marketPage)
 
 	local mSearchBox = Box(marketTop, "", {
-		Size = UDim2.new(0.54, -4, 0, 30), PlaceholderText = "Поиск предмета (зелья XP, книги, петы)...",
+		Size = UDim2.new(0.54, -4, 0, 30), PlaceholderText = "Поиск предмета (зелья XP, Lucky Egg, книги, петы)...",
 		PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Left
 	})
 	Pad(mSearchBox, 10, 0)
@@ -2383,7 +2397,7 @@ local function BuildUI()
 
 	local addBar = New("Frame", {Size = UDim2.new(1, 0, 0, 30), Position = UDim2.fromOffset(0, 34), BackgroundTransparency = 1}, marketTop)
 	local manualNameBox = Box(addBar, "", {
-		Size = UDim2.new(0.62, -4, 1, 0), PlaceholderText = "Имя предмета (например: Lucky II Potion, Coins VII)...",
+		Size = UDim2.new(0.62, -4, 1, 0), PlaceholderText = "Имя предмета (например: Lucky Egg Potion II, XP Potion)...",
 		PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Left
 	})
 	Pad(manualNameBox, 8, 0)
@@ -2724,7 +2738,7 @@ function MarketUI:RefreshSearch()
 	local results = MarketSync:Search(self.SearchQuery)
 	local shown = 0
 	for _, item in ipairs(results) do
-		if shown >= 40 then break end
+		if shown >= 80 then break end
 		shown += 1
 		local row = New("Frame", {Size = UDim2.new(1, -4, 0, 32), BackgroundColor3 = Theme.card, BorderSizePixel = 0}, list)
 		Round(row, 6)
@@ -3136,13 +3150,18 @@ end
 local function ConfigHelper(entries, name, itemObj)
 	if type(entries) ~= "table" then return nil end
 	local normName = MarketSync:NormalizeName(name)
+	local normNoPotion = normName:gsub("%s+potions?$", ""):gsub("%s+enchants?$", ""):gsub("%s+books?$", "")
 	for _, rule in ipairs(entries) do
 		if not RT.disabledRule[rule] and CheckVariants(rule, itemObj) then
 			local dis = RT.disabledItem[rule]
 			for _, entry in ipairs(rule) do
 				if not (dis and dis[entry]) then
 					local normEntry = MarketSync:NormalizeName(entry)
-					if entry == name or (normName ~= "" and normEntry == normName) or entry == "All" then return rule
+					local normEntryNoPotion = normEntry:gsub("%s+potions?$", ""):gsub("%s+enchants?$", ""):gsub("%s+books?$", "")
+					if entry == name
+						or (normName ~= "" and (normEntry == normName or normEntryNoPotion == normNoPotion))
+						or entry == "All" then
+						return rule
 					elseif entry == "All Huges" and itemObj and itemObj.IsHuge and itemObj:IsHuge() then return rule
 					elseif entry == "All Titanics" and itemObj and itemObj.IsTitanic and itemObj:IsTitanic() then return rule
 					elseif entry == "All Gargantuans" and itemObj and itemObj.IsGargantuan and itemObj:IsGargantuan() then return rule
