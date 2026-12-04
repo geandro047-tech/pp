@@ -1,14 +1,14 @@
 -- ============================================================================
--- PS99 SNIPER v5 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v4.7 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v5 Lite"
+local SCRIPT_VERSION = "v4.7 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
 local SCAN_INTERVAL = 1.2
 local MAX_HISTORY = 300
 local HISTORY_ROWS = 120
-local ATTEMPT_RETRY_COOLDOWN = 6 -- сек: не долбить тот же неудавшийся uid чаще этого
+local ATTEMPT_RETRY_COOLDOWN = 6
 
 local function ClearTable(tbl)
 	if type(tbl) ~= "table" then return end
@@ -150,7 +150,6 @@ end
 local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf"
 
 local Blacklist = {
-	-- 12 паков (Week 1 + Week 2 + оба варианта написания Superhero / Super Hero)
 	"Axolotl Pack",
 	"Pog Pack",
 	"Ninja Pack",
@@ -164,7 +163,6 @@ local Blacklist = {
 	"Ghostly Pack",
 	"Anime Pack",
 
-	-- Все 46 карт из Trading Cards Event 2025 (базовые имена; Golden/Rainbow/Shiny/Card отсекаются в IsBlacklisted)
 	"Camo Axolotl",
 	"Chill Axolotl",
 	"Nature Axolotl",
@@ -305,7 +303,7 @@ local ClassAliases = {
 
 local function NormalizeClass(rawClass)
 	if type(rawClass) == "table" then
-		rawClass = rawClass.Name or rawClass._id or rawClass.id
+		rawClass = rawClass.Name or rawClass._id or rawClass.id or rawClass.name
 	end
 	if type(rawClass) ~= "string" then return nil end
 	return ClassAliases[rawClass] or rawClass
@@ -1651,7 +1649,7 @@ pcall(function()
 end)
 
 -- ============================================================================
--- КРУПНЫЙ UI — ОДНО ОКНО, 5 ВКЛАДОК (ГЛАВНАЯ / ФИЛЬТРЫ / МАРКЕТ / ИСТОРИЯ / ПРЕСЕТЫ)
+-- КРУПНЫЙ UI — ОДНО ОКНО, 5 ВКЛАДОК
 -- ============================================================================
 local function GetSafeGuiParent()
 	if type(gethui) == "function" then
@@ -1928,7 +1926,6 @@ local function BuildUI()
 	Round(win, 14)
 	Stroke(win, Color3.fromRGB(70, 92, 120), 1, 0.4)
 
-	-- ---------- шапка ----------
 	local top = New("Frame", {Size = UDim2.new(1, 0, 0, HEADER_H), BackgroundColor3 = Theme.bg, BorderSizePixel = 0, Active = true}, win)
 
 	local logo = New("Frame", {Size = UDim2.fromOffset(36, 36), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.accent, BorderSizePixel = 0}, top)
@@ -1977,7 +1974,6 @@ local function BuildUI()
 
 	AttachDrag(top, win)
 
-	-- ---------- тело: боковая панель + страницы ----------
 	body = New("Frame", {Position = UDim2.fromOffset(0, HEADER_H), Size = UDim2.new(1, 0, 1, -(HEADER_H + FOOTER_H)), BackgroundTransparency = 1}, win)
 
 	local side = New("Frame", {Size = UDim2.new(0, SIDE_W, 1, 0), BackgroundTransparency = 1}, body)
@@ -2032,11 +2028,10 @@ local function BuildUI()
 	local historyPage = MakePage("History")
 	local presetsPage = MakePage("Presets")
 
-	-- ---------- подвал ----------
 	local footer = New("Frame", {
 		Position = UDim2.new(0, 0, 1, -FOOTER_H), Size = UDim2.new(1, 0, 0, FOOTER_H - 1), BackgroundTransparency = 1
 	}, win)
-	local footLine = New("Frame", {Size = UDim2.new(1, -28, 0, 1), Position = UDim2.new(0, 14, 0, 0), BackgroundColor3 = Theme.stroke, BorderSizePixel = 0}, footer)
+	local footLine = New("Frame", {Size = UDim2.new(1, -28, 0, 1), Position = UDim2.fromOffset(14, 0), BackgroundColor3 = Theme.stroke, BorderSizePixel = 0}, footer)
 	local footDot = New("Frame", {Size = UDim2.fromOffset(6, 6), Position = UDim2.fromOffset(16, 11), BackgroundColor3 = Theme.accent, BorderSizePixel = 0}, footer)
 	Round(footDot, 3)
 	Lbl(footer, LocalPlayer.Name, 11, {Position = UDim2.fromOffset(28, 4), Size = UDim2.new(0.6, 0, 1, 0)}, true)
@@ -2051,9 +2046,6 @@ local function BuildUI()
 		end
 	end))
 
-	-- ========================================================================
-	-- ГЛАВНАЯ
-	-- ========================================================================
 	local colL = New("Frame", {Size = UDim2.new(0.5, -5, 1, 0), BackgroundTransparency = 1}, homePage)
 	New("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 8)}, colL)
 	local colR = New("Frame", {Position = UDim2.new(0.5, 5, 0, 0), Size = UDim2.new(0.5, -5, 1, 0), BackgroundTransparency = 1}, homePage)
@@ -2172,9 +2164,6 @@ local function BuildUI()
 	local rapVal = InfoRow(sumCard, "RAP покупок", sumOrd())
 	local profitVal = InfoRow(sumCard, "Профит", sumOrd(), true)
 
-	-- ========================================================================
-	-- ФИЛЬТРЫ (с поиском)
-	-- ========================================================================
 	local searchRow = New("Frame", {Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1}, filtersPage)
 	local searchBox = Box(searchRow, "", {
 		Size = UDim2.new(1, 0, 1, 0), PlaceholderText = "Поиск по правилам и предметам...",
@@ -2378,9 +2367,6 @@ local function BuildUI()
 	PopulateFilters(fScroll)
 	RebuildFilterList = function() PopulateFilters(MarketUI.FilterScroll) end
 
-	-- ========================================================================
-	-- МАРКЕТ (поиск каталога + карантин новинок)
-	-- ========================================================================
 	local marketTop = New("Frame", {Size = UDim2.new(1, 0, 0.56, -4), BackgroundTransparency = 1}, marketPage)
 	local marketBottom = New("Frame", {Size = UDim2.new(1, 0, 0.44, -4), Position = UDim2.new(0, 0, 0.56, 4), BackgroundTransparency = 1}, marketPage)
 
@@ -2413,7 +2399,6 @@ local function BuildUI()
 		task.spawn(function() pcall(function() MarketSync:Refresh(true) end) end)
 	end)
 
-	-- ручное добавление предмета в карантин (блок) или в закупку
 	local addBar = New("Frame", {Size = UDim2.new(1, 0, 0, 30), Position = UDim2.fromOffset(0, 34), BackgroundTransparency = 1}, marketTop)
 	local manualNameBox = Box(addBar, "", {
 		Size = UDim2.new(0.62, -4, 1, 0), PlaceholderText = "Имя предмета для ручного добавления...",
@@ -2510,9 +2495,6 @@ local function BuildUI()
 	MarketUI.Pages.Search = marketTop
 	MarketUI.Pages.Quarantine = marketBottom
 
-	-- ========================================================================
-	-- ИСТОРИЯ
-	-- ========================================================================
 	local histHeader = Lbl(historyPage, "", 11, {Size = UDim2.new(1, 0, 0, 18)}, true)
 	local hScroll = New("ScrollingFrame", {
 		Position = UDim2.fromOffset(0, 22), Size = UDim2.new(1, 0, 1, -22), BackgroundTransparency = 1,
@@ -2566,9 +2548,6 @@ local function BuildUI()
 		AddHistoryRow(State.history[i])
 	end
 
-	-- ========================================================================
-	-- ПРЕСЕТЫ + цвет текста + сброс
-	-- ========================================================================
 	local presetNameBox = Box(presetsPage, MarketUI.SelectedPreset or Presets.Data.active or "Default", {
 		Size = UDim2.new(1, 0, 0, 32), PlaceholderText = "Имя пресета"
 	})
@@ -2662,7 +2641,6 @@ local function BuildUI()
 
 	MarketUI.Pages.Presets = presetsPage
 
-	-- ---------- обновление данных ----------
 	RefreshUI = function()
 		pcall(function()
 			if not Alive or not gui.Parent then return end
@@ -3039,6 +3017,18 @@ local function SendWebhook(DisplayName, Quantity, Spent, Rap, Icon)
 	end)
 end
 
+local function ExtractRawClassFromAny(tbl)
+	if type(tbl) ~= "table" then return nil end
+	local c = rawget(tbl, "_Class") or rawget(tbl, "Class") or rawget(tbl, "Category") or rawget(tbl, "class") or rawget(tbl, "category")
+	if type(c) == "table" then
+		c = rawget(c, "Name") or rawget(c, "_id") or rawget(c, "id") or rawget(c, "name")
+	end
+	if type(c) == "string" and c ~= "" then
+		return c
+	end
+	return nil
+end
+
 local function BuildItemFromData(rawCat, id, inner)
 	if not id then return nil end
 	local normCat = NormalizeClass(rawCat)
@@ -3093,33 +3083,40 @@ local function BuildItemFromData(rawCat, id, inner)
 end
 
 local function ResolveItemObj(rawListing)
-	if type(rawListing) ~= "table" then return nil, nil end
+	if type(rawListing) ~= "table" then return nil, nil, nil end
 
 	local item = rawget(rawListing, "Item") or rawget(rawListing, "item")
-	if type(item) == "table" and type(item.GetName) == "function" then
-		return item, rawget(item, "_data") or rawget(rawListing, "ItemData") or rawListing
-	end
-
-	local data = rawget(rawListing, "ItemData")
+	local directData = rawget(rawListing, "ItemData")
 		or rawget(rawListing, "itemData")
-		or (type(item) == "table" and (rawget(item, "_data") or item))
+		or rawget(rawListing, "data")
+		or rawget(rawListing, "Data")
+		or (type(item) == "table" and (rawget(item, "_data") or rawget(item, "data") or item))
 		or rawget(rawListing, "_data")
 		or rawListing
 
-	local inner = (type(data) == "table" and type(rawget(data, "_data")) == "table") and rawget(data, "_data") or data
-	local rawCat = (type(item) == "table" and (rawget(item, "_Class") or rawget(item, "Class") or rawget(item, "Category")))
-		or (type(data) == "table" and (rawget(data, "_Class") or rawget(data, "Class") or rawget(data, "Category")))
-		or (type(inner) == "table" and (rawget(inner, "_Class") or rawget(inner, "Class") or rawget(inner, "Category")))
+	local inner = (type(directData) == "table" and type(rawget(directData, "_data")) == "table") and rawget(directData, "_data")
+		or (type(directData) == "table" and type(rawget(directData, "data")) == "table") and rawget(directData, "data")
+		or directData
+
+	local rawCat = ExtractRawClassFromAny(item)
+		or ExtractRawClassFromAny(rawListing)
+		or ExtractRawClassFromAny(directData)
+		or ExtractRawClassFromAny(inner)
+
+	if type(item) == "table" and type(item.GetName) == "function" then
+		return item, inner, rawCat
+	end
 
 	local id = (type(inner) == "table" and (rawget(inner, "id") or rawget(inner, "_id") or rawget(inner, "Name")))
-		or (type(data) == "table" and (rawget(data, "id") or rawget(data, "_id") or rawget(data, "Name")))
+		or (type(directData) == "table" and (rawget(directData, "id") or rawget(directData, "_id") or rawget(directData, "Name")))
+		or (type(rawListing) == "table" and (rawget(rawListing, "id") or rawget(rawListing, "_id") or rawget(rawListing, "Name")))
 
 	local built = BuildItemFromData(rawCat, id, inner)
 	if built then
-		return built, inner
+		return built, inner, rawCat or ExtractRawClassFromAny(built)
 	end
 
-	return item, inner
+	return item, inner, rawCat
 end
 
 local function RomanTier(tn)
@@ -3371,7 +3368,6 @@ local function IsAttemptedBlocking(key)
 	return true
 end
 
--- Вставь в ProcessListing вместо старого тела функции
 local function DebugSkip(tag, key, info)
 	if not env.SNIPER_DEBUG_SKIPS then
 		env.SNIPER_DEBUG_SKIPS = {}
@@ -3395,11 +3391,14 @@ local function ProcessListing(ownerId, uid, v, key)
 		return
 	end
 
-	local itemObj, resolvedData = ResolveItemObj(v)
-	local data = resolvedData or rawget(v, "ItemData") or (type(itemObj) == "table" and rawget(itemObj, "_data")) or {}
-	local rawClass = (type(itemObj) == "table" and (rawget(itemObj, "_Class") or rawget(itemObj, "Class") or rawget(itemObj, "Category")))
-		or (type(data) == "table" and (rawget(data, "_Class") or rawget(data, "Category") or rawget(data, "Class")))
+	local itemObj, resolvedData, resolvedCat = ResolveItemObj(v)
+	local data = resolvedData or rawget(v, "ItemData") or rawget(v, "data") or (type(itemObj) == "table" and rawget(itemObj, "_data")) or {}
+	local rawClass = resolvedCat
+		or ExtractRawClassFromAny(itemObj)
+		or ExtractRawClassFromAny(v)
+		or ExtractRawClassFromAny(data)
 	local cls = NormalizeClass(rawClass)
+
 	if not cls then
 		DebugSkip("NO_CLASS", key, "rawClass=" .. tostring(rawClass) .. " dataKeys=" .. table.concat((function()
 			local t = {}
@@ -3507,6 +3506,7 @@ local function ProcessListing(ownerId, uid, v, key)
 		pcall(RefreshUI)
 	end
 end
+
 ScanBooths = function()
 	if Busy or not Alive or Teleporting then return end
 	Busy = true
