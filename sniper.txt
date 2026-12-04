@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.27 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v4.28 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.27 Lite"
+local SCRIPT_VERSION = "v4.28 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -1154,7 +1154,6 @@ function MarketSync:NormalizeName(value)
 	s = s:gsub("%f[%w](xi|x|ix|viii|vii|vi|iv|v|iii|ii|i)%f[%W]", function(r)
 		return tostring(RomanToNum[r] or r)
 	end)
-	s = s:gsub("%s+enchant%s*$", ""):gsub("^%s*enchant%s+", "")
 	s = s:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
 	return s
 end
@@ -1164,13 +1163,13 @@ function MarketSync:NormalizeCategory(raw)
 	if s == "" then return "Misc" end
 	if s == "huge" or s == "titanic" or s == "gargantuan" or s == "pet" or s == "pets" then return "Pet" end
 	if s:find("potion") or s:find("cocktail") then return "Potion" end
-	if s:find("enchant") or s:find("book") or s:find("chest breaker") then return "Enchant" end
+	if s:find("%f[%a]enchant") or s:find("%f[%a]book") or s:find("chest breaker") then return "Enchant" end
 	if s:find("booth") then return "Booth" end
-	if s:find("hoverboard") or s:find("board") then return "Hoverboard" end
+	if s:find("hoverboard") or s:find("%f[%a]board%f[%A]") then return "Hoverboard" end
 	if s:find("ultimate") then return "Ultimate" end
-	if s:find("egg") and not s:find("gift") and not s:find("loot") then return "Egg" end
+	if s:find("%f[%a]egg%f[%A]") and not s:find("gift") and not s:find("loot") then return "Egg" end
 	if s:find("loot") or s:find("gift") or s:find("present") then return "Lootbox" end
-	if s:find("misc") or s:find("consumable") or s:find("key") or s:find("boost") or s:find("ticket") or s:find("charm") or s:find("fruit") then return "Misc" end
+	if s:find("misc") or s:find("consumable") or s:find("%f[%a]key") or s:find("boost") or s:find("ticket") or s:find("charm") or s:find("fruit") then return "Misc" end
 	return NormalizeClass(raw) or "Misc"
 end
 
@@ -1179,6 +1178,12 @@ local function DetectListingCategory(rawClass, name, itemId, data, itemObj)
 	local idStr = type(data) == "table" and (rawget(data, "id") or rawget(data, "Name") or "") or ""
 	local checkStr = (tostring(name or "") .. " " .. tostring(itemId or "") .. " " .. tostring(idStr)):lower()
 
+	if norm == "Enchant" or checkStr:find("%f[%a]enchant") or checkStr:find("chest breaker") or checkStr:find("mimic") or checkStr:find("boss chest")
+		or checkStr:find("super lightning") or checkStr:find("tap power") or checkStr:find("magnet")
+		or checkStr:find("strong pet") or checkStr:find("huge hunter")
+		or checkStr:find("diamond gift hunter") or checkStr:find("secret hunter") or checkStr:find("fortune") then
+		return "Enchant"
+	end
 	if checkStr:find("potion") or checkStr:find("cocktail") or checkStr:find("lucky egg") or checkStr:find("xp") then
 		return "Potion"
 	end
@@ -1190,12 +1195,6 @@ local function DetectListingCategory(rawClass, name, itemId, data, itemObj)
 	end
 	if checkStr:find("ultimate") then
 		return "Ultimate"
-	end
-	if norm == "Enchant" or checkStr:find("enchant") or checkStr:find("chest breaker") or checkStr:find("mimic") or checkStr:find("boss chest")
-		or checkStr:find("super lightning") or checkStr:find("tap power") or checkStr:find("magnet")
-		or checkStr:find("strong pet") or checkStr:find("lucky block") or checkStr:find("huge hunter")
-		or checkStr:find("diamond gift hunter") or checkStr:find("secret hunter") or checkStr:find("fortune") then
-		return "Enchant"
 	end
 	if checkStr:find("gift") or checkStr:find("present") or checkStr:find("lootbox") or checkStr:find("hype egg") then
 		return "Lootbox"
@@ -2346,12 +2345,113 @@ local function BuildUI()
 	Lbl(capStrip, "", 9, {Size = UDim2.fromOffset(20, 16), LayoutOrder = 4}, true)
 
 	local fScroll = New("ScrollingFrame", {
-		Position = UDim2.fromOffset(0, 54), Size = UDim2.new(1, 0, 1, -54), BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(0, 54), Size = UDim2.new(1, 0, 1, -86), BackgroundTransparency = 1,
 		BorderSizePixel = 0, ScrollBarThickness = 5, ScrollBarImageColor3 = Theme.accent,
 		CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y
 	}, filtersPage)
 	New("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 6)}, fScroll)
 	MarketUI.FilterScroll = fScroll
+
+	-- Нижняя панель управления закупом и индикатор статуса
+	local buyBar = New("Frame", {
+		Size = UDim2.new(1, -4, 0, 26),
+		Position = UDim2.new(0, 0, 1, -26),
+		BackgroundColor3 = Theme.card2,
+		BorderSizePixel = 0
+	}, filtersPage)
+	Round(buyBar, 7)
+
+	local buyStatusLbl = Lbl(buyBar, "", 12, {
+		Position = UDim2.fromOffset(10, 0),
+		Size = UDim2.new(1, -84, 1, 0),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd
+	}, true)
+
+	local buyToggleBtn = Btn(buyBar, "", {
+		Size = UDim2.fromOffset(66, 20),
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -4, 0.5, 0),
+		TextSize = 11
+	}, nil)
+
+	local function IsBuyActive()
+		if type(RT) == "table" and RT.buyPaused ~= nil then
+			return not RT.buyPaused
+		end
+		if BuyPaused ~= nil then
+			return not BuyPaused
+		end
+		return true
+	end
+
+	local function SetBuyActive(active)
+		local paused = not active
+		if type(RT) == "table" then
+			RT.buyPaused = paused
+		end
+		BuyPaused = paused
+		if active then
+			buyStatusLbl.Text = "● активен закуп"
+			buyStatusLbl.TextColor3 = Color3.fromRGB(85, 220, 130)
+			buyToggleBtn.Text = "Стоп"
+			buyToggleBtn.BackgroundColor3 = Color3.fromRGB(145, 42, 48)
+		else
+			buyStatusLbl.Text = "■ Закуп на стопе"
+			buyStatusLbl.TextColor3 = Color3.fromRGB(245, 175, 65)
+			buyToggleBtn.Text = "старт"
+			buyToggleBtn.BackgroundColor3 = Color3.fromRGB(45, 135, 78)
+		end
+	end
+
+	local function BindSafeClick(guiBtn, fn)
+		local lastClock = -10
+		Track(guiBtn.Activated:Connect(function()
+			local now = os.clock()
+			if now - lastClock < 0.08 then return end
+			lastClock = now
+			fn()
+		end))
+	end
+
+	SetBuyActive(IsBuyActive())
+	BindSafeClick(buyToggleBtn, function()
+		SetBuyActive(not IsBuyActive())
+	end)
+
+	local function GetRuleRapValue(cat, rule)
+		local itemName = tostring(rule[1] or "")
+		if itemName == "" then return nil end
+		local norm = MarketSync:NormalizeName(itemName)
+		if MarketSync and type(MarketSync.ByName) == "table" then
+			local entry = MarketSync.ByName[norm] or MarketSync.ByName[itemName:lower()]
+			if type(entry) == "table" and tonumber(entry.rap) and tonumber(entry.rap) > 0 then
+				return tonumber(entry.rap)
+			end
+		end
+		if type(RAPCmds) == "table" and type(RAPCmds.Get) == "function" then
+			local ok, res = pcall(function()
+				return RAPCmds.Get({
+					Class = {Name = cat},
+					GetId = function() return itemName end,
+					_data = {id = itemName}
+				})
+			end)
+			if ok and type(res) == "number" and res > 0 then
+				return res
+			end
+		end
+		return nil
+	end
+
+	local function CalcMaxPriceText(cat, rule, pctNum)
+		if type(pctNum) ~= "number" or pctNum <= 0 or pctNum >= 100 then return nil end
+		local rap = GetRuleRapValue(cat, rule)
+		if not rap or rap <= 0 then return nil end
+		local target = math.floor(rap * (1 - pctNum / 100))
+		if target <= 0 then return nil end
+		return Suffix(target)
+	end
 
 	local collapsedCat = {}
 
@@ -2395,23 +2495,36 @@ local function BuildUI()
 				Size = UDim2.new(1, -4, 0, 32), BackgroundColor3 = Theme.card2, BorderSizePixel = 0, LayoutOrder = nextOrd()
 			}, scroll)
 			Round(catBlock, 8)
-			Lbl(catBlock, cat .. "  ·  " .. #catRules .. " правил", 13, {Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -205, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd})
+			Lbl(catBlock, cat .. "  ·  " .. #catRules .. " правил", 13, {
+				Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -326, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd
+			})
+
+			local bulkPctBox = Box(catBlock, "", {
+				Size = UDim2.fromOffset(44, 22), AnchorPoint = Vector2.new(1, 0.5),
+				Position = UDim2.new(1, -246, 0.5, 0), TextSize = 11,
+				PlaceholderText = "%RAP", PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Center
+			})
+			local bulkMaxBox = Box(catBlock, "", {
+				Size = UDim2.fromOffset(52, 22), AnchorPoint = Vector2.new(1, 0.5),
+				Position = UDim2.new(1, -190, 0.5, 0), TextSize = 11,
+				PlaceholderText = "МАКС", PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Center
+			})
 
 			local foldBtn = Btn(catBlock, "v", {
 				Size = UDim2.fromOffset(22, 22), AnchorPoint = Vector2.new(1, 0.5),
-				Position = UDim2.new(1, -154, 0.5, 0), TextSize = 12, BackgroundColor3 = Theme.card
+				Position = UDim2.new(1, -162, 0.5, 0), TextSize = 12, BackgroundColor3 = Theme.card
 			}, nil)
 
 			local onlyBtn = Btn(catBlock, RT.onlyCustomCat[cat] and "Только свои" or "Все в кат.", {
-				Size = UDim2.fromOffset(92, 22), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -54, 0.5, 0),
+				Size = UDim2.fromOffset(92, 22), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -66, 0.5, 0),
 				TextSize = 10, BackgroundColor3 = RT.onlyCustomCat[cat] and Theme.blue or Theme.card
 			}, nil)
-			Track(onlyBtn.MouseButton1Click:Connect(function()
+			BindSafeClick(onlyBtn, function()
 				RT.onlyCustomCat[cat] = (not RT.onlyCustomCat[cat]) or nil
 				onlyBtn.Text = RT.onlyCustomCat[cat] and "Только свои" or "Все в кат."
 				onlyBtn.BackgroundColor3 = RT.onlyCustomCat[cat] and Theme.blue or Theme.card
 				CommitFilters(false)
-			end))
+			end)
 
 			local catToggle = MakeToggle(catBlock,
 				function() return not RT.disabledCat[cat] end,
@@ -2423,6 +2536,65 @@ local function BuildUI()
 			catToggle.Position = UDim2.new(1, -10, 0.5, 0)
 
 			local catRuleRows = {}
+
+			local function ApplyBulkPctToCategory()
+				local raw = tostring(bulkPctBox.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+				if raw == "" then
+					for _, rule in ipairs(catRules) do
+						rule.PercentOffRap = nil
+						local uiRow = MarketUI.RuleRows[cat .. "#" .. tostring(rule[1])]
+						if uiRow and uiRow.pctBox then uiRow.pctBox.Text = "" end
+					end
+					CommitFilters(false)
+					return
+				end
+				local n, ok = ParsePct(raw)
+				if ok and n ~= nil then
+					local fmt = FormatPct(n)
+					bulkPctBox.Text = fmt
+					for _, rule in ipairs(catRules) do
+						rule.PercentOffRap = fmt
+						local uiRow = MarketUI.RuleRows[cat .. "#" .. tostring(rule[1])]
+						if uiRow and uiRow.pctBox then uiRow.pctBox.Text = fmt end
+						local autoMax = CalcMaxPriceText(cat, rule, n)
+						if autoMax then
+							rule.MaxPrice = autoMax
+							if uiRow and uiRow.maxBox then uiRow.maxBox.Text = autoMax end
+						end
+					end
+					CommitFilters(false)
+				else
+					bulkPctBox.Text = ""
+				end
+			end
+
+			local function ApplyBulkMaxToCategory()
+				local raw = tostring(bulkMaxBox.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+				if raw == "" then
+					for _, rule in ipairs(catRules) do
+						rule.MaxPrice = nil
+						local uiRow = MarketUI.RuleRows[cat .. "#" .. tostring(rule[1])]
+						if uiRow and uiRow.maxBox then uiRow.maxBox.Text = "" end
+					end
+					CommitFilters(false)
+					return
+				end
+				local val, clean = ParseMaxPrice(raw)
+				if val then
+					bulkMaxBox.Text = clean
+					for _, rule in ipairs(catRules) do
+						rule.MaxPrice = clean
+						local uiRow = MarketUI.RuleRows[cat .. "#" .. tostring(rule[1])]
+						if uiRow and uiRow.maxBox then uiRow.maxBox.Text = clean end
+					end
+					CommitFilters(false)
+				else
+					bulkMaxBox.Text = ""
+				end
+			end
+
+			Track(bulkPctBox.FocusLost:Connect(ApplyBulkPctToCategory))
+			Track(bulkMaxBox.FocusLost:Connect(ApplyBulkMaxToCategory))
 
 			local function UpdateCategoryFold()
 				local isCollapsed = collapsedCat[cat] == true
@@ -2436,10 +2608,10 @@ local function BuildUI()
 				ApplyFilterSearch()
 			end
 
-			Track(foldBtn.MouseButton1Click:Connect(function()
+			BindSafeClick(foldBtn, function()
 				collapsedCat[cat] = (not collapsedCat[cat]) or nil
 				UpdateCategoryFold()
-			end))
+			end)
 
 			MarketUI.FilterIndex[cat] = {header = catBlock, rules = catRuleRows, fold = UpdateCategoryFold}
 
@@ -2481,6 +2653,13 @@ local function BuildUI()
 					if ok then
 						rule.PercentOffRap = (n == nil) and nil or FormatPct(n)
 						pctBox.Text = rule.PercentOffRap or ""
+						if n ~= nil then
+							local autoMax = CalcMaxPriceText(cat, rule, n)
+							if autoMax then
+								rule.MaxPrice = autoMax
+								mpBox.Text = autoMax
+							end
+						end
 						CommitFilters(false)
 					else
 						pctBox.Text = tostring(rule.PercentOffRap or "")
@@ -2537,21 +2716,24 @@ local function BuildUI()
 						Size = UDim2.fromOffset(40, 20), TextSize = 11, TextXAlignment = Enum.TextXAlignment.Center,
 						PlaceholderText = "0=∞", LayoutOrder = 1
 					})
-					Btn(iStrip, "✓", {Size = UDim2.fromOffset(24, 20), TextSize = 11, LayoutOrder = 2, BackgroundColor3 = Theme.accent}, function()
+					local okLimBtn = Btn(iStrip, "✓", {Size = UDim2.fromOffset(24, 20), TextSize = 11, LayoutOrder = 2, BackgroundColor3 = Theme.accent}, nil)
+					BindSafeClick(okLimBtn, function()
 						local n = tonumber((limBox.Text:gsub("%D", ""))) or 0
 						SetItemLimit(itemName, n)
 						limBox.Text = tostring(n)
 						ClearTable(Attempted)
 						Dirty, DirtyAt = true, os.clock()
 					end)
-					Btn(iStrip, "⟲", {Size = UDim2.fromOffset(24, 20), TextSize = 11, LayoutOrder = 3, BackgroundColor3 = Theme.blue}, function()
+					local rstLimBtn = Btn(iStrip, "⟲", {Size = UDim2.fromOffset(24, 20), TextSize = 11, LayoutOrder = 3, BackgroundColor3 = Theme.blue}, nil)
+					BindSafeClick(rstLimBtn, function()
 						ResetItemLimit(itemName)
 						local _, b2 = GetItemLimit(itemName)
 						iLbl.Text = tostring(itemName) .. "  [куп. " .. b2 .. "]"
 						ClearTable(Attempted)
 						Dirty, DirtyAt = true, os.clock()
 					end)
-					Btn(iStrip, "Убрать", {Size = UDim2.fromOffset(56, 20), TextSize = 11, BackgroundColor3 = Color3.fromRGB(110, 38, 44), LayoutOrder = 4}, function()
+					local remBtn = Btn(iStrip, "Убрать", {Size = UDim2.fromOffset(56, 20), TextSize = 11, BackgroundColor3 = Color3.fromRGB(110, 38, 44), LayoutOrder = 4}, nil)
+					BindSafeClick(remBtn, function()
 						RemoveTargetItem(itemName, cat, CollapseRuleItems)
 					end)
 					MakeToggle(iStrip,
@@ -2575,7 +2757,8 @@ local function BuildUI()
 
 				expBtn = Btn(rRow, ">", {
 					Size = UDim2.fromOffset(18, 20), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -4, 0.5, 0), TextSize = 13
-				}, function()
+				}, nil)
+				BindSafeClick(expBtn, function()
 					isOpen = not isOpen
 					itemsHolder.Visible = isOpen
 					expBtn.Text = isOpen and "v" or ">"
@@ -3211,6 +3394,10 @@ DiamondCount = (okInitGems and type(initGems) == "number") and initGems or 0
 slog("Баланс гемов:", DiamondCount)
 SetStatus("Снайпер активен")
 
+local function IsBuyPaused()
+	return (type(RT) == "table" and RT.buyPaused == true) or (BuyPaused == true)
+end
+
 local function SendWebhook(DisplayName, Quantity, Spent, Rap, Icon)
 	if type(HttpRequest) ~= "function" or type(Webhook) ~= "string" or Webhook == "" or Webhook == "Webhook Here" then return end
 	local SpentInfo = Quantity > 1 and string.format("**Spent** `%s ( %s Each )`", Suffix(Spent * Quantity), Suffix(Spent)) or string.format("**Spent** `%s`", Suffix(Spent))
@@ -3429,23 +3616,28 @@ local function CheckVariants(rule, itemObj)
 	return true
 end
 
+local function IsExactItemMatch(ruleEntryName, listingName, listingAltName)
+	local a = MarketSync:NormalizeName(ruleEntryName)
+	if a == "" then return false end
+	local b = MarketSync:NormalizeName(listingName)
+	local c = MarketSync:NormalizeName(listingAltName)
+	return (ruleEntryName == listingName)
+		or (listingAltName and ruleEntryName == listingAltName)
+		or (b ~= "" and a == b)
+		or (c ~= "" and a == c)
+end
+
 local function ConfigHelper(entries, name, itemObj, cls, altName, data, catName)
 	if type(entries) ~= "table" then return nil end
 	local activeCat = catName or cls
 	local onlyCustom = RT.onlyCustomCat[activeCat] == true
-	local normName = MarketSync:NormalizeName(name)
-	local normAlt = MarketSync:NormalizeName(altName)
 
 	for _, rule in ipairs(entries) do
 		if IsRuleActiveInCategory(activeCat, rule) and CheckVariants(rule, itemObj) then
 			local dis = RT.disabledItem[rule]
 			for _, entry in ipairs(rule) do
 				if not (dis and dis[entry]) then
-					local normEntry = MarketSync:NormalizeName(entry)
-					if entry == name
-						or (altName and entry == altName)
-						or (normName ~= "" and normEntry == normName)
-						or (normAlt ~= "" and normEntry == normAlt) then
+					if IsExactItemMatch(entry, name, altName) then
 						return rule
 					end
 					if not onlyCustom then
@@ -3636,6 +3828,8 @@ local function FindMatchingRule(cls, name, itemId, itemObj, data)
 end
 
 local function ProcessListing(ownerId, uid, v, key)
+	if IsBuyPaused() then return end
+
 	local ItemPrice = rawget(v, "DiamondCost")
 	if type(ItemPrice) ~= "number" or ItemPrice <= 0 then return end
 	if ItemPrice > DiamondCount then
@@ -3698,8 +3892,10 @@ local function ProcessListing(ownerId, uid, v, key)
 		if (rap - ItemPrice) * qty < minProfitReq then return end
 	end
 
+	if IsBuyPaused() then return end
 	TeleportToBooth(ownerId)
 	task.wait(0.08)
+	if IsBuyPaused() then return end
 
 	local icon = (type(itemObj) == "table" and type(itemObj.GetIcon) == "function" and select(2, pcall(function() return itemObj:GetIcon() end))) or ""
 	Attempted[key] = {ts = os.clock(), ok = false}
@@ -3721,6 +3917,10 @@ ScanBooths = function()
 	BusySince = os.clock()
 	ClearTable(Seen)
 	pcall(function()
+		if IsBuyPaused() then
+			SetStatus("Закуп на стопе")
+			return
+		end
 		local booths = CollectBooths()
 		if #booths == 0 then
 			SetStatus("Лавки не найдены (ожидание/хоп)")
@@ -3728,13 +3928,13 @@ ScanBooths = function()
 			SetStatus("Сканирую лавок: " .. tostring(#booths))
 		end
 		for _, b in ipairs(booths) do
-			if not Alive or Teleporting then break end
+			if not Alive or Teleporting or IsBuyPaused() then break end
 			local ownerId = OwnerOf(b)
 			if ownerId and LocalPlayer and ownerId ~= LocalPlayer.UserId then
 				local listings = rawget(b, "Listings")
 				if type(listings) == "table" then
 					for uid, v in next, listings do
-						if not Alive or Teleporting then break end
+						if not Alive or Teleporting or IsBuyPaused() then break end
 						local key = tostring(ownerId) .. ":" .. tostring(uid)
 						if not Seen[key] and not IsAttemptedBlocking(key) and type(v) == "table" then
 							Seen[key] = true
