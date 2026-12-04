@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.10 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v4.11 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.10 Lite"
+local SCRIPT_VERSION = "v4.11 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -238,8 +238,11 @@ local Config = {
 		{"Customer Rarity Boost", "Customer Rarity Boost II", "Box Drops Boost", "Box Drops Boost II", "Booth Slot Voucher", MaxPrice = "2m", PercentOffRap = "99%"},
 		{"The Cocktail", MaxPrice = "155k", PercentOffRap = "20%"},
 		{"The Cocktail II", MaxPrice = "15m", PercentOffRap = "20%"},
-		{"XP Potion", "XP Potion II", "XP Potion III", "XP Potion IV", MaxPrice = "5m", PercentOffRap = "0%"},
-		{"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", MaxPrice = "5m", PercentOffRap = "0%"}
+		{
+			"XP Potion", "XP Potion II", "XP Potion III", "XP Potion IV", "XP Potion V", "XP Potion VI", "XP Potion VII", "XP Potion VIII", "XP Potion IX", "XP Potion X",
+			"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Egg Potion VIII", "Lucky Egg Potion IX", "Lucky Egg Potion X",
+			MaxPrice = "10m"
+		}
 	}
 }
 
@@ -3012,6 +3015,31 @@ local function RomanTier(tn)
 	return map[tn] or (" " .. tostring(tn))
 end
 
+local function BuildItemDisplayName(itemObj, data)
+	if type(itemObj) == "table" and type(itemObj.GetName) == "function" then
+		local okN, nVal = pcall(function() return itemObj:GetName() end)
+		if okN and type(nVal) == "string" and nVal ~= "" then
+			local tn = type(data) == "table" and (rawget(data, "tn") or rawget(data, "Tier") or rawget(data, "tier")) or nil
+			if tn and tonumber(tn) and tonumber(tn) > 1 and not nVal:match("%s+[IVX]+$") and not nVal:match("%s+%d+$") then
+				return nVal .. RomanTier(tn)
+			end
+			return nVal
+		end
+	end
+	if type(data) == "table" then
+		local baseId = rawget(data, "id") or rawget(data, "Name")
+		if baseId then
+			local strId = tostring(baseId)
+			local tn = rawget(data, "tn") or rawget(data, "Tier") or rawget(data, "tier")
+			if tn and tonumber(tn) and tonumber(tn) > 1 and not strId:match("%s+[IVX]+$") and not strId:match("%s+%d+$") then
+				return strId .. RomanTier(tn)
+			end
+			return strId
+		end
+	end
+	return nil
+end
+
 local function ResolveItemObj(rawListing)
 	local item = type(rawListing) == "table" and (rawget(rawListing, "Item") or rawget(rawListing, "item")) or nil
 	local data = type(rawListing) == "table" and (rawget(rawListing, "ItemData") or rawget(rawListing, "itemData") or rawget(rawListing, "_data") or (type(item) == "table" and rawget(item, "_data")) or rawListing) or nil
@@ -3147,20 +3175,21 @@ local function CheckVariants(rule, itemObj)
 	return true
 end
 
-local function ConfigHelper(entries, name, itemObj)
+local function ConfigHelper(entries, name, itemObj, cls)
 	if type(entries) ~= "table" then return nil end
 	local normName = MarketSync:NormalizeName(name)
-	local normNoPotion = normName:gsub("%s+potions?$", ""):gsub("%s+enchants?$", ""):gsub("%s+books?$", "")
+	local normNoSuffix = normName:gsub("%s+potions?$", ""):gsub("%s+enchants?$", ""):gsub("%s+books?$", "")
 	for _, rule in ipairs(entries) do
 		if not RT.disabledRule[rule] and CheckVariants(rule, itemObj) then
 			local dis = RT.disabledItem[rule]
 			for _, entry in ipairs(rule) do
 				if not (dis and dis[entry]) then
 					local normEntry = MarketSync:NormalizeName(entry)
-					local normEntryNoPotion = normEntry:gsub("%s+potions?$", ""):gsub("%s+enchants?$", ""):gsub("%s+books?$", "")
+					local normEntryNoSuffix = normEntry:gsub("%s+potions?$", ""):gsub("%s+enchants?$", ""):gsub("%s+books?$", "")
 					if entry == name
-						or (normName ~= "" and (normEntry == normName or normEntryNoPotion == normNoPotion))
-						or entry == "All" then
+						or (normName ~= "" and (normEntry == normName or normEntryNoSuffix == normNoSuffix))
+						or entry == "All"
+						or (entry == "All Potions" and cls == "Potion") then
 						return rule
 					elseif entry == "All Huges" and itemObj and itemObj.IsHuge and itemObj:IsHuge() then return rule
 					elseif entry == "All Titanics" and itemObj and itemObj.IsTitanic and itemObj:IsTitanic() then return rule
@@ -3319,29 +3348,13 @@ local function ProcessListing(ownerId, uid, v, key)
 	local data = resolvedData or rawget(v, "ItemData") or (type(itemObj) == "table" and rawget(itemObj, "_data")) or {}
 	local rawClass = (type(itemObj) == "table" and itemObj.Class) or (type(data) == "table" and (rawget(data, "Category") or rawget(data, "Class")))
 	local cls = NormalizeClass(rawClass)
+	local resolvedName = BuildItemDisplayName(itemObj, data)
 
-	local resolvedName = nil
-	if type(itemObj) == "table" and type(itemObj.GetName) == "function" then
-		local okN, nVal = pcall(function() return itemObj:GetName() end)
-		if okN and type(nVal) == "string" and nVal ~= "" then
-			resolvedName = nVal
-		end
-	end
-	if not resolvedName and type(data) == "table" then
-		local baseId = rawget(data, "id") or rawget(data, "Name")
-		if baseId then
-			resolvedName = tostring(baseId) .. RomanTier(rawget(data, "tn"))
-		end
-	end
-
-	if not cls or cls == "Misc" then
-		local checkStr = (tostring(resolvedName or "") .. " " .. tostring(type(data) == "table" and (rawget(data, "id") or "") or "")):lower()
-		if checkStr:find("potion") or checkStr:find("cocktail") or checkStr:find("lucky") or checkStr:find("xp") or checkStr:find("coins") or checkStr:find("speed") or checkStr:find("treasure") then
-			if Config["Potion"] and ConfigHelper(Config["Potion"], resolvedName or "", itemObj) then
-				cls = "Potion"
-			end
-		end
-		if (not cls or cls == "Misc") and Config["Enchant"] and ConfigHelper(Config["Enchant"], resolvedName or "", itemObj) then
+	local checkStr = (tostring(resolvedName or "") .. " " .. tostring(type(data) == "table" and (rawget(data, "id") or rawget(data, "Name") or "") or "")):lower()
+	if checkStr:find("potion") or checkStr:find("cocktail") or checkStr:find("lucky egg") or checkStr:find("xp") then
+		cls = "Potion"
+	elseif not cls or cls == "Misc" then
+		if Config["Enchant"] and ConfigHelper(Config["Enchant"], resolvedName or "", itemObj, "Enchant") then
 			cls = "Enchant"
 		end
 		if not cls then cls = "Misc" end
@@ -3360,7 +3373,7 @@ local function ProcessListing(ownerId, uid, v, key)
 	local iconForBlock = (type(data) == "table" and (rawget(data, "thumbnail") or rawget(data, "icon"))) or ""
 	if Quarantine.CheckListing and Quarantine:CheckListing(name, itemId, cls, iconForBlock) then return end
 
-	local rule = ConfigHelper(Config[cls], name, itemObj)
+	local rule = ConfigHelper(Config[cls], name, itemObj, cls)
 	if not rule then return end
 
 	local rap = GetItemRap(itemObj, cls, itemId, data, name)
