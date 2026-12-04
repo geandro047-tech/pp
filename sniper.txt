@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v2 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v2.1 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v2 Lite"
+local SCRIPT_VERSION = "v2.1 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -606,6 +606,16 @@ local function ApplyTextColor(col)
 	end
 end
 
+local function CleanupRegisteredTexts()
+	for i = #RegisteredTexts, 1, -1 do
+		local entry = RegisteredTexts[i]
+		local obj = entry and entry.obj
+		if not obj or not obj.Parent then
+			table.remove(RegisteredTexts, i)
+		end
+	end
+end
+
 local function StyleText(obj, lockedColor)
 	if not obj then return obj end
 	pcall(function()
@@ -679,7 +689,11 @@ local function RecalcCategoryMax()
 			for _, entry in ipairs(entries) do
 				if IsRuleActiveInCategory(cat, entry) then
 					local val = ParseMaxPrice(entry.MaxPrice)
-					if val and val > best then best = val end
+					if val and val > best then
+						best = val
+					elseif (entry.MaxPrice == nil or tostring(entry.MaxPrice) == "") and (entry.PercentOffRap or entry.MinProfit) then
+						best = math.huge
+					end
 				end
 			end
 		end
@@ -1320,7 +1334,6 @@ function Quarantine:Load()
 		self.Entries = raw.entries
 		self.Unblocked = type(raw.unblocked) == "table" and raw.unblocked or {}
 	end
-	-- Достаём все карточки и паки из локальной блокировки в категорию Cards
 	local cleaned = false
 	for k, entry in pairs(self.Entries) do
 		if type(entry) == "table" and IsCardOrPackItem(entry.name or k, entry.category, nil) then
@@ -2493,6 +2506,7 @@ local function BuildUI()
 		for _, child in ipairs(scroll:GetChildren()) do
 			if not child:IsA("UIListLayout") then child:Destroy() end
 		end
+		CleanupRegisteredTexts()
 		MarketUI.RenderedRules = {}
 		MarketUI.RuleRows = {}
 		MarketUI.RuleCollapsers = {}
@@ -2554,7 +2568,7 @@ local function BuildUI()
 				if raw == "" then
 					for _, rule in ipairs(catRules) do
 						rule.PercentOffRap = nil
-						local uiRow = MarketUI.RuleRows[cat .. "#" .. tostring(rule[1])]
+						local uiRow = MarketUI.RuleRows[rule]
 						if uiRow and uiRow.pctBox then uiRow.pctBox.Text = "" end
 					end
 					CommitFilters(false)
@@ -2566,7 +2580,7 @@ local function BuildUI()
 					bulkPctBox.Text = fmt
 					for _, rule in ipairs(catRules) do
 						rule.PercentOffRap = fmt
-						local uiRow = MarketUI.RuleRows[cat .. "#" .. tostring(rule[1])]
+						local uiRow = MarketUI.RuleRows[rule]
 						if uiRow and uiRow.pctBox then uiRow.pctBox.Text = fmt end
 					end
 					CommitFilters(false)
@@ -2580,7 +2594,7 @@ local function BuildUI()
 				if raw == "" then
 					for _, rule in ipairs(catRules) do
 						rule.MaxPrice = nil
-						local uiRow = MarketUI.RuleRows[cat .. "#" .. tostring(rule[1])]
+						local uiRow = MarketUI.RuleRows[rule]
 						if uiRow and uiRow.maxBox then uiRow.maxBox.Text = "" end
 					end
 					CommitFilters(false)
@@ -2591,7 +2605,7 @@ local function BuildUI()
 					bulkMaxBox.Text = clean
 					for _, rule in ipairs(catRules) do
 						rule.MaxPrice = clean
-						local uiRow = MarketUI.RuleRows[cat .. "#" .. tostring(rule[1])]
+						local uiRow = MarketUI.RuleRows[rule]
 						if uiRow and uiRow.maxBox then uiRow.maxBox.Text = clean end
 					end
 					CommitFilters(false)
@@ -2644,7 +2658,14 @@ local function BuildUI()
 				local strip = ControlStrip(rRow, 194, 24)
 				local mpBox = Box(strip, tostring(rule.MaxPrice or ""), {Size = UDim2.fromOffset(56, 24), LayoutOrder = 1, TextXAlignment = Enum.TextXAlignment.Center})
 				Track(mpBox.FocusLost:Connect(function()
-					local val, clean = ParseMaxPrice(mpBox.Text)
+					local rawMp = tostring(mpBox.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+					if rawMp == "" then
+						rule.MaxPrice = nil
+						mpBox.Text = ""
+						CommitFilters(false)
+						return
+					end
+					local val, clean = ParseMaxPrice(rawMp)
 					if val then
 						rule.MaxPrice = clean
 						mpBox.Text = clean
@@ -2681,7 +2702,7 @@ local function BuildUI()
 					end
 				end))
 
-				MarketUI.RuleRows[rKey] = {maxBox = mpBox, pctBox = pctBox, minProfitBox = mprofBox}
+				MarketUI.RuleRows[rule] = {maxBox = mpBox, pctBox = pctBox, minProfitBox = mprofBox}
 
 				local itemsHolder = New("Frame", {
 					Size = UDim2.new(1, -16, 0, #rule * 28), Position = UDim2.fromOffset(16, 0),
@@ -2937,6 +2958,7 @@ local function BuildUI()
 		pcall(function()
 			for _, r in ipairs(histRows) do r:Destroy() end
 			histRows, histSeq = {}, 0
+			CleanupRegisteredTexts()
 		end)
 	end
 	AddHistoryRow = function(e)
@@ -3115,6 +3137,7 @@ function MarketUI:ClearRows(container)
 	for _, child in ipairs(container:GetChildren()) do
 		if child:IsA("GuiObject") then child:Destroy() end
 	end
+	CleanupRegisteredTexts()
 end
 
 function MarketUI:MakeLabel(parent, text, y, height)
@@ -3661,7 +3684,7 @@ local function ConfigHelper(entries, name, itemObj, cls, altName, data, catName)
 							return rule
 						elseif entry == "All Huges" and IsHugePet(itemObj, data, name, altName) then return rule
 						elseif entry == "All Titanics" and IsTitanicPet(itemObj, data, name, altName) then return rule
-						elseif entry == "All Gargantuans" and IsGargantuanPet(itemObj, data, name, altName) then return rule
+						elseif entry == "All Gargantuans" and IsGargantuanPet(itemObj, data, name, itemId) then return rule
 						elseif entry == "All Exclusives" then
 							local okRar, rar = pcall(function()
 								return itemObj and itemObj.GetRarity and itemObj:GetRarity()
@@ -3689,9 +3712,14 @@ local function ConfigHelper(entries, name, itemObj, cls, altName, data, catName)
 end
 
 local function MaxPrice(rule, cost)
-	local Number, Suf = tostring(rule.MaxPrice or ""):match("^(%d+%.?%d*)([kmbtKMBT]?)$")
+	local rawMp = tostring(rule.MaxPrice or ""):gsub("%s", "")
+	if rawMp == "" then
+		return (rule.PercentOffRap ~= nil and tostring(rule.PercentOffRap) ~= "")
+			or (rule.MinProfit ~= nil and tostring(rule.MinProfit) ~= "")
+	end
+	local Number, Suf = rawMp:lower():match("^(%d+%.?%d*)([kmbt]?)$")
 	if not Number then return false end
-	if cost > (tonumber(Number) * (Suffixes[Suf and Suf:lower() or ""] or 1)) then return false end
+	if cost > (tonumber(Number) * (Suffixes[Suf or ""] or 1)) then return false end
 	return true
 end
 
@@ -3709,6 +3737,7 @@ local function PercentOffRap(rule, cost, rap)
 end
 
 local function TeleportToBooth(UserId)
+	if not Alive or Teleporting then return false end
 	local Char = LocalPlayer and LocalPlayer.Character
 	local Hrp = Char and Char:FindFirstChild("HumanoidRootPart")
 	if not Hrp then return false end
@@ -3717,9 +3746,12 @@ local function TeleportToBooth(UserId)
 	if not folder then return false end
 	for _, v in pairs(folder:GetChildren()) do
 		if tostring(v:GetAttribute("Owner")) == tostring(UserId) then
-			local BoothCFrame = v:GetPivot()
-			Hrp.CFrame = CFrame.new(BoothCFrame.Position + BoothCFrame.LookVector * 4 + Vector3.new(0, 2.5, 0), BoothCFrame.Position)
-			return true
+			local okPivot, BoothCFrame = pcall(function() return v:GetPivot() end)
+			if okPivot and typeof(BoothCFrame) == "CFrame" then
+				local targetPos = BoothCFrame.Position + BoothCFrame.LookVector * 4 + Vector3.new(0, 2.5, 0)
+				Hrp.CFrame = CFrame.new(targetPos, BoothCFrame.Position)
+				return true
+			end
 		end
 	end
 	return false
@@ -3847,7 +3879,7 @@ local function FindMatchingRule(cls, name, itemId, itemObj, data)
 end
 
 local function ProcessListing(ownerId, uid, v, key)
-	if IsBuyPaused() then return end
+	if not Alive or Teleporting or IsBuyPaused() then return end
 
 	local ItemPrice = rawget(v, "DiamondCost")
 	if type(ItemPrice) ~= "number" or ItemPrice <= 0 then return end
@@ -3919,10 +3951,10 @@ local function ProcessListing(ownerId, uid, v, key)
 		if (rap - ItemPrice) * qty < minProfitReq then return end
 	end
 
-	if IsBuyPaused() or IsCardsDisabled(cls, name, itemId, data) then return end
+	if not Alive or Teleporting or IsBuyPaused() or IsCardsDisabled(cls, name, itemId, data) then return end
 	TeleportToBooth(ownerId)
 	task.wait(0.08)
-	if IsBuyPaused() or IsCardsDisabled(cls, name, itemId, data) then return end
+	if not Alive or Teleporting or IsBuyPaused() or IsCardsDisabled(cls, name, itemId, data) then return end
 
 	local icon = (type(itemObj) == "table" and type(itemObj.GetIcon) == "function" and select(2, pcall(function() return itemObj:GetIcon() end))) or ""
 	Attempted[key] = {ts = os.clock(), ok = false}
