@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.14 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v4.15 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.14 Lite"
+local SCRIPT_VERSION = "v4.15 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -197,7 +197,7 @@ local AllPotionTiers = {
 	"Mastery XP Potion", "Titanic XP Potion", "Huge XP Potion", "Ultimate XP Potion", "Ultra Mastery XP Potion",
 	"Lucky Eggs Potion", "Lucky Eggs Potion II", "Lucky Eggs Potion III", "Lucky Eggs Potion IV", "Lucky Eggs Potion V", "Lucky Eggs Potion VI", "Lucky Eggs Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
 	"Lucky Eggs IX", "Lucky Eggs X", "Lucky Eggs XI",
-	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Egg Potion VIII", "Lucky Egg Potion IX", "Lucky Egg Potion X", "Lucky Egg Potion XI",
+	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
 	"Coins Potion", "Coins Potion II", "Coins Potion III", "Coins Potion IV", "Coins Potion V", "Coins Potion VI", "Coins Potion VII", "Coins Potion VIII", "Coins Potion IX", "Coins Potion X", "Coins Potion XI",
 	"Coins IX", "Coins X", "Coins XI",
 	"Damage Potion", "Damage Potion II", "Damage Potion III", "Damage Potion IV", "Damage Potion V", "Damage Potion VI", "Damage Potion VII", "Damage Potion VIII", "Damage Potion IX", "Damage Potion X", "Damage Potion XI",
@@ -256,14 +256,7 @@ local Config = {
 	["Potion"] = {
 		{"Customer Rarity Boost", "Customer Rarity Boost II", "Box Drops Boost", "Box Drops Boost II", "Booth Slot Voucher", MaxPrice = "2m", PercentOffRap = "99%"},
 		{"The Cocktail", MaxPrice = "155k", PercentOffRap = "20%"},
-		{"The Cocktail II", MaxPrice = "15m", PercentOffRap = "20%"},
-		(function()
-			local r = {MaxPrice = "50m"}
-			for _, pName in ipairs(AllPotionTiers) do
-				r[#r + 1] = pName
-			end
-			return r
-		end)()
+		{"The Cocktail II", MaxPrice = "15m", PercentOffRap = "20%"}
 	}
 }
 
@@ -570,6 +563,7 @@ local AddHistoryRow = function() end
 local ClearHistoryRows = function() end
 local ScanBooths = function() end
 local RebuildFilterList = function() end
+local CollapseAllRuleItems = function() end
 local MarketSync, Quarantine, Presets, MarketUI = {}, {}, {}, {}
 local PresetsReady = false
 
@@ -735,10 +729,11 @@ local function RemoveTargetItem(targetName, targetCategory, onAfterRemove)
 
 	if removedAny then
 		CommitFilters(false)
+		pcall(CollapseAllRuleItems)
+		pcall(RebuildFilterList)
 		if type(MarketUI) == "table" and MarketUI.Built and type(MarketUI.RefreshSearch) == "function" then
 			pcall(function() MarketUI:RefreshSearch() end)
 		end
-		pcall(RebuildFilterList)
 		if type(onAfterRemove) == "function" then
 			pcall(onAfterRemove)
 		end
@@ -1038,6 +1033,7 @@ MarketUI = {
 	FilterScroll = nil,
 	RenderedRules = {},
 	RuleRows = {},
+	RuleCollapsers = {},
 	FilterPainters = {},
 	FilterRulePainters = {},
 	FilterQuery = "",
@@ -1046,6 +1042,16 @@ MarketUI = {
 	PresetNameBox = nil,
 	PresetQuickLbl = nil,
 }
+
+CollapseAllRuleItems = function()
+	if type(MarketUI.RuleCollapsers) == "table" then
+		for _, fn in ipairs(MarketUI.RuleCollapsers) do
+			if type(fn) == "function" then
+				pcall(fn)
+			end
+		end
+	end
+end
 
 function MarketSync:NormalizeName(value)
 	local s = tostring(value or ""):lower()
@@ -1297,6 +1303,15 @@ function MarketSync:MergeItem(name, category, rap, firstSeenAt, icon, source, it
 	return existing
 end
 
+function MarketSync:SeedSearchPotions()
+	for _, pName in ipairs(AllPotionTiers) do
+		local key = self:NormalizeName(pName)
+		if key ~= "" and not self.ByName[key] then
+			self:MergeItem(pName, "Potion", 0, nil, "", "PresetPotions", nil)
+		end
+	end
+end
+
 function MarketSync:RefreshPrices()
 	local payload = self:HttpJson(self.PriceUrl)
 	if type(payload) ~= "table" then return false end
@@ -1395,11 +1410,13 @@ function MarketSync:Refresh(force)
 	self.Busy = true
 	local ok, err = pcall(function()
 		self:LoadCache()
+		self:SeedSearchPotions()
 		Quarantine:Load()
 		local now = os.time()
 		if force or now - self.LastPriceUpdate >= self.PriceTtl then pcall(function() self:RefreshPrices() end) end
 		if force or now - self.LastCatalogUpdate >= self.CatalogTtl then pcall(function() self:RefreshCatalog() end) end
 		if force or now - self.LastReleaseUpdate >= self.ReleaseTtl then pcall(function() self:RefreshReleases() end) end
+		self:SeedSearchPotions()
 		self:SaveCache()
 		Quarantine:Save()
 	end)
@@ -1411,6 +1428,7 @@ end
 
 function MarketSync:Search(query)
 	self:LoadCache()
+	self:SeedSearchPotions()
 	local q = self:NormalizeName(query)
 	local matched, potions = {}, {}
 	for _, item in ipairs(self.Items) do
@@ -1905,6 +1923,7 @@ local function BuildUI()
 
 	MarketUI.RenderedRules = {}
 	MarketUI.RuleRows = {}
+	MarketUI.RuleCollapsers = {}
 	MarketUI.FilterPainters = {}
 	MarketUI.FilterRulePainters = {}
 	MarketUI.FilterIndex = {}
@@ -2215,6 +2234,7 @@ local function BuildUI()
 		end
 		MarketUI.RenderedRules = {}
 		MarketUI.RuleRows = {}
+		MarketUI.RuleCollapsers = {}
 		MarketUI.FilterRulePainters = {}
 		MarketUI.FilterIndex = {}
 
@@ -2309,9 +2329,14 @@ local function BuildUI()
 
 				local function CollapseRuleItems()
 					isOpen = false
-					itemsHolder.Visible = false
-					if expBtn then expBtn.Text = ">" end
+					if itemsHolder and itemsHolder.Parent then
+						itemsHolder.Visible = false
+					end
+					if expBtn and expBtn.Parent then
+						expBtn.Text = ">"
+					end
 				end
+				MarketUI.RuleCollapsers[#MarketUI.RuleCollapsers + 1] = CollapseRuleItems
 
 				local itemNames = {}
 				for _, itemName in ipairs(rule) do
@@ -2865,6 +2890,7 @@ end
 function MarketUI:Build()
 	if self.Built then return end
 	self.Built = true
+	MarketSync:SeedSearchPotions()
 	ApplyTextColor(GetTextColor())
 	self:RefreshSearch()
 	self:RefreshBlocked()
