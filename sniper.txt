@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.16 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v4.17 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.16 Lite"
+local SCRIPT_VERSION = "v4.17 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -58,15 +58,15 @@ pcall(function()
 end)
 
 pcall(function()
-	if type(ReplicatedFirst.RemoveDefaultLoadingScreen) == "function" then
+	if ReplicatedFirst and type(ReplicatedFirst.RemoveDefaultLoadingScreen) == "function" then
 		ReplicatedFirst:RemoveDefaultLoadingScreen()
 	end
 end)
 
 pcall(function()
 	local lp = Players.LocalPlayer
-	if not lp then
-		lp = Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
+	if not lp and Players.GetPropertyChangedSignal then
+		Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
 		lp = Players.LocalPlayer
 	end
 	local pg = lp and lp:FindFirstChildOfClass("PlayerGui")
@@ -81,13 +81,15 @@ pcall(function()
 end)
 
 local LocalPlayer = Players.LocalPlayer
-if not LocalPlayer then
-	LocalPlayer = Players:PlayerAdded:Wait()
+if not LocalPlayer and Players.PlayerAdded then
+	LocalPlayer = Players.PlayerAdded:Wait()
 end
 
 if not game:IsLoaded() then
 	pcall(function()
-		game.Loaded:Wait()
+		if game.Loaded and type(game.Loaded.Wait) == "function" then
+			game.Loaded:Wait()
+		end
 	end)
 end
 
@@ -1735,7 +1737,7 @@ local function GetSafeGuiParent()
 	if CoreGui then
 		return CoreGui
 	end
-	return LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10)
+	return LocalPlayer:FindFirstChildOfClass("PlayerGui") or (LocalPlayer.WaitForChild and LocalPlayer:WaitForChild("PlayerGui", 10))
 end
 
 local Theme = {
@@ -2110,7 +2112,7 @@ local function BuildUI()
 	local _footLine = New("Frame", {Size = UDim2.new(1, -28, 0, 1), Position = UDim2.fromOffset(14, 0), BackgroundColor3 = Theme.stroke, BorderSizePixel = 0}, footer)
 	local footDot = New("Frame", {Size = UDim2.fromOffset(6, 6), Position = UDim2.fromOffset(16, 11), BackgroundColor3 = Theme.accent, BorderSizePixel = 0}, footer)
 	Round(footDot, 3)
-	Lbl(footer, LocalPlayer.Name, 11, {Position = UDim2.fromOffset(28, 4), Size = UDim2.new(0.6, 0, 1, 0)}, true)
+	Lbl(footer, tostring(LocalPlayer and LocalPlayer.Name or "Player"), 11, {Position = UDim2.fromOffset(28, 4), Size = UDim2.new(0.6, 0, 1, 0)}, true)
 	Lbl(footer, "Insert — скрыть", 11, {
 		AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -16, 0, 4), Size = UDim2.fromOffset(140, FOOTER_H - 4),
 		TextXAlignment = Enum.TextXAlignment.Right
@@ -3023,7 +3025,7 @@ Hopper.failStreak = 0
 
 local loadWait = 0
 while Alive and loadWait < 2.5 do
-	local okAttr, loadedAttr = pcall(function() return LocalPlayer:GetAttribute("__LOADED") end)
+	local okAttr, loadedAttr = pcall(function() return LocalPlayer and LocalPlayer:GetAttribute("__LOADED") end)
 	if okAttr and loadedAttr then break end
 	task.wait(0.15)
 	loadWait += 0.15
@@ -3034,7 +3036,7 @@ local getUpvals = (type(getupvalues) == "function" and getupvalues)
 	or (debug and type(debug.getupvalues) == "function" and debug.getupvalues)
 	or nil
 
-local Library = ReplicatedStorage:FindFirstChild("Library") or ReplicatedStorage:WaitForChild("Library", 15)
+local Library = ReplicatedStorage and (ReplicatedStorage:FindFirstChild("Library") or ReplicatedStorage:WaitForChild("Library", 15))
 local ClientLib = Library and (Library:FindFirstChild("Client") or Library:WaitForChild("Client", 15))
 local ItemsModule = Library and Library:FindFirstChild("Items")
 local ItemsLib = nil
@@ -3069,7 +3071,7 @@ if ClientLib and type(require) == "function" then
 	end
 end
 
-local Network = ReplicatedStorage:FindFirstChild("Network") or ReplicatedStorage:WaitForChild("Network", 15)
+local Network = ReplicatedStorage and (ReplicatedStorage:FindFirstChild("Network") or ReplicatedStorage:WaitForChild("Network", 15))
 local PurchaseThing = Network and (Network:FindFirstChild("Booths_RequestPurchase") or Network:WaitForChild("Booths_RequestPurchase", 15))
 
 if not BoothCmds or not Currency or type(Currency.Get) ~= "function" or not Network or not PurchaseThing or type(PurchaseThing.InvokeServer) ~= "function" then
@@ -3361,7 +3363,7 @@ local function PercentOffRap(rule, cost, rap)
 end
 
 local function TeleportToBooth(UserId)
-	local Char = LocalPlayer.Character
+	local Char = LocalPlayer and LocalPlayer.Character
 	local Hrp = Char and Char:FindFirstChild("HumanoidRootPart")
 	if not Hrp then return false end
 	local things = workspace:FindFirstChild("__THINGS")
@@ -3589,7 +3591,7 @@ ScanBooths = function()
 		for _, b in ipairs(booths) do
 			if not Alive or Teleporting then break end
 			local ownerId = OwnerOf(b)
-			if ownerId and ownerId ~= LocalPlayer.UserId then
+			if ownerId and LocalPlayer and ownerId ~= LocalPlayer.UserId then
 				local listings = rawget(b, "Listings")
 				if type(listings) == "table" then
 					for uid, v in next, listings do
