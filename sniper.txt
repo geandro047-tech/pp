@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.12 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v4.13 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.12 Lite"
+local SCRIPT_VERSION = "v4.13 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -192,6 +192,19 @@ local function IsBlacklisted(name, cls)
 	return false
 end
 
+local AllPotionTiers = {
+	"XP Potion", "XP Potion II", "XP Potion III", "XP Potion IV", "XP Potion V", "XP Potion VI", "XP Potion VII", "XP Potion VIII", "XP Potion IX", "XP Potion X", "XP Potion XI",
+	"Mastery XP Potion", "Titanic XP Potion", "Huge XP Potion", "Ultimate XP Potion", "Ultra Mastery XP Potion",
+	"Lucky Eggs Potion", "Lucky Eggs Potion II", "Lucky Eggs Potion III", "Lucky Eggs Potion IV", "Lucky Eggs Potion V", "Lucky Eggs Potion VI", "Lucky Eggs Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
+	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Egg Potion VIII", "Lucky Egg Potion IX", "Lucky Egg Potion X", "Lucky Egg Potion XI",
+	"Coins Potion", "Coins Potion II", "Coins Potion III", "Coins Potion IV", "Coins Potion V", "Coins Potion VI", "Coins Potion VII", "Coins Potion VIII", "Coins Potion IX", "Coins Potion X", "Coins Potion XI",
+	"Damage Potion", "Damage Potion II", "Damage Potion III", "Damage Potion IV", "Damage Potion V", "Damage Potion VI", "Damage Potion VII", "Damage Potion VIII", "Damage Potion IX", "Damage Potion X", "Damage Potion XI",
+	"Diamonds Potion", "Diamonds Potion II", "Diamonds Potion III", "Diamonds Potion IV", "Diamonds Potion V", "Diamonds Potion VI", "Diamonds Potion VII", "Diamonds Potion VIII", "Diamonds Potion IX", "Diamonds Potion X", "Diamonds Potion XI",
+	"Treasure Hunter Potion", "Treasure Hunter Potion II", "Treasure Hunter Potion III", "Treasure Hunter Potion IV", "Treasure Hunter Potion V", "Treasure Hunter Potion VI", "Treasure Hunter Potion VII", "Treasure Hunter Potion VIII", "Treasure Hunter Potion IX", "Treasure Hunter Potion X", "Treasure Hunter Potion XI",
+	"Speed Potion", "Speed Potion II", "Speed Potion III", "Speed Potion IV", "Speed Potion V", "Speed Potion VI", "Speed Potion VII", "Speed Potion VIII", "Speed Potion IX", "Speed Potion X", "Speed Potion XI",
+	"Huge Potion",
+}
+
 local Config = {
 	["Pet"] = {
 		{"All Huges", MaxPrice = "100m", PercentOffRap = "20%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
@@ -238,13 +251,13 @@ local Config = {
 		{"Customer Rarity Boost", "Customer Rarity Boost II", "Box Drops Boost", "Box Drops Boost II", "Booth Slot Voucher", MaxPrice = "2m", PercentOffRap = "99%"},
 		{"The Cocktail", MaxPrice = "155k", PercentOffRap = "20%"},
 		{"The Cocktail II", MaxPrice = "15m", PercentOffRap = "20%"},
-		{
-			"XP Potion", "XP Potion II", "XP Potion III", "XP Potion IV", "XP Potion V", "XP Potion VI", "XP Potion VII", "XP Potion VIII", "XP Potion IX", "XP Potion X",
-			"Mastery XP Potion", "Titanic XP Potion", "Huge XP Potion",
-			"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Egg Potion VIII", "Lucky Egg Potion IX", "Lucky Egg Potion X",
-			"Lucky Eggs Potion", "Lucky Eggs Potion II", "Lucky Eggs Potion III", "Lucky Eggs Potion IV", "Lucky Eggs Potion V", "Lucky Eggs Potion VI", "Lucky Eggs Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X",
-			MaxPrice = "25m"
-		}
+		(function()
+			local r = {MaxPrice = "50m"}
+			for _, pName in ipairs(AllPotionTiers) do
+				r[#r + 1] = pName
+			end
+			return r
+		end)()
 	}
 }
 
@@ -260,7 +273,7 @@ local ClassAliases = {
 
 local RomanToNum = {
 	["i"] = 1, ["ii"] = 2, ["iii"] = 3, ["iv"] = 4, ["v"] = 5,
-	["vi"] = 6, ["vii"] = 7, ["viii"] = 8, ["ix"] = 9, ["x"] = 10
+	["vi"] = 6, ["vii"] = 7, ["viii"] = 8, ["ix"] = 9, ["x"] = 10, ["xi"] = 11
 }
 
 local function NormalizeClass(rawClass)
@@ -1030,7 +1043,7 @@ function MarketSync:NormalizeName(value)
 	s = s:gsub("™", ""):gsub("®", ""):gsub("’", "'")
 	s = s:gsub("[%p]", " ")
 	s = s:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
-	s = s:gsub("%f[%w](x|ix|viii|vii|vi|iv|v|iii|ii|i)%f[%W]", function(r)
+	s = s:gsub("%f[%w](xi|x|ix|viii|vii|vi|iv|v|iii|ii|i)%f[%W]", function(r)
 		return tostring(RomanToNum[r] or r)
 	end)
 	s = s:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
@@ -3013,7 +3026,7 @@ end
 local function RomanTier(tn)
 	tn = tonumber(tn)
 	if not tn or tn <= 1 then return "" end
-	local map = {[2] = " II", [3] = " III", [4] = " IV", [5] = " V", [6] = " VI", [7] = " VII", [8] = " VIII", [9] = " IX", [10] = " X"}
+	local map = {[2] = " II", [3] = " III", [4] = " IV", [5] = " V", [6] = " VI", [7] = " VII", [8] = " VIII", [9] = " IX", [10] = " X", [11] = " XI"}
 	return map[tn] or (" " .. tostring(tn))
 end
 
@@ -3363,13 +3376,13 @@ local function ProcessListing(ownerId, uid, v, key)
 	local isPotion = (cls == "Potion") or checkStr:find("potion")
 
 	if RT.disabledCat[cls] then
-		if isPotion then slog("Пропуск зелья (кат. выкл):", resolvedName, "cls=", cls) end
+		if isPotion then slog("[DEBUG POTION] кат. выкл:", resolvedName, "cls=", cls) end
 		return
 	end
 
 	local maxCat = CategoryMaxPrice[cls]
 	if not maxCat or ItemPrice > maxCat then
-		if isPotion then slog("Пропуск зелья (цена > макс кат.):", resolvedName, "cost=", ItemPrice, "maxCat=", maxCat) end
+		if isPotion then slog("[DEBUG POTION] цена > макс кат.:", resolvedName, "cost=", ItemPrice, "maxCat=", maxCat) end
 		return
 	end
 
@@ -3380,24 +3393,24 @@ local function ProcessListing(ownerId, uid, v, key)
 		or (type(data) == "table" and (rawget(data, "id") or rawget(data, "configName"))) or name
 	local iconForBlock = (type(data) == "table" and (rawget(data, "thumbnail") or rawget(data, "icon"))) or ""
 	if Quarantine.CheckListing and Quarantine:CheckListing(name, itemId, cls, iconForBlock) then
-		if isPotion then slog("Пропуск зелья (карантин):", name) end
+		if isPotion then slog("[DEBUG POTION] в карантине:", name) end
 		return
 	end
 
 	local rule = ConfigHelper(Config[cls], name, itemObj, cls)
 	if not rule then
-		if isPotion then slog("Пропуск зелья (нет правила):", name, "id=", tostring(itemId), "cls=", cls) end
+		if isPotion then slog("[DEBUG POTION] нет правила:", name, "id=", tostring(itemId), "cls=", cls) end
 		return
 	end
 
 	local rap = GetItemRap(itemObj, cls, itemId, data, name)
 
 	if not MaxPrice(rule, ItemPrice) then
-		if isPotion then slog("Пропуск зелья (цена > MaxPrice):", name, "cost=", ItemPrice, "max=", rule.MaxPrice) end
+		if isPotion then slog("[DEBUG POTION] цена > MaxPrice:", name, "cost=", ItemPrice, "max=", rule.MaxPrice) end
 		return
 	end
 	if not PercentOffRap(rule, ItemPrice, rap) then
-		if isPotion then slog("Пропуск зелья (%RAP):", name, "cost=", ItemPrice, "rap=", rap, "pct=", rule.PercentOffRap) end
+		if isPotion then slog("[DEBUG POTION] %RAP не прошёл:", name, "cost=", ItemPrice, "rap=", rap, "pct=", rule.PercentOffRap) end
 		return
 	end
 
