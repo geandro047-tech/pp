@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v2.1 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v2.2 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v2.1 Lite"
+local SCRIPT_VERSION = "v2.2 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -57,32 +57,16 @@ pcall(function()
 	CoreGui = game:GetService("CoreGui")
 end)
 
-pcall(function()
-	if ReplicatedFirst and type(ReplicatedFirst.RemoveDefaultLoadingScreen) == "function" then
-		ReplicatedFirst:RemoveDefaultLoadingScreen()
-	end
-end)
-
-pcall(function()
-	local lp = Players.LocalPlayer
-	if not lp and Players.GetPropertyChangedSignal then
-		Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
-		lp = Players.LocalPlayer
-	end
-	local pg = lp and lp:FindFirstChildOfClass("PlayerGui")
-	if pg then
-		for _, g in ipairs(pg:GetChildren()) do
-			local n = tostring(g.Name):lower()
-			if n:find("load") or n:find("teleport") or n:find("transition") then
-				pcall(function() g.Enabled = false end)
-			end
-		end
-	end
-end)
-
 local LocalPlayer = Players.LocalPlayer
-if not LocalPlayer and Players.PlayerAdded then
-	LocalPlayer = Players.PlayerAdded:Wait()
+if not LocalPlayer then
+	pcall(function()
+		if Players.GetPropertyChangedSignal then
+			Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
+			LocalPlayer = Players.LocalPlayer
+		elseif Players.PlayerAdded then
+			LocalPlayer = Players.PlayerAdded:Wait()
+		end
+	end)
 end
 
 if not game:IsLoaded() then
@@ -92,6 +76,24 @@ if not game:IsLoaded() then
 		end
 	end)
 end
+
+pcall(function()
+	if ReplicatedFirst and type(ReplicatedFirst.RemoveDefaultLoadingScreen) == "function" then
+		ReplicatedFirst:RemoveDefaultLoadingScreen()
+	end
+end)
+
+pcall(function()
+	local pg = LocalPlayer and (LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 5))
+	if pg then
+		for _, g in ipairs(pg:GetChildren()) do
+			local n = tostring(g and g.Name or ""):lower()
+			if n:find("load") or n:find("teleport") or n:find("transition") then
+				pcall(function() g.Enabled = false end)
+			end
+		end
+	end
+end)
 
 local env = SafeGetEnv()
 if type(env.SNIPER_LITE_STOP) == "function" then
@@ -156,7 +158,9 @@ local Blacklist = {}
 
 local BlacklistSet = {}
 for _, v in ipairs(Blacklist) do
-	BlacklistSet[v:lower()] = true
+	if type(v) == "string" and v ~= "" then
+		BlacklistSet[v:lower()] = true
+	end
 end
 
 local function IsCardOrPackItem(name, cls, data)
@@ -187,7 +191,7 @@ local AllPotionTiers = {
 	"Mastery XP Potion", "Titanic XP Potion", "Huge XP Potion", "Ultimate XP Potion", "Ultra Mastery XP Potion",
 	"Lucky Eggs Potion", "Lucky Eggs Potion II", "Lucky Eggs Potion III", "Lucky Eggs Potion IV", "Lucky Eggs Potion V", "Lucky Eggs Potion VI", "Lucky Eggs Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
 	"Lucky Eggs IX", "Lucky Eggs X", "Lucky Eggs XI",
-	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Egg Potion VIII", "Lucky Egg Potion IX", "Lucky Egg Potion X", "Lucky Egg Potion XI",
+	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Egg Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
 	"Coins Potion", "Coins Potion II", "Coins Potion III", "Coins Potion IV", "Coins Potion V", "Coins Potion VI", "Coins Potion VII", "Coins Potion VIII", "Coins Potion IX", "Coins Potion X", "Coins Potion XI",
 	"Coins IX", "Coins X", "Coins XI",
 	"Damage Potion", "Damage Potion II", "Damage Potion III", "Damage Potion IV", "Damage Potion V", "Damage Potion VI", "Damage Potion VII", "Damage Potion VIII", "Damage Potion IX", "Damage Potion X", "Damage Potion XI",
@@ -317,7 +321,7 @@ local RomanToNum = {
 
 local function NormalizeClass(rawClass)
 	if type(rawClass) == "table" then
-		rawClass = rawClass.Name or rawClass._id or rawClass.id
+		rawClass = rawget(rawClass, "Name") or rawget(rawClass, "_id") or rawget(rawClass, "id")
 	end
 	if type(rawClass) ~= "string" then return nil end
 	return ClassAliases[rawClass] or rawClass
@@ -356,6 +360,7 @@ end
 local function IsGargantuanPet(itemObj, data, name, itemId)
 	return CallPetFlag(itemObj, "IsGargantuan") or ContainsTierKeyword("gargantuan", name, itemId, data)
 end
+
 -- ============================================================================
 -- ФОРМАТЫ И ПАРСИНГ
 -- ============================================================================
@@ -994,7 +999,7 @@ function Hopper.PickJobId()
 			if not page or type(page.data) ~= "table" then break end
 
 			for _, srv in ipairs(page.data) do
-				local jid = srv.id
+				local jid = type(srv) == "table" and srv.id or nil
 				if type(jid) == "string" and jid ~= "" and jid ~= game.JobId then
 					local playing = tonumber(srv.playing) or 0
 					local maxPlayers = tonumber(srv.maxPlayers) or 40
@@ -1048,16 +1053,18 @@ function Hopper.PickJobId()
 end
 
 local function ForceTeleportPlaza()
+	local lp = LocalPlayer or Players.LocalPlayer
+	if not lp then return end
 	local targetJob = Hopper.PickJobId()
 	if targetJob then
 		slog("Хоп на JobId:", targetJob)
 		local ok = pcall(function()
-			TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, targetJob, LocalPlayer)
+			TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, targetJob, lp)
 		end)
 		if ok then return end
 	end
 	pcall(function()
-		TeleportService:Teleport(PLAZA_PLACE_ID, LocalPlayer)
+		TeleportService:Teleport(PLAZA_PLACE_ID, lp)
 	end)
 end
 
@@ -1083,7 +1090,8 @@ end
 
 if TeleportService and TeleportService.TeleportInitFailed then
 	Track(TeleportService.TeleportInitFailed:Connect(function(player, result)
-		if player == LocalPlayer then
+		local lp = LocalPlayer or Players.LocalPlayer
+		if lp and player == lp then
 			Teleporting = false
 			HopElapsed = 0
 			Hopper.failStreak = math.min((Hopper.failStreak or 0) + 1, 8)
@@ -1534,7 +1542,7 @@ function MarketSync:RefreshCatalog()
 		if type(data) == "table" then
 			for _, row in ipairs(data) do
 				if type(row) == "table" then
-					local cfg = row.configData or {}
+					local cfg = type(row.configData) == "table" and row.configData or {}
 					local name = row.displayName or cfg.name or row.configName
 					local category = (collection == "Cards") and "Cards" or (row.category or collection)
 					local created = self:DateToEpoch(row.dateCreated or row.publishedAt or row.importedAt or cfg.dateCreated)
@@ -1563,7 +1571,7 @@ function MarketSync:RefreshReleases()
 	local releases = type(data) == "table" and data.releases or nil
 	if type(releases) ~= "table" then return false end
 	for _, release in ipairs(releases) do
-		local stamp = self:DateToEpoch(release.publishedAt or release.importedAt or release.timestamp)
+		local stamp = type(release) == "table" and self:DateToEpoch(release.publishedAt or release.importedAt or release.timestamp) or nil
 		if stamp and stamp <= os.time() and (os.time() - stamp) <= Quarantine.Duration then
 			local version = tostring(release.version or "")
 			if version ~= "" then
@@ -1684,21 +1692,23 @@ function Presets:UnpackConfig(packed)
 	for category, rules in pairs(packed or {}) do
 		local normCat = NormalizeClass(category) or category
 		result[normCat] = result[normCat] or {}
-		for _, saved in ipairs(rules) do
-			local rule = {}
-			if type(saved.items) == "table" then
-				for _, itemName in ipairs(saved.items) do rule[#rule + 1] = itemName end
-			else
-				for _, itemName in ipairs(saved) do if type(itemName) == "string" then rule[#rule + 1] = itemName end end
+		for _, saved in ipairs(rules or {}) do
+			if type(saved) == "table" then
+				local rule = {}
+				if type(saved.items) == "table" then
+					for _, itemName in ipairs(saved.items) do rule[#rule + 1] = itemName end
+				else
+					for _, itemName in ipairs(saved) do if type(itemName) == "string" then rule[#rule + 1] = itemName end end
+				end
+				rule.MaxPrice = saved.MaxPrice
+				rule.PercentOffRap = saved.PercentOffRap
+				rule.MinProfit = saved.MinProfit
+				rule.AllowGolden = saved.AllowGolden
+				rule.AllowRainbow = saved.AllowRainbow
+				rule.AllowShiny = saved.AllowShiny
+				rule.ManualCustom = saved.ManualCustom == true
+				result[normCat][#result[normCat] + 1] = rule
 			end
-			rule.MaxPrice = saved.MaxPrice
-			rule.PercentOffRap = saved.PercentOffRap
-			rule.MinProfit = saved.MinProfit
-			rule.AllowGolden = saved.AllowGolden
-			rule.AllowRainbow = saved.AllowRainbow
-			rule.AllowShiny = saved.AllowShiny
-			rule.ManualCustom = saved.ManualCustom == true
-			result[normCat][#result[normCat] + 1] = rule
 		end
 	end
 	for _, catName in ipairs(ALL_CATEGORIES) do
@@ -1880,7 +1890,8 @@ local function GetSafeGuiParent()
 	if CoreGui then
 		return CoreGui
 	end
-	return LocalPlayer:FindFirstChildOfClass("PlayerGui") or (LocalPlayer.WaitForChild and LocalPlayer:WaitForChild("PlayerGui", 10))
+	local lp = LocalPlayer or Players.LocalPlayer
+	return lp and (lp:FindFirstChildOfClass("PlayerGui") or (lp.WaitForChild and lp:WaitForChild("PlayerGui", 10)))
 end
 
 local Theme = {
@@ -2387,7 +2398,7 @@ local function BuildUI()
 	local rapVal = InfoRow(sumCard, "RAP покупок", sumOrd())
 	local profitVal = InfoRow(sumCard, "Профит", sumOrd(), true)
 
--- ФИЛЬТРЫ
+	-- ФИЛЬТРЫ
 	local searchRow = New("Frame", {Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1}, filtersPage)
 	local searchBox = Box(searchRow, "", {
 		Size = UDim2.new(1, 0, 1, 0), PlaceholderText = "Поиск по правилам и предметам...",
@@ -2411,7 +2422,6 @@ local function BuildUI()
 	New("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 6)}, fScroll)
 	MarketUI.FilterScroll = fScroll
 
-	-- Нижняя панель управления закупом и индикатор статуса
 	local buyBar = New("Frame", {
 		Size = UDim2.new(1, -4, 0, 26),
 		Position = UDim2.new(0, 0, 1, -26),
@@ -2963,7 +2973,7 @@ local function BuildUI()
 	end
 	AddHistoryRow = function(e)
 		pcall(function()
-			if not hScroll.Parent then return end
+			if not hScroll.Parent or type(e) ~= "table" then return end
 			histSeq += 1
 			local q = math.max(1, math.floor(tonumber(e.q) or 1))
 			local p = tonumber(e.p) or 0
@@ -3134,6 +3144,7 @@ local function BuildUI()
 end
 
 function MarketUI:ClearRows(container)
+	if not container then return end
 	for _, child in ipairs(container:GetChildren()) do
 		if child:IsA("GuiObject") then child:Destroy() end
 	end
@@ -3234,7 +3245,7 @@ function MarketUI:RefreshBlocked()
 		if i > 40 then break end
 		local row = New("Frame", {Size = UDim2.new(1, -4, 0, 30), BackgroundColor3 = Theme.card, BorderSizePixel = 0}, list)
 		Round(row, 6)
-		local remaining = math.max(0, entry.blockedUntil - os.time())
+		local remaining = math.max(0, (tonumber(entry.blockedUntil) or 0) - os.time())
 		local hours = math.floor(remaining / 3600)
 		local minutes = math.floor((remaining % 3600) / 60)
 		Lbl(row, tostring(entry.name) .. " [" .. tostring(entry.category or "ITEM") .. "] | " .. tostring(hours) .. "ч " .. tostring(minutes) .. "м", 12, {
@@ -3330,7 +3341,7 @@ Track(RunService.Heartbeat:Connect(function(dt)
 end))
 
 task.spawn(function()
-	task.wait(1)
+	task.wait(1.5)
 	while Alive do
 		if not MarketSync.Busy then
 			pcall(function() MarketSync:Refresh(false) end)
@@ -3356,8 +3367,9 @@ end
 Hopper.failStreak = 0
 
 local loadWait = 0
-while Alive and loadWait < 2.5 do
-	local okAttr, loadedAttr = pcall(function() return LocalPlayer and LocalPlayer:GetAttribute("__LOADED") end)
+while Alive and loadWait < 3 do
+	local lp = LocalPlayer or Players.LocalPlayer
+	local okAttr, loadedAttr = pcall(function() return lp and lp:GetAttribute("__LOADED") end)
 	if okAttr and loadedAttr then break end
 	task.wait(0.15)
 	loadWait += 0.15
@@ -3412,8 +3424,31 @@ if not BoothCmds or not Currency or type(Currency.Get) ~= "function" or not Netw
 	return
 end
 
-local okInitGems, initGems = pcall(Currency.Get, "Diamonds")
-DiamondCount = (okInitGems and type(initGems) == "number") and initGems or 0
+local function ReadDiamondBalance()
+	if Currency and type(Currency.Get) == "function" then
+		local ok, v = pcall(Currency.Get, "Diamonds")
+		if ok then
+			if type(v) == "number" then return v end
+			if type(v) == "table" and tonumber(v._am or v.Amount or v.amount) then
+				return tonumber(v._am or v.Amount or v.amount)
+			end
+		end
+	end
+	return nil
+end
+
+for _ = 1, 15 do
+	local bal = ReadDiamondBalance()
+	if type(bal) == "number" and bal > 0 then
+		DiamondCount = bal
+		break
+	end
+	if type(bal) == "number" then
+		DiamondCount = bal
+	end
+	task.wait(0.4)
+end
+
 slog("Баланс гемов:", DiamondCount)
 SetStatus("Снайпер активен")
 
@@ -3506,18 +3541,19 @@ local function BuildItemDisplayName(itemObj, data)
 end
 
 local function ResolveItemObj(rawListing)
-	local item = type(rawListing) == "table" and (rawget(rawListing, "Item") or rawget(rawListing, "item")) or nil
-	local data = type(rawListing) == "table" and (rawget(rawListing, "ItemData") or rawget(rawListing, "itemData") or rawget(rawListing, "_data") or (type(item) == "table" and rawget(item, "_data")) or rawListing) or nil
+	if type(rawListing) ~= "table" then return nil, nil end
+	local item = rawget(rawListing, "Item") or rawget(rawListing, "item")
+	local data = rawget(rawListing, "ItemData") or rawget(rawListing, "itemData") or rawget(rawListing, "_data") or (type(item) == "table" and rawget(item, "_data")) or rawListing
 	local inner = type(data) == "table" and (type(rawget(data, "_data")) == "table" and rawget(data, "_data") or data) or nil
 
 	if type(item) == "table" and type(item.GetName) == "function" then
 		return item, inner
 	end
 
-	if type(inner) == "table" and ItemsLib and type(ItemsLib) == "table" then
-		local rawCat = (type(item) == "table" and item.Class) or rawget(data, "Category") or rawget(data, "Class") or rawget(inner, "Category") or rawget(inner, "Class")
+	if type(inner) == "table" and type(ItemsLib) == "table" then
+		local rawCat = (type(item) == "table" and rawget(item, "Class")) or rawget(data, "Category") or rawget(data, "Class") or rawget(inner, "Category") or rawget(inner, "Class")
 		if type(rawCat) == "table" then
-			rawCat = rawCat.Name or rawCat._id or rawCat.id
+			rawCat = rawget(rawCat, "Name") or rawget(rawCat, "_id") or rawget(rawCat, "id")
 		end
 		local normCat = NormalizeClass(rawCat)
 		local id = rawget(inner, "id") or rawget(inner, "Name")
@@ -3684,7 +3720,7 @@ local function ConfigHelper(entries, name, itemObj, cls, altName, data, catName)
 							return rule
 						elseif entry == "All Huges" and IsHugePet(itemObj, data, name, altName) then return rule
 						elseif entry == "All Titanics" and IsTitanicPet(itemObj, data, name, altName) then return rule
-						elseif entry == "All Gargantuans" and IsGargantuanPet(itemObj, data, name, itemId) then return rule
+						elseif entry == "All Gargantuans" and IsGargantuanPet(itemObj, data, name, altName) then return rule
 						elseif entry == "All Exclusives" then
 							local okRar, rar = pcall(function()
 								return itemObj and itemObj.GetRarity and itemObj:GetRarity()
@@ -3738,14 +3774,16 @@ end
 
 local function TeleportToBooth(UserId)
 	if not Alive or Teleporting then return false end
-	local Char = LocalPlayer and LocalPlayer.Character
+	local lp = LocalPlayer or Players.LocalPlayer
+	local Char = lp and lp.Character
 	local Hrp = Char and Char:FindFirstChild("HumanoidRootPart")
 	if not Hrp then return false end
 	local things = workspace:FindFirstChild("__THINGS")
 	local folder = things and things:FindFirstChild("Booths")
 	if not folder then return false end
-	for _, v in pairs(folder:GetChildren()) do
-		if tostring(v:GetAttribute("Owner")) == tostring(UserId) then
+	for _, v in ipairs(folder:GetChildren()) do
+		local okAttr, ownerAttr = pcall(function() return v and v.GetAttribute and v:GetAttribute("Owner") end)
+		if okAttr and tostring(ownerAttr) == tostring(UserId) then
 			local okPivot, BoothCFrame = pcall(function() return v:GetPivot() end)
 			if okPivot and typeof(BoothCFrame) == "CFrame" then
 				local targetPos = BoothCFrame.Position + BoothCFrame.LookVector * 4 + Vector3.new(0, 2.5, 0)
@@ -3759,12 +3797,16 @@ end
 
 local function IsBoothData(t)
 	if type(t) ~= "table" then return false end
-	local listings = rawget(t, "Listings")
-	if type(listings) ~= "table" then return false end
-	return rawget(t, "Player") ~= nil or type(rawget(t, "PlayerID")) == "number" or rawget(t, "Owner") ~= nil
+	local okL, listings = pcall(rawget, t, "Listings")
+	if not okL or type(listings) ~= "table" then return false end
+	local okP, pl = pcall(rawget, t, "Player")
+	local okPid, pid = pcall(rawget, t, "PlayerID")
+	local okOwn, own = pcall(rawget, t, "Owner")
+	return (okP and pl ~= nil) or (okPid and type(pid) == "number") or (okOwn and own ~= nil)
 end
 
 local function OwnerOf(b)
+	if type(b) ~= "table" then return nil end
 	local pid = rawget(b, "PlayerID") or rawget(b, "Owner")
 	if type(pid) == "number" then
 		return pid, Players:GetPlayerByUserId(pid)
@@ -3774,9 +3816,11 @@ local function OwnerOf(b)
 		return numId, Players:GetPlayerByUserId(numId)
 	end
 	local p = rawget(b, "Player")
-	local ok, id = pcall(function() return p.UserId end)
-	if ok and type(id) == "number" then
-		return id, p
+	if p then
+		local ok, id = pcall(function() return p.UserId end)
+		if ok and type(id) == "number" then
+			return id, p
+		end
 	end
 end
 
@@ -3880,6 +3924,7 @@ end
 
 local function ProcessListing(ownerId, uid, v, key)
 	if not Alive or Teleporting or IsBuyPaused() then return end
+	if type(v) ~= "table" then return end
 
 	local ItemPrice = rawget(v, "DiamondCost")
 	if type(ItemPrice) ~= "number" or ItemPrice <= 0 then return end
@@ -3889,7 +3934,7 @@ local function ProcessListing(ownerId, uid, v, key)
 
 	local itemObj, resolvedData = ResolveItemObj(v)
 	local data = resolvedData or rawget(v, "ItemData") or (type(itemObj) == "table" and rawget(itemObj, "_data")) or {}
-	local rawClass = (type(itemObj) == "table" and itemObj.Class) or (type(data) == "table" and (rawget(data, "Category") or rawget(data, "Class")))
+	local rawClass = (type(itemObj) == "table" and rawget(itemObj, "Class")) or (type(data) == "table" and (rawget(data, "Category") or rawget(data, "Class")))
 	local resolvedName = BuildItemDisplayName(itemObj, data)
 	local itemId = (type(itemObj) == "table" and type(itemObj.GetId) == "function" and select(2, pcall(function() return itemObj:GetId() end)))
 		or (type(data) == "table" and (rawget(data, "id") or rawget(data, "configName"))) or resolvedName
@@ -3986,10 +4031,11 @@ ScanBooths = function()
 		else
 			SetStatus("Сканирую лавок: " .. tostring(#booths))
 		end
+		local lp = LocalPlayer or Players.LocalPlayer
 		for _, b in ipairs(booths) do
 			if not Alive or Teleporting or IsBuyPaused() then break end
 			local ownerId = OwnerOf(b)
-			if ownerId and LocalPlayer and ownerId ~= LocalPlayer.UserId then
+			if ownerId and lp and ownerId ~= lp.UserId then
 				local listings = rawget(b, "Listings")
 				if type(listings) == "table" then
 					for uid, v in next, listings do
@@ -4034,10 +4080,10 @@ end)
 
 task.spawn(function()
 	while Alive do
-		if not Busy and Currency and type(Currency.Get) == "function" then
-			local ok, v = pcall(Currency.Get, "Diamonds")
-			if ok and type(v) == "number" then
-				DiamondCount = v
+		if not Busy then
+			local bal = ReadDiamondBalance()
+			if type(bal) == "number" then
+				DiamondCount = bal
 			end
 		end
 		task.wait(1)
