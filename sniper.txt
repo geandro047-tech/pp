@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.17 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v4.18 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.17 Lite"
+local SCRIPT_VERSION = "v4.18 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -199,7 +199,7 @@ local AllPotionTiers = {
 	"Mastery XP Potion", "Titanic XP Potion", "Huge XP Potion", "Ultimate XP Potion", "Ultra Mastery XP Potion",
 	"Lucky Eggs Potion", "Lucky Eggs Potion II", "Lucky Eggs Potion III", "Lucky Eggs Potion IV", "Lucky Eggs Potion V", "Lucky Eggs Potion VI", "Lucky Eggs Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
 	"Lucky Eggs IX", "Lucky Eggs X", "Lucky Eggs XI",
-	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Egg Potion VIII", "Lucky Egg Potion IX", "Lucky Egg Potion X", "Lucky Egg Potion XI",
+	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Egg Potion VIII", "Lucky Eggs Potion IX", "Lucky Egg Potion X", "Lucky Eggs Potion XI",
 	"Coins Potion", "Coins Potion II", "Coins Potion III", "Coins Potion IV", "Coins Potion V", "Coins Potion VI", "Coins Potion VII", "Coins Potion VIII", "Coins Potion IX", "Coins Potion X", "Coins Potion XI",
 	"Coins IX", "Coins X", "Coins XI",
 	"Damage Potion", "Damage Potion II", "Damage Potion III", "Damage Potion IV", "Damage Potion V", "Damage Potion VI", "Damage Potion VII", "Damage Potion VIII", "Damage Potion IX", "Damage Potion X", "Damage Potion XI",
@@ -293,6 +293,41 @@ local function NormalizeClass(rawClass)
 	end
 	if type(rawClass) ~= "string" then return nil end
 	return ClassAliases[rawClass] or rawClass
+end
+
+-- Безопасная проверка методов объекта предмета
+local function CallPetFlag(itemObj, methodName)
+	if type(itemObj) ~= "table" or type(itemObj[methodName]) ~= "function" then
+		return false
+	end
+	local ok, res = pcall(function()
+		return itemObj[methodName](itemObj)
+	end)
+	return ok and res == true
+end
+
+local function ContainsTierKeyword(keyword, name, itemId, data)
+	local kw = tostring(keyword or ""):lower()
+	if kw == "" then return false end
+	if tostring(name or ""):lower():find(kw, 1, true) then return true end
+	if tostring(itemId or ""):lower():find(kw, 1, true) then return true end
+	if type(data) == "table" then
+		local dId = tostring(rawget(data, "id") or rawget(data, "Name") or rawget(data, "configName") or ""):lower()
+		if dId:find(kw, 1, true) then return true end
+	end
+	return false
+end
+
+local function IsHugePet(itemObj, data, name, itemId)
+	return CallPetFlag(itemObj, "IsHuge") or ContainsTierKeyword("huge", name, itemId, data)
+end
+
+local function IsTitanicPet(itemObj, data, name, itemId)
+	return CallPetFlag(itemObj, "IsTitanic") or ContainsTierKeyword("titanic", name, itemId, data)
+end
+
+local function IsGargantuanPet(itemObj, data, name, itemId)
+	return CallPetFlag(itemObj, "IsGargantuan") or ContainsTierKeyword("gargantuan", name, itemId, data)
 end
 
 -- ============================================================================
@@ -1121,7 +1156,7 @@ local function DetectListingCategory(rawClass, name, itemId, data, itemObj)
 	if checkStr:find("%f[%a]egg%f[%A]") then
 		return "Egg"
 	end
-	if norm == "Pet" or (itemObj and ((itemObj.IsHuge and itemObj:IsHuge()) or (itemObj.IsTitanic and itemObj:IsTitanic()) or (itemObj.IsGargantuan and itemObj:IsGargantuan()))) then
+	if norm == "Pet" or IsHugePet(itemObj, data, name, itemId) or IsTitanicPet(itemObj, data, name, itemId) or IsGargantuanPet(itemObj, data, name, itemId) then
 		return "Pet"
 	end
 	if norm then
@@ -3297,13 +3332,13 @@ end
 
 local function CheckVariants(rule, itemObj)
 	if not itemObj then return true end
-	if rule.AllowGolden == false and itemObj.IsGolden and itemObj:IsGolden() then return false end
-	if rule.AllowRainbow == false and itemObj.IsRainbow and itemObj:IsRainbow() then return false end
-	if rule.AllowShiny == false and itemObj.IsShiny and itemObj:IsShiny() then return false end
+	if rule.AllowGolden == false and CallPetFlag(itemObj, "IsGolden") then return false end
+	if rule.AllowRainbow == false and CallPetFlag(itemObj, "IsRainbow") then return false end
+	if rule.AllowShiny == false and CallPetFlag(itemObj, "IsShiny") then return false end
 	return true
 end
 
-local function ConfigHelper(entries, name, itemObj, cls, altName)
+local function ConfigHelper(entries, name, itemObj, cls, altName, data)
 	if type(entries) ~= "table" then return nil end
 	local normName = MarketSync:NormalizeName(name)
 	local normAlt = MarketSync:NormalizeName(altName)
@@ -3320,20 +3355,28 @@ local function ConfigHelper(entries, name, itemObj, cls, altName)
 						or entry == "All"
 						or (entry == "All Potions" and cls == "Potion") then
 						return rule
-					elseif entry == "All Huges" and itemObj and itemObj.IsHuge and itemObj:IsHuge() then return rule
-					elseif entry == "All Titanics" and itemObj and itemObj.IsTitanic and itemObj:IsTitanic() then return rule
-					elseif entry == "All Gargantuans" and itemObj and itemObj.IsGargantuan and itemObj:IsGargantuan() then return rule
+					elseif entry == "All Huges" and IsHugePet(itemObj, data, name, altName) then return rule
+					elseif entry == "All Titanics" and IsTitanicPet(itemObj, data, name, altName) then return rule
+					elseif entry == "All Gargantuans" and IsGargantuanPet(itemObj, data, name, altName) then return rule
 					elseif entry == "All Exclusives" then
-						if itemObj and itemObj.GetRarity and itemObj:GetRarity() and itemObj:GetRarity()._id == "Exclusive" then
+						local okRar, rar = pcall(function()
+							return itemObj and itemObj.GetRarity and itemObj:GetRarity()
+						end)
+						if okRar and rar and rar._id == "Exclusive" then
 							return rule
 						elseif cls == "Booth" or cls == "Hoverboard" or cls == "Ultimate" or cls == "Enchant" then
 							return rule
 						end
-					elseif entry == "All Non Big Exclusives" and itemObj and itemObj.GetRarity and itemObj:GetRarity() and itemObj:GetRarity()._id == "Exclusive"
-						and not (itemObj.IsHuge and itemObj:IsHuge())
-						and not (itemObj.IsTitanic and itemObj:IsTitanic())
-						and not (itemObj.IsGargantuan and itemObj:IsGargantuan()) then
-						return rule
+					elseif entry == "All Non Big Exclusives" then
+						local okRar, rar = pcall(function()
+							return itemObj and itemObj.GetRarity and itemObj:GetRarity()
+						end)
+						if okRar and rar and rar._id == "Exclusive"
+							and not IsHugePet(itemObj, data, name, altName)
+							and not IsTitanicPet(itemObj, data, name, altName)
+							and not IsGargantuanPet(itemObj, data, name, altName) then
+							return rule
+						end
 					end
 				end
 			end
@@ -3471,7 +3514,7 @@ local function IsAttemptedBlocking(key)
 	return true
 end
 
-local function FindMatchingRule(cls, name, itemId, itemObj)
+local function FindMatchingRule(cls, name, itemId, itemObj, data)
 	local orderedCats = {}
 	if cls and Config[cls] then
 		orderedCats[#orderedCats + 1] = cls
@@ -3486,7 +3529,7 @@ local function FindMatchingRule(cls, name, itemId, itemObj)
 		if not RT.disabledCat[c] then
 			local maxC = CategoryMaxPrice[c]
 			if maxC and maxC > 0 then
-				local rule = ConfigHelper(Config[c], name, itemObj, c, itemId)
+				local rule = ConfigHelper(Config[c], name, itemObj, c, itemId, data)
 				if rule then
 					return rule, c
 				end
@@ -3524,7 +3567,7 @@ local function ProcessListing(ownerId, uid, v, key)
 		return
 	end
 
-	local rule, matchedCat = FindMatchingRule(cls, name, itemId, itemObj)
+	local rule, matchedCat = FindMatchingRule(cls, name, itemId, itemObj, data)
 	if not rule then
 		return
 	end
