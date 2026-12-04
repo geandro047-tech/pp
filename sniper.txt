@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.7 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v4.8 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.7 Lite"
+local SCRIPT_VERSION = "v4.8 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -150,68 +150,17 @@ end
 local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf"
 
 local Blacklist = {
-	-- 12 паков (Week 1 + Week 2 + оба варианта написания Superhero / Super Hero)
-	"Axolotl Pack",
-	"Pog Pack",
-	"Ninja Pack",
-	"BIG Pack",
-	"Meme Pack",
-	"Retro Pack",
-	"Nightmare Pack",
-	"Fantasy Pack",
-	"Superhero Pack",
-	"Super Hero Pack",
-	"Ghostly Pack",
-	"Anime Pack",
-
-	-- Все 46 карт из Trading Cards Event 2025 (базовые имена; Golden/Rainbow/Shiny/Card отсекаются в IsBlacklisted)
-	"Camo Axolotl",
-	"Chill Axolotl",
-	"Nature Axolotl",
-	"Fancy Axolotl",
-	"Huge Storm Axolotl",
-	"Pog Dog",
-	"Pog Dragon",
-	"Pog Monkey",
-	"Pog Shark",
-	"Huge Pog Cat",
-	"Ninja Snake",
-	"Ninja Otter",
-	"Kung Fu Monkey",
-	"Sensei Penguin",
-	"Huge Ninja Capybara",
-	"Empyrean Lion",
-	"Tech Chest Mimic",
-	"Red Balloon Panda",
-	"Blue BIG Maskot",
-	"Huge Arcane Dominus",
-	"Titanic Signature BIG Maskot",
-	"Noob",
-	"Hippomelon",
-	"Hot Dooooog",
-	"Huge Hubert",
-	"Titanic Pop Cat",
-	"Gamer Shiba",
-	"Error Cat",
-	"Pixel Dragon",
-	"Retro Bulldog",
-	"Huge Arcade Dog",
-	"Hellhound",
-	"Immortuus",
-	"Ghoul Horse",
-	"Phantom Wolf",
-	"Huge Nightmare Dog",
-	"Lumi Axolotl",
-	"Fairy Moth",
-	"Hydra Cat",
-	"Wicked Agony",
-	"Huge Blurred Axolotl",
-	"Titanic Cupcake Pegasus",
-	"Super Seal",
-	"Super Bat",
-	"Super Axolotl",
-	"Huge Super Spider",
-	"Titanic Super Wolf",
+	"Axolotl Pack", "Pog Pack", "Ninja Pack", "BIG Pack", "Meme Pack", "Retro Pack",
+	"Nightmare Pack", "Fantasy Pack", "Superhero Pack", "Super Hero Pack", "Ghostly Pack", "Anime Pack",
+	"Camo Axolotl", "Chill Axolotl", "Nature Axolotl", "Fancy Axolotl", "Huge Storm Axolotl",
+	"Pog Dog", "Pog Dragon", "Pog Monkey", "Pog Shark", "Huge Pog Cat",
+	"Ninja Snake", "Ninja Otter", "Kung Fu Monkey", "Sensei Penguin", "Huge Ninja Capybara",
+	"Empyrean Lion", "Tech Chest Mimic", "Red Balloon Panda", "Blue BIG Maskot", "Huge Arcane Dominus",
+	"Titanic Signature BIG Maskot", "Noob", "Hippomelon", "Hot Dooooog", "Huge Hubert", "Titanic Pop Cat",
+	"Gamer Shiba", "Error Cat", "Pixel Dragon", "Retro Bulldog", "Huge Arcade Dog",
+	"Hellhound", "Immortuus", "Ghoul Horse", "Phantom Wolf", "Huge Nightmare Dog",
+	"Lumi Axolotl", "Fairy Moth", "Hydra Cat", "Wicked Agony", "Huge Blurred Axolotl",
+	"Titanic Cupcake Pegasus", "Super Seal", "Super Bat", "Super Axolotl", "Huge Super Spider", "Titanic Super Wolf",
 }
 
 local BlacklistSet = {}
@@ -229,7 +178,6 @@ local function IsBlacklisted(name, cls)
 		:gsub("^shiny%s+", "")
 		:gsub("^golden%s+", "")
 		:gsub("^rainbow%s+", "")
-		:gsub("^shiny%s+", "")
 		:gsub("%s+card$", "")
 
 	if BlacklistSet[s] or BlacklistSet[base] then
@@ -240,7 +188,6 @@ local function IsBlacklisted(name, cls)
 			return true
 		end
 	end
-
 	return false
 end
 
@@ -295,7 +242,7 @@ local Config = {
 
 local ClassAliases = {
 	["Pet"] = "Pet", ["Pets"] = "Pet",
-	["Enchant"] = "Enchant", ["Enchants"] = "Enchant",
+	["Enchant"] = "Enchant", ["Enchants"] = "Enchant", ["Book"] = "Enchant", ["Books"] = "Enchant",
 	["Egg"] = "Egg", ["Eggs"] = "Egg",
 	["Lootbox"] = "Lootbox", ["Lootboxes"] = "Lootbox", ["Gift"] = "Lootbox", ["Gifts"] = "Lootbox",
 	["Ultimate"] = "Ultimate", ["Ultimates"] = "Ultimate",
@@ -305,10 +252,20 @@ local ClassAliases = {
 
 local function NormalizeClass(rawClass)
 	if type(rawClass) == "table" then
-		rawClass = rawClass.Name or rawClass._id or rawClass.id
+		rawClass = rawClass.Name or rawClass._id or rawClass.id or rawClass.Category
 	end
 	if type(rawClass) ~= "string" then return nil end
-	return ClassAliases[rawClass] or rawClass
+	local clean = rawClass:gsub("^%s+", ""):gsub("%s+$", "")
+	if ClassAliases[clean] then return ClassAliases[clean] end
+	local low = clean:lower()
+	if low:find("potion") then return "Potion" end
+	if low:find("enchant") or low:find("book") then return "Enchant" end
+	if low:find("pet") or low:find("huge") or low:find("titanic") or low:find("gargantuan") then return "Pet" end
+	if low:find("egg") then return "Egg" end
+	if low:find("loot") or low:find("gift") then return "Lootbox" end
+	if low:find("ultimate") then return "Ultimate" end
+	if low:find("misc") or low:find("consumable") or low:find("key") then return "Misc" end
+	return clean
 end
 
 -- ============================================================================
@@ -1074,12 +1031,15 @@ function MarketSync:NormalizeName(value)
 end
 
 function MarketSync:NormalizeCategory(raw)
+	if type(raw) == "table" then
+		raw = raw.Name or raw._id or raw.id or raw.Category
+	end
 	local s = tostring(raw or ""):lower()
 	if s == "huge" or s == "titanic" or s == "gargantuan" or s == "pet" or s == "pets" then return "Pet" end
 	if s:find("potion") then return "Potion" end
 	if s:find("egg") then return "Egg" end
 	if s:find("loot") or s:find("gift") then return "Lootbox" end
-	if s:find("enchant") then return "Enchant" end
+	if s:find("enchant") or s:find("book") then return "Enchant" end
 	if s:find("ultimate") then return "Ultimate" end
 	if s:find("misc") or s:find("consumable") or s:find("key") then return "Misc" end
 	return NormalizeClass(raw) or "Misc"
@@ -2262,7 +2222,7 @@ local function BuildUI()
 				rToggle.Position = UDim2.fromOffset(8, 5)
 
 				local rName = tostring(rule[1]) .. (#rule > 1 and (" +" .. (#rule - 1)) or "")
-				local rLbl = Lbl(rRow, rName, 13, {Position = UDim2.fromOffset(46, 0), Size = UDim2.new(1, -256, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd})
+				Lbl(rRow, rName, 13, {Position = UDim2.fromOffset(46, 0), Size = UDim2.new(1, -256, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd})
 
 				local strip = ControlStrip(rRow, 194, 24)
 				local mpBox = Box(strip, tostring(rule.MaxPrice or ""), {Size = UDim2.fromOffset(56, 24), LayoutOrder = 1, TextXAlignment = Enum.TextXAlignment.Center})
@@ -2413,7 +2373,6 @@ local function BuildUI()
 		task.spawn(function() pcall(function() MarketSync:Refresh(true) end) end)
 	end)
 
-	-- ручное добавление предмета в карантин (блок) или в закупку
 	local addBar = New("Frame", {Size = UDim2.new(1, 0, 0, 30), Position = UDim2.fromOffset(0, 34), BackgroundTransparency = 1}, marketTop)
 	local manualNameBox = Box(addBar, "", {
 		Size = UDim2.new(0.62, -4, 1, 0), PlaceholderText = "Имя предмета для ручного добавления...",
@@ -3025,6 +2984,29 @@ local function SendWebhook(DisplayName, Quantity, Spent, Rap, Icon)
 	end)
 end
 
+local function InferCategoryFromName(name, itemId)
+	local s = (tostring(name or "") .. " " .. tostring(itemId or "")):lower()
+	if s:find("potion") or s:find("cocktail") or s:find("elixir") or s:find("tonic") or s:find("draught") then
+		return "Potion"
+	end
+	if s:find("enchant") or s:find("book") or s:find("mimic") or s:find("boss chest") or s:find("super magnet") or s:find("chest spell") then
+		return "Enchant"
+	end
+	if s:find("egg") and not s:find("hype egg") then
+		return "Egg"
+	end
+	if s:find("gift") or s:find("lootbox") or s:find("present") or s:find("hype egg") then
+		return "Lootbox"
+	end
+	if s:find("ultimate") then
+		return "Ultimate"
+	end
+	if s:find("key") or s:find("ticket") or s:find("voucher") or s:find("boost") then
+		return "Misc"
+	end
+	return nil
+end
+
 local function ResolveItemObj(rawListing)
 	local item = type(rawListing) == "table" and (rawget(rawListing, "Item") or rawget(rawListing, "item")) or nil
 	if type(item) == "table" and type(item.GetName) == "function" then
@@ -3053,6 +3035,11 @@ local function ResolveItemObj(rawListing)
 			if type(rawCat) == "string" then table.insert(candidates, rawCat) end
 			if normCat and normCat ~= rawCat then table.insert(candidates, normCat) end
 			if normCat and pluralMap[normCat] then table.insert(candidates, pluralMap[normCat]) end
+			if not normCat then
+				for _, pName in pairs(pluralMap) do
+					table.insert(candidates, pName)
+				end
+			end
 			if normCat == "Misc" then
 				table.insert(candidates, "Consumable")
 				table.insert(candidates, "Consumables")
@@ -3096,9 +3083,10 @@ local function GetItemRap(itemObj, className, itemId, data, displayName)
 		if ok and type(r) == "number" and r > 0 then return r end
 	end
 	if MarketSync and MarketSync.ByName then
-		local candidates = {displayName, itemId}
+		local baseNoTier = tostring(displayName or ""):gsub("%s+[IVX]+$", ""):gsub("%s+%d+$", "")
+		local candidates = {displayName, baseNoTier, itemId}
 		for _, cand in ipairs(candidates) do
-			if cand then
+			if cand and cand ~= "" then
 				local cached = MarketSync.ByName[MarketSync:NormalizeName(cand)]
 				if cached and tonumber(cached.rap) and tonumber(cached.rap) > 0 then
 					return tonumber(cached.rap)
@@ -3259,7 +3247,7 @@ local function GetUpvalSources()
 	if UpvalSources then return UpvalSources end
 	local sources, seen = {}, {}
 	local function walk(fn, depth)
-		if depth > 4 or type(fn) ~= "function" or seen[fn] or not getUpvals then return end
+		if depth > 5 or type(fn) ~= "function" or seen[fn] or not getUpvals then return end
 		seen[fn] = true
 		local ok, ups = pcall(getUpvals, fn)
 		if ok and type(ups) == "table" then
@@ -3332,12 +3320,9 @@ local function ProcessListing(ownerId, uid, v, key)
 
 	local itemObj, resolvedData = ResolveItemObj(v)
 	local data = resolvedData or rawget(v, "ItemData") or (type(itemObj) == "table" and rawget(itemObj, "_data")) or {}
-	local rawClass = (type(itemObj) == "table" and itemObj.Class) or (type(data) == "table" and (rawget(data, "Category") or rawget(data, "Class")))
+	local rawClass = (type(itemObj) == "table" and (itemObj.Class or (type(itemObj.GetClassName) == "function" and select(2, pcall(function() return itemObj:GetClassName() end)))))
+		or (type(data) == "table" and (rawget(data, "Category") or rawget(data, "Class")))
 	local cls = NormalizeClass(rawClass)
-	if not cls or RT.disabledCat[cls] then return end
-
-	local maxCat = CategoryMaxPrice[cls]
-	if not maxCat or ItemPrice > maxCat then return end
 
 	local resolvedName = nil
 	if type(itemObj) == "table" and type(itemObj.GetName) == "function" then
@@ -3353,7 +3338,16 @@ local function ProcessListing(ownerId, uid, v, key)
 		end
 	end
 	local name = resolvedName
-	if not name or IsBlacklisted(name, cls) then return end
+	if not name then return end
+
+	if not cls then
+		cls = InferCategoryFromName(name, rawget(data, "id"))
+	end
+	if not cls or RT.disabledCat[cls] then return end
+	if IsBlacklisted(name, cls) then return end
+
+	local maxCat = CategoryMaxPrice[cls] or 0
+	if maxCat <= 0 or ItemPrice > maxCat then return end
 
 	local itemId = (type(itemObj) == "table" and type(itemObj.GetId) == "function" and select(2, pcall(function() return itemObj:GetId() end)))
 		or (type(data) == "table" and (rawget(data, "id") or rawget(data, "configName"))) or name
@@ -3366,7 +3360,12 @@ local function ProcessListing(ownerId, uid, v, key)
 	local rap = GetItemRap(itemObj, cls, itemId, data, name)
 
 	if not MaxPrice(rule, ItemPrice) then return end
-	if not PercentOffRap(rule, ItemPrice, rap) then return end
+	-- Если RAP для редкого/нового зелья/чары равен 0, но цена строго проходит по MaxPrice и %RAP не задан — не блокируем
+	if rap > 0 and not PercentOffRap(rule, ItemPrice, rap) then return end
+	if (not rap or rap <= 0) and rule.PercentOffRap and tonumber((tostring(rule.PercentOffRap):gsub("%%", ""))) and tonumber((tostring(rule.PercentOffRap):gsub("%%", ""))) > 0 then
+		slog("Пропуск из-за RAP=0 при активном %RAP:", name, cls, "цена:", ItemPrice)
+		return
+	end
 
 	local am = (type(data) == "table" and (rawget(data, "_am") or rawget(data, "Amount"))) or rawget(v, "Amount") or 1
 	local qty = math.min(tonumber(am) or 1, math.floor(DiamondCount / ItemPrice))
