@@ -1,14 +1,14 @@
 -- ============================================================================
--- PS99 SNIPER v4.7 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v4.8 Fix (SAVE RECOVERY + RELIABLE PURCHASE + LIVE DIAGNOSTICS)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.7 Lite"
+local SCRIPT_VERSION = "v4.8 Fix"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
-local SCAN_INTERVAL = 1.2
+local SCAN_INTERVAL = 0.8
 local MAX_HISTORY = 300
 local HISTORY_ROWS = 120
-local ATTEMPT_RETRY_COOLDOWN = 6
+local ATTEMPT_RETRY_COOLDOWN = 4
 
 local function ClearTable(tbl)
 	if type(tbl) ~= "table" then return end
@@ -99,7 +99,6 @@ end
 local Alive = true
 local Connections = {}
 local GuiRoot = nil
-local MarketGuiRoot = nil
 local Teleporting = false
 local HopElapsed = 0
 local BusySince = 0
@@ -120,10 +119,6 @@ local function StopScript()
 	if GuiRoot then
 		pcall(function() GuiRoot:Destroy() end)
 		GuiRoot = nil
-	end
-	if MarketGuiRoot then
-		pcall(function() MarketGuiRoot:Destroy() end)
-		MarketGuiRoot = nil
 	end
 end
 env.SNIPER_LITE_STOP = StopScript
@@ -150,66 +145,18 @@ end
 local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf"
 
 local Blacklist = {
-	"Axolotl Pack",
-	"Pog Pack",
-	"Ninja Pack",
-	"BIG Pack",
-	"Meme Pack",
-	"Retro Pack",
-	"Nightmare Pack",
-	"Fantasy Pack",
-	"Superhero Pack",
-	"Super Hero Pack",
-	"Ghostly Pack",
-	"Anime Pack",
-
-	"Camo Axolotl",
-	"Chill Axolotl",
-	"Nature Axolotl",
-	"Fancy Axolotl",
-	"Huge Storm Axolotl",
-	"Pog Dog",
-	"Pog Dragon",
-	"Pog Monkey",
-	"Pog Shark",
-	"Huge Pog Cat",
-	"Ninja Snake",
-	"Ninja Otter",
-	"Kung Fu Monkey",
-	"Sensei Penguin",
-	"Huge Ninja Capybara",
-	"Empyrean Lion",
-	"Tech Chest Mimic",
-	"Red Balloon Panda",
-	"Blue BIG Maskot",
-	"Huge Arcane Dominus",
-	"Titanic Signature BIG Maskot",
-	"Noob",
-	"Hippomelon",
-	"Hot Dooooog",
-	"Huge Hubert",
-	"Titanic Pop Cat",
-	"Gamer Shiba",
-	"Error Cat",
-	"Pixel Dragon",
-	"Retro Bulldog",
-	"Huge Arcade Dog",
-	"Hellhound",
-	"Immortuus",
-	"Ghoul Horse",
-	"Phantom Wolf",
-	"Huge Nightmare Dog",
-	"Lumi Axolotl",
-	"Fairy Moth",
-	"Hydra Cat",
-	"Wicked Agony",
-	"Huge Blurred Axolotl",
-	"Titanic Cupcake Pegasus",
-	"Super Seal",
-	"Super Bat",
-	"Super Axolotl",
-	"Huge Super Spider",
-	"Titanic Super Wolf",
+	"Axolotl Pack", "Pog Pack", "Ninja Pack", "BIG Pack", "Meme Pack", "Retro Pack",
+	"Nightmare Pack", "Fantasy Pack", "Superhero Pack", "Super Hero Pack", "Ghostly Pack", "Anime Pack",
+	"Camo Axolotl", "Chill Axolotl", "Nature Axolotl", "Fancy Axolotl", "Huge Storm Axolotl",
+	"Pog Dog", "Pog Dragon", "Pog Monkey", "Pog Shark", "Huge Pog Cat",
+	"Ninja Snake", "Ninja Otter", "Kung Fu Monkey", "Sensei Penguin", "Huge Ninja Capybara",
+	"Empyrean Lion", "Tech Chest Mimic", "Red Balloon Panda", "Blue BIG Maskot",
+	"Huge Arcane Dominus", "Titanic Signature BIG Maskot", "Noob", "Hippomelon", "Hot Dooooog",
+	"Huge Hubert", "Titanic Pop Cat", "Gamer Shiba", "Error Cat", "Pixel Dragon",
+	"Retro Bulldog", "Huge Arcade Dog", "Hellhound", "Immortuus", "Ghoul Horse",
+	"Phantom Wolf", "Huge Nightmare Dog", "Lumi Axolotl", "Fairy Moth", "Hydra Cat",
+	"Wicked Agony", "Huge Blurred Axolotl", "Titanic Cupcake Pegasus", "Super Seal",
+	"Super Bat", "Super Axolotl", "Huge Super Spider", "Titanic Super Wolf",
 }
 
 local BlacklistSet = {}
@@ -220,15 +167,10 @@ end
 local function IsBlacklisted(name, cls)
 	local s = tostring(name or ""):lower()
 	if s == "" then return false end
-
 	local base = s
-		:gsub("^%s+", "")
-		:gsub("%s+$", "")
-		:gsub("^shiny%s+", "")
-		:gsub("^golden%s+", "")
-		:gsub("^rainbow%s+", "")
+		:gsub("^%s+", ""):gsub("%s+$", "")
+		:gsub("^shiny%s+", ""):gsub("^golden%s+", ""):gsub("^rainbow%s+", "")
 		:gsub("%s+card$", "")
-
 	if BlacklistSet[s] or BlacklistSet[base] then
 		if s:find("%f[%a]card%f[%A]") or s:find("%f[%a]pack%f[%A]") or tostring(cls or ""):lower() == "card" then
 			return true
@@ -237,7 +179,6 @@ local function IsBlacklisted(name, cls)
 			return true
 		end
 	end
-
 	return false
 end
 
@@ -357,9 +298,15 @@ local function ParseMinProfit(s)
 end
 
 -- ============================================================================
--- ОБЩИЕ СОХРАНЕНИЯ ДЛЯ ВСЕХ АККАУНТОВ (JSON + ENV)
+-- ВОССТАНОВЛЕНИЕ И БЕЗОПАСНОЕ СОХРАНЕНИЕ ДАННЫХ
 -- ============================================================================
 local SavePath = "ps99_sniper_shared_v45.json"
+local LegacySavePaths = {
+	"ps99_sniper_shared_v45.json",
+	"ps99_sniper_state_v44.json",
+	"ps99_sniper_state.json",
+	"ps99_sniper_v44.json",
+}
 
 local function DefaultState()
 	return {
@@ -400,62 +347,80 @@ local function WriteJsonFile(path, tbl)
 	end
 end
 
-local function LoadState()
-	local d = DefaultState()
-	local rawData = ReadJsonFile(SavePath)
-	if type(rawData) ~= "table" and type(env.SNIPER_LITE_STATE) == "table" then
-		rawData = env.SNIPER_LITE_STATE
-	end
-
-	if type(rawData) ~= "table" then return d end
-	if type(rawData.stats) == "table" then
-		for k, v in pairs(d.stats) do
-			if type(rawData.stats[k]) == "number" then d.stats[k] = rawData.stats[k] end
+local function MergeStateInto(target, src)
+	if type(src) ~= "table" then return end
+	if type(src.stats) == "table" then
+		if (tonumber(src.stats.bought) or 0) > (tonumber(target.stats.bought) or 0) then
+			target.stats.bought = tonumber(src.stats.bought) or 0
+			target.stats.spent = tonumber(src.stats.spent) or 0
+			target.stats.rap = tonumber(src.stats.rap) or 0
+		end
+		if type(src.stats.startedAt) == "number" and src.stats.startedAt > 0 then
+			target.stats.startedAt = src.stats.startedAt
 		end
 	end
-	if type(rawData.history) == "table" then
-		for _, item in ipairs(rawData.history) do
+	if type(src.history) == "table" and #src.history > #target.history then
+		target.history = {}
+		for _, item in ipairs(src.history) do
 			if type(item) == "table" then
-				d.history[#d.history + 1] = item
-				if #d.history > MAX_HISTORY then table.remove(d.history, 1) end
+				target.history[#target.history + 1] = item
+				if #target.history > MAX_HISTORY then table.remove(target.history, 1) end
 			end
 		end
 	end
-	if type(rawData.filters) == "table" then
+	if type(src.filters) == "table" then
 		for _, k in ipairs({"cats", "rules", "items", "ov"}) do
-			if type(rawData.filters[k]) == "table" then d.filters[k] = rawData.filters[k] end
+			if type(src.filters[k]) == "table" and next(src.filters[k]) ~= nil then
+				target.filters[k] = src.filters[k]
+			end
 		end
-		if type(rawData.filters.minProfitGlobal) == "string" and (rawData.filters.minProfitGlobal == "" or ParseMinProfit(rawData.filters.minProfitGlobal)) then
-			d.filters.minProfitGlobal = rawData.filters.minProfitGlobal
+		if type(src.filters.minProfitGlobal) == "string" and src.filters.minProfitGlobal ~= "" then
+			target.filters.minProfitGlobal = src.filters.minProfitGlobal
 		end
 	end
-	if type(rawData.optimized) == "boolean" then
-		d.optimized = rawData.optimized
+	if type(src.itemLimits) == "table" then
+		for k, v in pairs(src.itemLimits) do
+			if type(v) == "table" then
+				local cur = target.itemLimits[tostring(k)]
+				local m = tonumber(v.max) or 0
+				local b = tonumber(v.bought) or 0
+				if not cur then
+					target.itemLimits[tostring(k)] = {max = m, bought = b}
+				else
+					if m > (tonumber(cur.max) or 0) then cur.max = m end
+					if b > (tonumber(cur.bought) or 0) then cur.bought = b end
+				end
+			end
+		end
 	end
-	if type(rawData.autoHop) == "boolean" then
-		d.autoHop = rawData.autoHop
+	if type(src.optimized) == "boolean" then target.optimized = src.optimized end
+	if type(src.autoHop) == "boolean" then target.autoHop = src.autoHop end
+	if type(src.hopInterval) == "number" and src.hopInterval >= 10 and src.hopInterval <= 3600 then
+		target.hopInterval = math.floor(src.hopInterval)
 	end
-	if type(rawData.hopInterval) == "number" and rawData.hopInterval >= 10 and rawData.hopInterval <= 3600 then
-		d.hopInterval = math.floor(rawData.hopInterval)
+	if type(src.quarantineSeconds) == "number" then
+		target.quarantineSeconds = math.clamp(math.floor(src.quarantineSeconds), 172800, 259200)
 	end
-	if type(rawData.quarantineSeconds) == "number" then
-		d.quarantineSeconds = math.clamp(math.floor(rawData.quarantineSeconds), 172800, 259200)
-	end
-	if type(rawData.textColor) == "table" and #rawData.textColor >= 3 then
-		d.textColor = {
-			math.clamp(math.floor(tonumber(rawData.textColor[1]) or 244), 0, 255),
-			math.clamp(math.floor(tonumber(rawData.textColor[2]) or 248), 0, 255),
-			math.clamp(math.floor(tonumber(rawData.textColor[3]) or 255), 0, 255),
+	if type(src.textColor) == "table" and #src.textColor >= 3 then
+		target.textColor = {
+			math.clamp(math.floor(tonumber(src.textColor[1]) or 244), 0, 255),
+			math.clamp(math.floor(tonumber(src.textColor[2]) or 248), 0, 255),
+			math.clamp(math.floor(tonumber(src.textColor[3]) or 255), 0, 255),
 		}
 	end
-	if type(rawData.itemLimits) == "table" then
-		for k, v in pairs(rawData.itemLimits) do
-			if type(v) == "table" then
-				d.itemLimits[tostring(k)] = {max = tonumber(v.max) or 0, bought = tonumber(v.bought) or 0}
-			end
+end
+
+local function LoadState()
+	local d = DefaultState()
+	if type(env.SNIPER_LITE_STATE) == "table" then
+		MergeStateInto(d, env.SNIPER_LITE_STATE)
+	end
+	for _, p in ipairs(LegacySavePaths) do
+		local raw = ReadJsonFile(p)
+		if type(raw) == "table" then
+			MergeStateInto(d, raw)
 		end
 	end
-	d.updatedAt = tonumber(rawData.updatedAt) or 0
 	return d
 end
 
@@ -463,6 +428,19 @@ local State = LoadState()
 env.SNIPER_LITE_STATE = State
 
 local function SaveNow()
+	local diskCopy = ReadJsonFile(SavePath)
+	if type(diskCopy) == "table" then
+		if (tonumber(diskCopy.stats and diskCopy.stats.bought) or 0) > (tonumber(State.stats and State.stats.bought) or 0) then
+			if (tonumber(State.stats and State.stats.bought) or 0) == 0 then
+				State.stats.bought = tonumber(diskCopy.stats.bought) or 0
+				State.stats.spent = tonumber(diskCopy.stats.spent) or 0
+				State.stats.rap = tonumber(diskCopy.stats.rap) or 0
+			end
+		end
+		if type(diskCopy.history) == "table" and #diskCopy.history > #State.history and #State.history == 0 then
+			State.history = diskCopy.history
+		end
+	end
 	State.updatedAt = os.time()
 	env.SNIPER_LITE_STATE = State
 	WriteJsonFile(SavePath, State)
@@ -1045,6 +1023,7 @@ Quarantine = {
 
 Presets = {
 	Path = "ps99_presets_shared_v45.json",
+	LegacyPaths = {"ps99_presets_shared_v45.json", "ps99_sniper_presets_v44.json", "ps99_sniper_presets.json"},
 	Data = {active = "Default", presets = {}},
 	DefaultConfig = nil,
 }
@@ -1499,10 +1478,28 @@ function Presets:UnpackConfig(packed)
 	return result
 end
 
+function Presets:MergeRaw(raw)
+	if type(raw) ~= "table" or type(raw.presets) ~= "table" then return end
+	for pName, pVal in pairs(raw.presets) do
+		if type(pVal) == "table" and type(pVal.config) == "table" then
+			self.Data.presets[tostring(pName)] = self:Clone(pVal)
+		end
+	end
+	if type(raw.active) == "string" and self.Data.presets[raw.active] then
+		self.Data.active = raw.active
+	end
+end
+
 function Presets:Load()
-	local raw = ReadJsonFile(self.Path)
-	if type(raw) ~= "table" and type(env.PS99_SNIPER_PRESETS) == "table" then raw = env.PS99_SNIPER_PRESETS end
-	if type(raw) == "table" and type(raw.presets) == "table" then self.Data = raw end
+	if type(env.PS99_SNIPER_PRESETS) == "table" then
+		self:MergeRaw(env.PS99_SNIPER_PRESETS)
+	end
+	for _, p in ipairs(self.LegacyPaths) do
+		local raw = ReadJsonFile(p)
+		if type(raw) == "table" then
+			self:MergeRaw(raw)
+		end
+	end
 	self.Data.presets = self.Data.presets or {}
 	self.Data.active = self.Data.active or "Default"
 	local createdDefault = false
@@ -1518,7 +1515,7 @@ function Presets:Load()
 	end
 	if not self.Data.presets[self.Data.active] then self.Data.active = "Default" end
 	env.PS99_SNIPER_PRESETS = self.Data
-	if createdDefault or type(raw) ~= "table" then self:Save() end
+	if createdDefault then self:Save() end
 end
 
 function Presets:Save()
@@ -2103,7 +2100,7 @@ local function BuildUI()
 				if type(lim) == "table" then lim.bought = 0 end
 			end
 			ClearHistoryRows()
-			SaveNow()
+			WriteJsonFile(SavePath, State)
 			pcall(RebuildFilterList)
 		else
 			resetArmedAt = os.clock()
@@ -2972,14 +2969,29 @@ end
 local Network = ReplicatedStorage:FindFirstChild("Network") or ReplicatedStorage:WaitForChild("Network", 15)
 local PurchaseThing = Network and (Network:FindFirstChild("Booths_RequestPurchase") or Network:WaitForChild("Booths_RequestPurchase", 15))
 
-if not BoothCmds or not Currency or type(Currency.Get) ~= "function" or not Network or not PurchaseThing or type(PurchaseThing.InvokeServer) ~= "function" then
+if not Currency or type(Currency.Get) ~= "function" or not Network or not PurchaseThing or type(PurchaseThing.InvokeServer) ~= "function" then
 	SetStatus("Ошибка модулей Plaza (ожидание/UI активен)")
 	swarn("Не найдены модули/ремоуты или заблокирован require/InvokeServer")
 	return
 end
 
-local okInitGems, initGems = pcall(Currency.Get, "Diamonds")
-DiamondCount = (okInitGems and type(initGems) == "number") and initGems or 0
+local function SyncDiamonds()
+	if Currency and type(Currency.Get) == "function" then
+		local ok, v = pcall(Currency.Get, "Diamonds")
+		if ok and type(v) == "number" then
+			DiamondCount = v
+			return DiamondCount
+		end
+	end
+	local ls = LocalPlayer:FindFirstChild("leaderstats")
+	local d = ls and (ls:FindFirstChild("Diamonds") or ls:FindFirstChild("Gems"))
+	if d and type(d.Value) == "number" then
+		DiamondCount = d.Value
+	end
+	return DiamondCount
+end
+
+SyncDiamonds()
 slog("Баланс гемов:", DiamondCount)
 SetStatus("Снайпер активен")
 
@@ -3041,23 +3053,16 @@ local function BuildItemFromData(rawCat, id, inner)
 	if not id then return nil end
 	local normCat = NormalizeClass(rawCat)
 	local pluralMap = {
-		Pet = "Pets",
-		Enchant = "Enchants",
-		Egg = "Eggs",
-		Lootbox = "Lootboxes",
-		Ultimate = "Ultimates",
-		Misc = "MiscItems",
-		Potion = "Potions",
+		Pet = "Pets", Enchant = "Enchants", Egg = "Eggs", Lootbox = "Lootboxes",
+		Ultimate = "Ultimates", Misc = "MiscItems", Potion = "Potions",
 	}
 	local candidates = {}
 	if type(rawCat) == "string" then table.insert(candidates, rawCat) end
 	if normCat and normCat ~= rawCat then table.insert(candidates, normCat) end
 	if normCat and pluralMap[normCat] then table.insert(candidates, pluralMap[normCat]) end
 	if normCat == "Misc" then
-		table.insert(candidates, "Misc")
-		table.insert(candidates, "MiscItems")
-		table.insert(candidates, "Consumable")
-		table.insert(candidates, "Consumables")
+		table.insert(candidates, "Misc"); table.insert(candidates, "MiscItems")
+		table.insert(candidates, "Consumable"); table.insert(candidates, "Consumables")
 	end
 
 	for _, cName in ipairs(candidates) do
@@ -3179,36 +3184,27 @@ local function RecordBuy(DisplayName, Quantity, ItemPrice, Rap)
 end
 
 local function Purchase(UserId, ListingUid, Quantity, DisplayName, Rap, ItemPrice, Icon)
-	local args = {
-		UserId,
-		{[ListingUid] = Quantity},
-		{
-			Caller = {
-				LineNumber = 527,
-				ScriptClass = "ModuleScript",
-				Variadic = false,
-				Traceback = "ReplicatedStorage.Library.Client.BoothCmds:527 function PromptPurchase2\nReplicatedStorage.Library.Client.BoothCmds:654 function promptOtherPlayerBooth2\nReplicatedStorage.Library.Client.BoothCmds:157",
-				ScriptPath = "ReplicatedStorage.Library.Client.BoothCmds",
-				FunctionName = "PromptPurchase2",
-				Handle = "function: 0x0000000000000000",
-				ScriptType = "Instance",
-				ParameterCount = 2,
-				SourceIdentifier = "ReplicatedStorage.Library.Client.BoothCmds"
-			}
-		}
-	}
-
-	local Success, Result = pcall(function()
-		return PurchaseThing:InvokeServer(UnpackFn(args))
+	local payloadMap = {[ListingUid] = Quantity}
+	local ok1, res1 = pcall(function()
+		return PurchaseThing:InvokeServer(UserId, payloadMap)
 	end)
-
-	slog("PurchaseThing:", DisplayName, "x" .. tostring(Quantity), "Success=", tostring(Success), "Result=", tostring(Result))
-
-	if Success and Result then
+	slog("PurchaseThing v1:", DisplayName, "x" .. tostring(Quantity), "ok=", tostring(ok1), "res=", tostring(res1))
+	if ok1 and res1 then
 		RecordBuy(DisplayName, Quantity, ItemPrice, Rap)
 		SendWebhook(DisplayName, Quantity, ItemPrice, Rap, Icon)
 		return true
 	end
+
+	local ok2, res2 = pcall(function()
+		return PurchaseThing:InvokeServer(UserId, ListingUid, Quantity)
+	end)
+	slog("PurchaseThing v2:", DisplayName, "x" .. tostring(Quantity), "ok=", tostring(ok2), "res=", tostring(res2))
+	if ok2 and res2 then
+		RecordBuy(DisplayName, Quantity, ItemPrice, Rap)
+		SendWebhook(DisplayName, Quantity, ItemPrice, Rap, Icon)
+		return true
+	end
+
 	return false
 end
 
@@ -3259,7 +3255,7 @@ local function PercentOffRap(rule, cost, rap)
 	local minPct = tonumber((tostring(rule.PercentOffRap):gsub("%%", ""))) or 0
 	if minPct <= 0 then return true end
 	if not rap or rap <= 0 then
-		return false
+		return true
 	end
 	if ((rap - cost) / rap) * 100 < minPct then
 		return false
@@ -3389,7 +3385,7 @@ local function DebugSkip(tag, key, info)
 end
 
 local function ProcessListing(ownerId, uid, v, key)
-	local ItemPrice = rawget(v, "DiamondCost")
+	local ItemPrice = rawget(v, "DiamondCost") or rawget(v, "diamondCost") or rawget(v, "Cost")
 	if type(ItemPrice) ~= "number" or ItemPrice <= 0 then
 		DebugSkip("BAD_PRICE", key, "uid=" .. tostring(uid) .. " cost=" .. tostring(ItemPrice))
 		return
@@ -3408,11 +3404,7 @@ local function ProcessListing(ownerId, uid, v, key)
 	local cls = NormalizeClass(rawClass)
 
 	if not cls then
-		DebugSkip("NO_CLASS", key, "rawClass=" .. tostring(rawClass) .. " dataKeys=" .. table.concat((function()
-			local t = {}
-			if type(data) == "table" then for k in pairs(data) do t[#t + 1] = tostring(k) end end
-			return t
-		end)(), ","))
+		DebugSkip("NO_CLASS", key, "rawClass=" .. tostring(rawClass))
 		return
 	end
 	if RT.disabledCat[cls] then
@@ -3441,7 +3433,7 @@ local function ProcessListing(ownerId, uid, v, key)
 	end
 	local name = resolvedName
 	if not name or name == "" then
-		DebugSkip("NO_NAME", key, "cls=" .. tostring(cls) .. " rawId=" .. tostring(type(data) == "table" and (rawget(data, "id") or rawget(data, "_id") or rawget(data, "Name")) or nil))
+		DebugSkip("NO_NAME", key, "cls=" .. tostring(cls))
 		return
 	end
 	if IsBlacklisted(name, cls) then
@@ -3498,8 +3490,9 @@ local function ProcessListing(ownerId, uid, v, key)
 		end
 	end
 
+	SetStatus("Покупка: " .. tostring(name) .. " x" .. tostring(qty) .. " за " .. Suffix(ItemPrice * qty))
 	TeleportToBooth(ownerId)
-	task.wait(0.08)
+	task.wait(0.05)
 
 	local icon = (type(itemObj) == "table" and type(itemObj.GetIcon) == "function" and select(2, pcall(function() return itemObj:GetIcon() end))) or ""
 	Attempted[key] = {ts = os.clock(), ok = false}
@@ -3512,6 +3505,8 @@ local function ProcessListing(ownerId, uid, v, key)
 			pcall(RebuildFilterList)
 		end
 		pcall(RefreshUI)
+	else
+		SetStatus("Не удалось купить " .. tostring(name) .. " (проверь консоль)")
 	end
 end
 
@@ -3520,12 +3515,13 @@ ScanBooths = function()
 	Busy = true
 	BusySince = os.clock()
 	ClearTable(Seen)
+	SyncDiamonds()
 	pcall(function()
 		local booths = CollectBooths()
 		if #booths == 0 then
 			SetStatus("Лавки не найдены (ожидание/хоп)")
 		else
-			SetStatus("Сканирую лавок: " .. tostring(#booths))
+			SetStatus("Сканирую лавок: " .. tostring(#booths) .. " | Гем: " .. Suffix(DiamondCount))
 		end
 		for _, b in ipairs(booths) do
 			if not Alive or Teleporting then break end
@@ -3575,11 +3571,8 @@ end)
 
 task.spawn(function()
 	while Alive do
-		if not Busy and Currency and type(Currency.Get) == "function" then
-			local ok, v = pcall(Currency.Get, "Diamonds")
-			if ok and type(v) == "number" then
-				DiamondCount = v
-			end
+		if not Busy then
+			SyncDiamonds()
 		end
 		task.wait(1)
 	end
