@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.9 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v5 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.9 Lite"
+local SCRIPT_VERSION = "v5 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -249,6 +249,11 @@ local ClassAliases = {
 	["Ultimate"] = "Ultimate", ["Ultimates"] = "Ultimate",
 	["Misc"] = "Misc", ["MiscItems"] = "Misc", ["Consumable"] = "Misc", ["Consumables"] = "Misc", ["Key"] = "Misc", ["Keys"] = "Misc",
 	["Potion"] = "Potion", ["Potions"] = "Potion"
+}
+
+local RomanToNum = {
+	["i"] = 1, ["ii"] = 2, ["iii"] = 3, ["iv"] = 4, ["v"] = 5,
+	["vi"] = 6, ["vii"] = 7, ["viii"] = 8, ["ix"] = 9, ["x"] = 10
 }
 
 local function NormalizeClass(rawClass)
@@ -1016,21 +1021,23 @@ MarketUI = {
 function MarketSync:NormalizeName(value)
 	local s = tostring(value or ""):lower()
 	s = s:gsub("™", ""):gsub("®", ""):gsub("’", "'")
+	s = s:gsub("[%p]", " ")
 	s = s:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
-	s = s:gsub("%s+x$", " 10"):gsub("%s+ix$", " 9"):gsub("%s+viii$", " 8"):gsub("%s+vii$", " 7")
-	s = s:gsub("%s+vi$", " 6"):gsub("%s+iv$", " 4"):gsub("%s+v$", " 5")
-	s = s:gsub("%s+iii$", " 3"):gsub("%s+ii$", " 2"):gsub("%s+i$", " 1")
-	s = s:gsub("[^%w%s]", ""):gsub("%s+", " ")
+	s = s:gsub("%s+potions?$", ""):gsub("%s+enchants?$", ""):gsub("%s+books?$", "")
+	s = s:gsub("%f[%w](x|ix|viii|vii|vi|iv|v|iii|ii|i)%f[%W]", function(r)
+		return tostring(RomanToNum[r] or r)
+	end)
+	s = s:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
 	return s
 end
 
 function MarketSync:NormalizeCategory(raw)
 	local s = tostring(raw or ""):lower()
 	if s == "huge" or s == "titanic" or s == "gargantuan" or s == "pet" or s == "pets" then return "Pet" end
-	if s:find("potion") then return "Potion" end
+	if s:find("potion") or s:find("cocktail") then return "Potion" end
+	if s:find("enchant") or s:find("book") then return "Enchant" end
 	if s:find("egg") then return "Egg" end
 	if s:find("loot") or s:find("gift") then return "Lootbox" end
-	if s:find("enchant") or s:find("book") then return "Enchant" end
 	if s:find("ultimate") then return "Ultimate" end
 	if s:find("misc") or s:find("consumable") or s:find("key") or s:find("boost") then return "Misc" end
 	return NormalizeClass(raw) or "Misc"
@@ -2376,7 +2383,7 @@ local function BuildUI()
 
 	local addBar = New("Frame", {Size = UDim2.new(1, 0, 0, 30), Position = UDim2.fromOffset(0, 34), BackgroundTransparency = 1}, marketTop)
 	local manualNameBox = Box(addBar, "", {
-		Size = UDim2.new(0.62, -4, 1, 0), PlaceholderText = "Имя предмета (например: Coins VII, XP Potion III)...",
+		Size = UDim2.new(0.62, -4, 1, 0), PlaceholderText = "Имя предмета (например: Lucky II Potion, Coins VII)...",
 		PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Left
 	})
 	Pad(manualNameBox, 8, 0)
@@ -2394,7 +2401,11 @@ local function BuildUI()
 		end
 		local norm = MarketSync:NormalizeName(chosenName)
 		local known = MarketSync.ByName[norm]
-		local itemObj = known or {name = chosenName, category = MarketUI.SelectedCat ~= "Auto" and MarketUI.SelectedCat or "Misc", rap = 0}
+		local fallbackCat = MarketUI.SelectedCat ~= "Auto" and MarketUI.SelectedCat
+			or (chosenName:lower():find("enchant") and "Enchant")
+			or (chosenName:lower():find("potion") and "Potion")
+			or "Misc"
+		local itemObj = known or {name = chosenName, category = fallbackCat, rap = 0}
 		local ok, msg = MarketUI:AddItem(itemObj, MarketUI.SelectedCat, customPriceBox.Text, MarketUI.CustomPercent)
 		manualBuyBtn.Text = ok and "Добавлено" or msg
 		if ok then
@@ -2989,46 +3000,40 @@ end
 
 local function ResolveItemObj(rawListing)
 	local item = type(rawListing) == "table" and (rawget(rawListing, "Item") or rawget(rawListing, "item")) or nil
+	local data = type(rawListing) == "table" and (rawget(rawListing, "ItemData") or rawget(rawListing, "itemData") or rawget(rawListing, "_data") or (type(item) == "table" and rawget(item, "_data")) or rawListing) or nil
+	local inner = type(data) == "table" and (type(rawget(data, "_data")) == "table" and rawget(data, "_data") or data) or nil
+
 	if type(item) == "table" and type(item.GetName) == "function" then
-		return item, rawget(item, "_data")
+		return item, inner
 	end
-	local data = type(rawListing) == "table" and (rawget(rawListing, "ItemData") or rawget(rawListing, "itemData") or rawget(rawListing, "_data") or rawListing) or nil
-	if type(data) == "table" and ItemsLib then
-		local inner = type(rawget(data, "_data")) == "table" and rawget(data, "_data") or data
-		local rawCat = rawget(data, "Category") or rawget(data, "Class") or rawget(inner, "Category") or rawget(inner, "Class")
+
+	if type(inner) == "table" and ItemsLib and type(ItemsLib) == "table" then
+		local rawCat = (type(item) == "table" and item.Class) or rawget(data, "Category") or rawget(data, "Class") or rawget(inner, "Category") or rawget(inner, "Class")
 		if type(rawCat) == "table" then
 			rawCat = rawCat.Name or rawCat._id or rawCat.id
 		end
 		local normCat = NormalizeClass(rawCat)
-		local id = rawget(data, "id") or rawget(inner, "id")
-		if id and type(ItemsLib) == "table" then
-			local pluralMap = {
-				Pet = "Pets",
-				Enchant = "Enchants",
-				Egg = "Eggs",
-				Lootbox = "Lootboxes",
-				Ultimate = "Ultimates",
-				Misc = "MiscItems",
-				Potion = "Potions",
-			}
+		local id = rawget(inner, "id") or rawget(inner, "Name")
+		if id then
 			local candidates = {}
 			if type(rawCat) == "string" then table.insert(candidates, rawCat) end
-			if normCat and normCat ~= rawCat then table.insert(candidates, normCat) end
-			if normCat and pluralMap[normCat] then table.insert(candidates, pluralMap[normCat]) end
-			if normCat == "Misc" then
-				table.insert(candidates, "Consumable")
-				table.insert(candidates, "Consumables")
-				table.insert(candidates, "Misc")
-			elseif normCat == "Potion" then
+			if normCat == "Potion" then
 				table.insert(candidates, "Potions")
 				table.insert(candidates, "Potion")
 			elseif normCat == "Enchant" then
 				table.insert(candidates, "Enchants")
 				table.insert(candidates, "Enchant")
+			elseif normCat == "Misc" then
+				table.insert(candidates, "MiscItems")
+				table.insert(candidates, "Consumable")
+				table.insert(candidates, "Misc")
+			elseif normCat then
+				table.insert(candidates, normCat)
+				table.insert(candidates, normCat .. "s")
 			end
 			for _, cName in ipairs(candidates) do
 				local ok, built = pcall(function()
-					if ItemsLib[cName] and type(ItemsLib[cName]) == "function" then
+					if type(ItemsLib[cName]) == "function" then
 						return ItemsLib[cName](id, inner)
 					end
 				end)
@@ -3037,9 +3042,9 @@ local function ResolveItemObj(rawListing)
 				end
 			end
 		end
-		return item, inner
 	end
-	return item, data
+
+	return item, inner
 end
 
 local function GetItemRap(itemObj, className, itemId, data, displayName)
@@ -3130,13 +3135,13 @@ end
 
 local function ConfigHelper(entries, name, itemObj)
 	if type(entries) ~= "table" then return nil end
-	local normName = (MarketSync and MarketSync.NormalizeName) and MarketSync:NormalizeName(name) or tostring(name or ""):lower()
+	local normName = MarketSync:NormalizeName(name)
 	for _, rule in ipairs(entries) do
 		if not RT.disabledRule[rule] and CheckVariants(rule, itemObj) then
 			local dis = RT.disabledItem[rule]
 			for _, entry in ipairs(rule) do
 				if not (dis and dis[entry]) then
-					local normEntry = (MarketSync and MarketSync.NormalizeName) and MarketSync:NormalizeName(entry) or tostring(entry or ""):lower()
+					local normEntry = MarketSync:NormalizeName(entry)
 					if entry == name or (normName ~= "" and normEntry == normName) or entry == "All" then return rule
 					elseif entry == "All Huges" and itemObj and itemObj.IsHuge and itemObj:IsHuge() then return rule
 					elseif entry == "All Titanics" and itemObj and itemObj.IsTitanic and itemObj:IsTitanic() then return rule
@@ -3295,25 +3300,6 @@ local function ProcessListing(ownerId, uid, v, key)
 	local data = resolvedData or rawget(v, "ItemData") or (type(itemObj) == "table" and rawget(itemObj, "_data")) or {}
 	local rawClass = (type(itemObj) == "table" and itemObj.Class) or (type(data) == "table" and (rawget(data, "Category") or rawget(data, "Class")))
 	local cls = NormalizeClass(rawClass)
-	if not cls then
-		local baseId = type(data) == "table" and tostring(rawget(data, "id") or rawget(data, "Name") or "") or ""
-		local lowId = baseId:lower()
-		if lowId:find("potion") or lowId:find("cocktail") or lowId:find("xp") then
-			cls = "Potion"
-		elseif lowId:find("enchant") or lowId:find("book") then
-			cls = "Enchant"
-		elseif lowId:find("egg") and not lowId:find("huge") then
-			cls = "Egg"
-		elseif lowId:find("gift") or lowId:find("loot") then
-			cls = "Lootbox"
-		else
-			cls = "Misc"
-		end
-	end
-	if RT.disabledCat[cls] then return end
-
-	local maxCat = CategoryMaxPrice[cls]
-	if not maxCat or ItemPrice > maxCat then return end
 
 	local resolvedName = nil
 	if type(itemObj) == "table" and type(itemObj.GetName) == "function" then
@@ -3328,6 +3314,25 @@ local function ProcessListing(ownerId, uid, v, key)
 			resolvedName = tostring(baseId) .. RomanTier(rawget(data, "tn"))
 		end
 	end
+
+	if not cls or cls == "Misc" then
+		local checkStr = (tostring(resolvedName or "") .. " " .. tostring(type(data) == "table" and (rawget(data, "id") or "") or "")):lower()
+		if checkStr:find("potion") or checkStr:find("cocktail") or checkStr:find("lucky") or checkStr:find("xp") or checkStr:find("coins") or checkStr:find("speed") or checkStr:find("treasure") then
+			if Config["Potion"] and ConfigHelper(Config["Potion"], resolvedName or "", itemObj) then
+				cls = "Potion"
+			end
+		end
+		if (not cls or cls == "Misc") and Config["Enchant"] and ConfigHelper(Config["Enchant"], resolvedName or "", itemObj) then
+			cls = "Enchant"
+		end
+		if not cls then cls = "Misc" end
+	end
+
+	if RT.disabledCat[cls] then return end
+
+	local maxCat = CategoryMaxPrice[cls]
+	if not maxCat or ItemPrice > maxCat then return end
+
 	local name = resolvedName
 	if not name or IsBlacklisted(name, cls) then return end
 
