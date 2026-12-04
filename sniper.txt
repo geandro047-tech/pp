@@ -1,14 +1,13 @@
 -- ============================================================================
--- PS99 SNIPER v4.8 Fix (SAVE RECOVERY + RELIABLE PURCHASE + LIVE DIAGNOSTICS)
+-- PS99 SNIPER v4.4 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.8 Fix"
+local SCRIPT_VERSION = "v4.5 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
-local SCAN_INTERVAL = 0.8
+local SCAN_INTERVAL = 1.2
 local MAX_HISTORY = 300
 local HISTORY_ROWS = 120
-local ATTEMPT_RETRY_COOLDOWN = 4
 
 local function ClearTable(tbl)
 	if type(tbl) ~= "table" then return end
@@ -58,7 +57,7 @@ pcall(function()
 end)
 
 pcall(function()
-	if ReplicatedFirst and type(ReplicatedFirst.RemoveDefaultLoadingScreen) == "function" then
+	if type(ReplicatedFirst.RemoveDefaultLoadingScreen) == "function" then
 		ReplicatedFirst:RemoveDefaultLoadingScreen()
 	end
 end)
@@ -99,6 +98,7 @@ end
 local Alive = true
 local Connections = {}
 local GuiRoot = nil
+local MarketGuiRoot = nil
 local Teleporting = false
 local HopElapsed = 0
 local BusySince = 0
@@ -119,6 +119,10 @@ local function StopScript()
 	if GuiRoot then
 		pcall(function() GuiRoot:Destroy() end)
 		GuiRoot = nil
+	end
+	if MarketGuiRoot then
+		pcall(function() MarketGuiRoot:Destroy() end)
+		MarketGuiRoot = nil
 	end
 end
 env.SNIPER_LITE_STOP = StopScript
@@ -145,18 +149,68 @@ end
 local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf"
 
 local Blacklist = {
-	"Axolotl Pack", "Pog Pack", "Ninja Pack", "BIG Pack", "Meme Pack", "Retro Pack",
-	"Nightmare Pack", "Fantasy Pack", "Superhero Pack", "Super Hero Pack", "Ghostly Pack", "Anime Pack",
-	"Camo Axolotl", "Chill Axolotl", "Nature Axolotl", "Fancy Axolotl", "Huge Storm Axolotl",
-	"Pog Dog", "Pog Dragon", "Pog Monkey", "Pog Shark", "Huge Pog Cat",
-	"Ninja Snake", "Ninja Otter", "Kung Fu Monkey", "Sensei Penguin", "Huge Ninja Capybara",
-	"Empyrean Lion", "Tech Chest Mimic", "Red Balloon Panda", "Blue BIG Maskot",
-	"Huge Arcane Dominus", "Titanic Signature BIG Maskot", "Noob", "Hippomelon", "Hot Dooooog",
-	"Huge Hubert", "Titanic Pop Cat", "Gamer Shiba", "Error Cat", "Pixel Dragon",
-	"Retro Bulldog", "Huge Arcade Dog", "Hellhound", "Immortuus", "Ghoul Horse",
-	"Phantom Wolf", "Huge Nightmare Dog", "Lumi Axolotl", "Fairy Moth", "Hydra Cat",
-	"Wicked Agony", "Huge Blurred Axolotl", "Titanic Cupcake Pegasus", "Super Seal",
-	"Super Bat", "Super Axolotl", "Huge Super Spider", "Titanic Super Wolf",
+	-- 12 паков (Week 1 + Week 2 + оба варианта написания Superhero / Super Hero)
+	"Axolotl Pack",
+	"Pog Pack",
+	"Ninja Pack",
+	"BIG Pack",
+	"Meme Pack",
+	"Retro Pack",
+	"Nightmare Pack",
+	"Fantasy Pack",
+	"Superhero Pack",
+	"Super Hero Pack",
+	"Ghostly Pack",
+	"Anime Pack",
+
+	-- Все 46 карт из Trading Cards Event 2025 (базовые имена; Golden/Rainbow/Shiny/Card отсекаются в IsBlacklisted)
+	"Camo Axolotl",
+	"Chill Axolotl",
+	"Nature Axolotl",
+	"Fancy Axolotl",
+	"Huge Storm Axolotl",
+	"Pog Dog",
+	"Pog Dragon",
+	"Pog Monkey",
+	"Pog Shark",
+	"Huge Pog Cat",
+	"Ninja Snake",
+	"Ninja Otter",
+	"Kung Fu Monkey",
+	"Sensei Penguin",
+	"Huge Ninja Capybara",
+	"Empyrean Lion",
+	"Tech Chest Mimic",
+	"Red Balloon Panda",
+	"Blue BIG Maskot",
+	"Huge Arcane Dominus",
+	"Titanic Signature BIG Maskot",
+	"Noob",
+	"Hippomelon",
+	"Hot Dooooog",
+	"Huge Hubert",
+	"Titanic Pop Cat",
+	"Gamer Shiba",
+	"Error Cat",
+	"Pixel Dragon",
+	"Retro Bulldog",
+	"Huge Arcade Dog",
+	"Hellhound",
+	"Immortuus",
+	"Ghoul Horse",
+	"Phantom Wolf",
+	"Huge Nightmare Dog",
+	"Lumi Axolotl",
+	"Fairy Moth",
+	"Hydra Cat",
+	"Wicked Agony",
+	"Huge Blurred Axolotl",
+	"Titanic Cupcake Pegasus",
+	"Super Seal",
+	"Super Bat",
+	"Super Axolotl",
+	"Huge Super Spider",
+	"Titanic Super Wolf",
 }
 
 local BlacklistSet = {}
@@ -167,10 +221,16 @@ end
 local function IsBlacklisted(name, cls)
 	local s = tostring(name or ""):lower()
 	if s == "" then return false end
+
 	local base = s
-		:gsub("^%s+", ""):gsub("%s+$", "")
-		:gsub("^shiny%s+", ""):gsub("^golden%s+", ""):gsub("^rainbow%s+", "")
+		:gsub("^%s+", "")
+		:gsub("%s+$", "")
+		:gsub("^shiny%s+", "")
+		:gsub("^golden%s+", "")
+		:gsub("^rainbow%s+", "")
+		:gsub("^shiny%s+", "")
 		:gsub("%s+card$", "")
+
 	if BlacklistSet[s] or BlacklistSet[base] then
 		if s:find("%f[%a]card%f[%A]") or s:find("%f[%a]pack%f[%A]") or tostring(cls or ""):lower() == "card" then
 			return true
@@ -179,6 +239,7 @@ local function IsBlacklisted(name, cls)
 			return true
 		end
 	end
+
 	return false
 end
 
@@ -243,7 +304,7 @@ local ClassAliases = {
 
 local function NormalizeClass(rawClass)
 	if type(rawClass) == "table" then
-		rawClass = rawClass.Name or rawClass._id or rawClass.id or rawClass.name
+		rawClass = rawClass.Name or rawClass._id or rawClass.id
 	end
 	if type(rawClass) ~= "string" then return nil end
 	return ClassAliases[rawClass] or rawClass
@@ -289,31 +350,16 @@ local function FormatPct(n)
 	return tostring(n) .. "%"
 end
 
-local function ParseMinProfit(s)
-	local clean = tostring(s or ""):gsub("%s", ""):lower()
-	if clean == "" then return nil, "" end
-	local num, suf = clean:match("^(%d+%.?%d*)([kmbt]?)$")
-	if not num then return nil, nil end
-	return tonumber(num) * (Suffixes[suf] or 1), clean
-end
-
 -- ============================================================================
--- ВОССТАНОВЛЕНИЕ И БЕЗОПАСНОЕ СОХРАНЕНИЕ ДАННЫХ
+-- ОБЩИЕ СОХРАНЕНИЯ ДЛЯ ВСЕХ АККАУНТОВ (JSON + ENV)
 -- ============================================================================
 local SavePath = "ps99_sniper_shared_v45.json"
-local LegacySavePaths = {
-	"ps99_sniper_shared_v45.json",
-	"ps99_sniper_state_v44.json",
-	"ps99_sniper_state.json",
-	"ps99_sniper_v44.json",
-}
 
 local function DefaultState()
 	return {
 		stats = {bought = 0, spent = 0, rap = 0, startedAt = os.time()},
 		history = {},
-		filters = {cats = {}, rules = {}, items = {}, ov = {}, minProfitGlobal = ""},
-		itemLimits = {},
+		filters = {cats = {}, rules = {}, items = {}, ov = {}},
 		optimized = false,
 		autoHop = DEFAULT_AUTO_HOP,
 		hopInterval = DEFAULT_HOP_SECONDS,
@@ -347,80 +393,52 @@ local function WriteJsonFile(path, tbl)
 	end
 end
 
-local function MergeStateInto(target, src)
-	if type(src) ~= "table" then return end
-	if type(src.stats) == "table" then
-		if (tonumber(src.stats.bought) or 0) > (tonumber(target.stats.bought) or 0) then
-			target.stats.bought = tonumber(src.stats.bought) or 0
-			target.stats.spent = tonumber(src.stats.spent) or 0
-			target.stats.rap = tonumber(src.stats.rap) or 0
-		end
-		if type(src.stats.startedAt) == "number" and src.stats.startedAt > 0 then
-			target.stats.startedAt = src.stats.startedAt
-		end
-	end
-	if type(src.history) == "table" and #src.history > #target.history then
-		target.history = {}
-		for _, item in ipairs(src.history) do
-			if type(item) == "table" then
-				target.history[#target.history + 1] = item
-				if #target.history > MAX_HISTORY then table.remove(target.history, 1) end
-			end
-		end
-	end
-	if type(src.filters) == "table" then
-		for _, k in ipairs({"cats", "rules", "items", "ov"}) do
-			if type(src.filters[k]) == "table" and next(src.filters[k]) ~= nil then
-				target.filters[k] = src.filters[k]
-			end
-		end
-		if type(src.filters.minProfitGlobal) == "string" and src.filters.minProfitGlobal ~= "" then
-			target.filters.minProfitGlobal = src.filters.minProfitGlobal
-		end
-	end
-	if type(src.itemLimits) == "table" then
-		for k, v in pairs(src.itemLimits) do
-			if type(v) == "table" then
-				local cur = target.itemLimits[tostring(k)]
-				local m = tonumber(v.max) or 0
-				local b = tonumber(v.bought) or 0
-				if not cur then
-					target.itemLimits[tostring(k)] = {max = m, bought = b}
-				else
-					if m > (tonumber(cur.max) or 0) then cur.max = m end
-					if b > (tonumber(cur.bought) or 0) then cur.bought = b end
-				end
-			end
-		end
-	end
-	if type(src.optimized) == "boolean" then target.optimized = src.optimized end
-	if type(src.autoHop) == "boolean" then target.autoHop = src.autoHop end
-	if type(src.hopInterval) == "number" and src.hopInterval >= 10 and src.hopInterval <= 3600 then
-		target.hopInterval = math.floor(src.hopInterval)
-	end
-	if type(src.quarantineSeconds) == "number" then
-		target.quarantineSeconds = math.clamp(math.floor(src.quarantineSeconds), 172800, 259200)
-	end
-	if type(src.textColor) == "table" and #src.textColor >= 3 then
-		target.textColor = {
-			math.clamp(math.floor(tonumber(src.textColor[1]) or 244), 0, 255),
-			math.clamp(math.floor(tonumber(src.textColor[2]) or 248), 0, 255),
-			math.clamp(math.floor(tonumber(src.textColor[3]) or 255), 0, 255),
-		}
-	end
-end
-
 local function LoadState()
 	local d = DefaultState()
-	if type(env.SNIPER_LITE_STATE) == "table" then
-		MergeStateInto(d, env.SNIPER_LITE_STATE)
+	local rawData = ReadJsonFile(SavePath)
+	if type(rawData) ~= "table" and type(env.SNIPER_LITE_STATE) == "table" then
+		rawData = env.SNIPER_LITE_STATE
 	end
-	for _, p in ipairs(LegacySavePaths) do
-		local raw = ReadJsonFile(p)
-		if type(raw) == "table" then
-			MergeStateInto(d, raw)
+
+	if type(rawData) ~= "table" then return d end
+	if type(rawData.stats) == "table" then
+		for k, v in pairs(d.stats) do
+			if type(rawData.stats[k]) == "number" then d.stats[k] = rawData.stats[k] end
 		end
 	end
+	if type(rawData.history) == "table" then
+		for _, item in ipairs(rawData.history) do
+			if type(item) == "table" then
+				d.history[#d.history + 1] = item
+				if #d.history > MAX_HISTORY then table.remove(d.history, 1) end
+			end
+		end
+	end
+	if type(rawData.filters) == "table" then
+		for _, k in ipairs({"cats", "rules", "items", "ov"}) do
+			if type(rawData.filters[k]) == "table" then d.filters[k] = rawData.filters[k] end
+		end
+	end
+	if type(rawData.optimized) == "boolean" then
+		d.optimized = rawData.optimized
+	end
+	if type(rawData.autoHop) == "boolean" then
+		d.autoHop = rawData.autoHop
+	end
+	if type(rawData.hopInterval) == "number" and rawData.hopInterval >= 10 and rawData.hopInterval <= 3600 then
+		d.hopInterval = math.floor(rawData.hopInterval)
+	end
+	if type(rawData.quarantineSeconds) == "number" then
+		d.quarantineSeconds = math.clamp(math.floor(rawData.quarantineSeconds), 172800, 259200)
+	end
+	if type(rawData.textColor) == "table" and #rawData.textColor >= 3 then
+		d.textColor = {
+			math.clamp(math.floor(tonumber(rawData.textColor[1]) or 244), 0, 255),
+			math.clamp(math.floor(tonumber(rawData.textColor[2]) or 248), 0, 255),
+			math.clamp(math.floor(tonumber(rawData.textColor[3]) or 255), 0, 255),
+		}
+	end
+	d.updatedAt = tonumber(rawData.updatedAt) or 0
 	return d
 end
 
@@ -428,62 +446,9 @@ local State = LoadState()
 env.SNIPER_LITE_STATE = State
 
 local function SaveNow()
-	local diskCopy = ReadJsonFile(SavePath)
-	if type(diskCopy) == "table" then
-		if (tonumber(diskCopy.stats and diskCopy.stats.bought) or 0) > (tonumber(State.stats and State.stats.bought) or 0) then
-			if (tonumber(State.stats and State.stats.bought) or 0) == 0 then
-				State.stats.bought = tonumber(diskCopy.stats.bought) or 0
-				State.stats.spent = tonumber(diskCopy.stats.spent) or 0
-				State.stats.rap = tonumber(diskCopy.stats.rap) or 0
-			end
-		end
-		if type(diskCopy.history) == "table" and #diskCopy.history > #State.history and #State.history == 0 then
-			State.history = diskCopy.history
-		end
-	end
 	State.updatedAt = os.time()
 	env.SNIPER_LITE_STATE = State
 	WriteJsonFile(SavePath, State)
-end
-
-local function NormItemKey(name)
-	return tostring(name or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
-end
-
-local function GetItemLimit(name)
-	local e = State.itemLimits[NormItemKey(name)]
-	if type(e) ~= "table" then return nil, 0 end
-	local max = tonumber(e.max) or 0
-	return (max > 0 and max or nil), (tonumber(e.bought) or 0)
-end
-
-local function SetItemLimit(name, max)
-	local k = NormItemKey(name)
-	max = math.max(0, math.floor(tonumber(max) or 0))
-	State.itemLimits[k] = State.itemLimits[k] or {max = 0, bought = 0}
-	State.itemLimits[k].max = max
-	SaveNow()
-end
-
-local function ResetItemLimit(name)
-	local k = NormItemKey(name)
-	if State.itemLimits[k] then
-		State.itemLimits[k].bought = 0
-		SaveNow()
-	end
-end
-
-local function BumpItemBought(name, qty)
-	local k = NormItemKey(name)
-	State.itemLimits[k] = State.itemLimits[k] or {max = 0, bought = 0}
-	State.itemLimits[k].bought = (tonumber(State.itemLimits[k].bought) or 0) + (tonumber(qty) or 0)
-	SaveNow()
-end
-
-local function RemainingForItem(name)
-	local max, bought = GetItemLimit(name)
-	if not max then return math.huge end
-	return math.max(0, max - bought)
 end
 
 -- ============================================================================
@@ -597,27 +562,14 @@ local function RecalcCategoryMax()
 	end
 end
 
-local function EffectiveMinProfit(rule)
-	local global = ParseMinProfit(State.filters.minProfitGlobal)
-	local perRule = rule and ParseMinProfit(rule.MinProfit) or nil
-	if global and perRule then return math.max(global, perRule) end
-	return global or perRule
-end
-
 local function InitFilters()
 	local f = State.filters
-	f.cats = type(f.cats) == "table" and f.cats or {}
-	f.rules = type(f.rules) == "table" and f.rules or {}
-	f.items = type(f.items) == "table" and f.items or {}
-	f.ov = type(f.ov) == "table" and f.ov or {}
-	if type(f.minProfitGlobal) ~= "string" then f.minProfitGlobal = "" end
-
 	for cat, rules in pairs(Config) do
 		if f.cats[cat] then RT.disabledCat[cat] = true end
 		for idx, rule in ipairs(rules) do
 			local rk = cat .. "#" .. idx .. "#" .. tostring(rule[1])
 			RuleKeys[rule] = rk
-			RuleDefaults[rule] = {mp = rule.MaxPrice, pct = rule.PercentOffRap, mprof = rule.MinProfit}
+			RuleDefaults[rule] = {mp = rule.MaxPrice, pct = rule.PercentOffRap}
 			if f.rules[rk] then RT.disabledRule[rule] = true end
 
 			for _, itemName in ipairs(rule) do
@@ -631,7 +583,7 @@ local function InitFilters()
 			if type(ov) == "table" then
 				if cat == "Egg" or cat == "Lootbox" then
 					f.ov[rk] = nil
-				elseif ov.bmp == rule.MaxPrice and ov.bpct == rule.PercentOffRap and ov.bmprof == rule.MinProfit then
+				elseif ov.bmp == rule.MaxPrice and ov.bpct == rule.PercentOffRap then
 					if type(ov.mp) == "string" and ParseMaxPrice(ov.mp) then
 						rule.MaxPrice = ov.mp
 					end
@@ -639,12 +591,6 @@ local function InitFilters()
 						local n, ok = ParsePct(ov.pct)
 						if ok then
 							rule.PercentOffRap = (n == nil) and nil or FormatPct(n)
-						end
-					end
-					if type(ov.mprof) == "string" then
-						local _, cleanMp = ParseMinProfit(ov.mprof)
-						if cleanMp ~= nil then
-							rule.MinProfit = (cleanMp == "") and nil or cleanMp
 						end
 					end
 				end
@@ -656,9 +602,7 @@ end
 
 local function SyncFilters()
 	local f = State.filters
-	local savedMinProfit = f.minProfitGlobal
 	f.cats, f.rules, f.items, f.ov = {}, {}, {}, {}
-	f.minProfitGlobal = type(savedMinProfit) == "string" and savedMinProfit or ""
 	for cat, rules in pairs(Config) do
 		if RT.disabledCat[cat] then f.cats[cat] = true end
 		for _, rule in ipairs(rules) do
@@ -673,11 +617,8 @@ local function SyncFilters()
 					end
 				end
 				local d = RuleDefaults[rule]
-				if d and (rule.MaxPrice ~= d.mp or rule.PercentOffRap ~= d.pct or rule.MinProfit ~= d.mprof) then
-					f.ov[rk] = {
-						mp = rule.MaxPrice, pct = rule.PercentOffRap or "", mprof = rule.MinProfit or "",
-						bmp = d.mp, bpct = d.pct, bmprof = d.mprof,
-					}
+				if d and (rule.MaxPrice ~= d.mp or rule.PercentOffRap ~= d.pct) then
+					f.ov[rk] = {mp = rule.MaxPrice, pct = rule.PercentOffRap or "", bmp = d.mp, bpct = d.pct}
 				end
 			end
 		end
@@ -771,13 +712,13 @@ local function IsItemInConfig(itemName, category)
 end
 
 local function ApplyOptimization(enable)
-	State.optimized = enable == true
+	State.optimized = enable
 	SaveNow()
 	pcall(function()
 		if type(RunService.Set3dRenderingEnabled) == "function" then
-			RunService:Set3dRenderingEnabled(not State.optimized)
+			RunService:Set3dRenderingEnabled(not enable)
 		end
-		Lighting.GlobalShadows = not State.optimized
+		Lighting.GlobalShadows = not enable
 	end)
 	pcall(RefreshUI)
 end
@@ -791,7 +732,7 @@ local function AttachDrag(handle, targetWindow)
 	local startPos = targetWindow.Position
 
 	Track(handle.InputBegan:Connect(function(inp)
-		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType.Touch then
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
 			dragging = true
 			dragStart = Vector2.new(inp.Position.X, inp.Position.Y)
 			local absPos = targetWindow.AbsolutePosition
@@ -806,7 +747,7 @@ local function AttachDrag(handle, targetWindow)
 	end))
 
 	Track(UserInputService.InputChanged:Connect(function(inp)
-		if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType.Touch) then
+		if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
 			local cur = Vector2.new(inp.Position.X, inp.Position.Y)
 			local delta = cur - dragStart
 			targetWindow.Position = UDim2.fromOffset(startPos.X.Offset + delta.X, startPos.Y.Offset + delta.Y)
@@ -814,7 +755,7 @@ local function AttachDrag(handle, targetWindow)
 	end))
 
 	Track(UserInputService.InputEnded:Connect(function(inp)
-		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType.Touch then
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
 			dragging = false
 		end
 	end))
@@ -828,11 +769,7 @@ if type(game.JobId) == "string" and game.JobId ~= "" then
 	env.SNIPER_VISITED_JOBS[game.JobId] = os.clock()
 end
 
-local Hopper = { lastJob = nil, failStreak = 0 }
-
-function Hopper.Score(item)
-	return (item.playing or 0) * 1.6 + (item.free or 0)
-end
+local Hopper = { lastJob = nil }
 
 function Hopper.FetchPage(sortOrder, cursor)
 	local url = string.format(
@@ -912,10 +849,10 @@ function Hopper.PickJobId()
 		if #freshGood >= 6 then break end
 	end
 
-	local function byScore(a, b) return Hopper.Score(a) > Hopper.Score(b) end
-	table.sort(freshGood, byScore)
-	table.sort(freshAny, byScore)
-	table.sort(fallbackGood, byScore)
+	table.sort(freshGood, function(a, b)
+		if a.playing == b.playing then return a.free > b.free end
+		return a.playing > b.playing
+	end)
 
 	local pool = (#freshGood > 0 and freshGood) or (#freshAny > 0 and freshAny) or nil
 	if not pool then
@@ -927,7 +864,7 @@ function Hopper.PickJobId()
 	end
 
 	if pool and #pool > 0 then
-		local picked = pool[math.random(math.min(#pool, 8))]
+		local picked = pool[math.random(math.min(#pool, 10))]
 		visited[picked.id] = os.clock()
 		Hopper.lastJob = picked.id
 		return picked.id
@@ -950,13 +887,26 @@ local function ForceTeleportPlaza()
 	end)
 end
 
+if TeleportService and TeleportService.TeleportInitFailed then
+	Track(TeleportService.TeleportInitFailed:Connect(function(player, result)
+		if player == LocalPlayer then
+			Teleporting = false
+			HopElapsed = 0
+			if Hopper.lastJob then
+				env.SNIPER_VISITED_JOBS[Hopper.lastJob] = os.clock() + 1500
+				Hopper.lastJob = nil
+			end
+			SetStatus("Телепорт отклонён (" .. tostring(result) .. ")")
+		end
+	end))
+end
+
 local function DoServerHop()
 	if not Alive or Teleporting then return end
 	Busy = false
 	BusySince = 0
 	Teleporting = true
 	HopElapsed = 0
-	ClearTable(Attempted)
 	SaveNow()
 	SetStatus("Смена сервера...")
 	slog("Хоп на PlaceId:", PLAZA_PLACE_ID)
@@ -968,27 +918,6 @@ local function DoServerHop()
 			pcall(RefreshUI)
 		end
 	end)
-end
-
-if TeleportService and TeleportService.TeleportInitFailed then
-	Track(TeleportService.TeleportInitFailed:Connect(function(player, result)
-		if player == LocalPlayer then
-			Teleporting = false
-			HopElapsed = 0
-			Hopper.failStreak = math.min((Hopper.failStreak or 0) + 1, 8)
-			if Hopper.lastJob then
-				env.SNIPER_VISITED_JOBS[Hopper.lastJob] = os.clock() + 1500
-				Hopper.lastJob = nil
-			end
-			SetStatus("Телепорт отклонён (" .. tostring(result) .. "), быстрый ретрай...")
-			local backoff = math.min(2.5 + Hopper.failStreak * 1.5, 12)
-			task.delay(backoff, function()
-				if Alive and State.autoHop and not Teleporting then
-					task.spawn(DoServerHop)
-				end
-			end)
-		end
-	end))
 end
 
 -- ============================================================================
@@ -1023,7 +952,6 @@ Quarantine = {
 
 Presets = {
 	Path = "ps99_presets_shared_v45.json",
-	LegacyPaths = {"ps99_presets_shared_v45.json", "ps99_sniper_presets_v44.json", "ps99_sniper_presets.json"},
 	Data = {active = "Default", presets = {}},
 	DefaultConfig = nil,
 }
@@ -1040,12 +968,8 @@ MarketUI = {
 	RenderedRules = {},
 	RuleRows = {},
 	FilterPainters = {},
-	FilterRulePainters = {},
-	FilterQuery = "",
-	FilterIndex = {},
 	MiniBlockedList = nil,
 	PresetNameBox = nil,
-	PresetQuickLbl = nil,
 }
 
 function MarketSync:NormalizeName(value)
@@ -1190,24 +1114,13 @@ function Quarantine:IsBlocked(name, itemId)
 	return false
 end
 
-function Quarantine:Block(name, releasedAt, icon, source, itemId, category, forceManual)
+function Quarantine:Block(name, releasedAt, icon, source, itemId, category)
 	self:Load()
 	local key = MarketSync:NormalizeName(name)
-	if key == "" then return false end
-	if not forceManual and (self.Unblocked[key] or (itemId ~= nil and self.Unblocked["id:" .. tostring(itemId)])) then
-		return false
-	end
-	if forceManual then
-		self.Unblocked[key] = nil
-		if itemId ~= nil then self.Unblocked["id:" .. tostring(itemId)] = nil end
-	end
+	if key == "" or self.Unblocked[key] or (itemId ~= nil and self.Unblocked["id:" .. tostring(itemId)]) then return end
 	local stamp = MarketSync:DateToEpoch(releasedAt) or tonumber(releasedAt)
-	if not forceManual then
-		if not stamp or stamp > os.time() or (os.time() - stamp) > self.Duration then
-			return false
-		end
-	else
-		stamp = os.time()
+	if not stamp or stamp > os.time() or (os.time() - stamp) > self.Duration then
+		return
 	end
 	local normCat = MarketSync:NormalizeCategory(category)
 	local existing = self.Entries[key]
@@ -1215,13 +1128,8 @@ function Quarantine:Block(name, releasedAt, icon, source, itemId, category, forc
 		if itemId ~= nil then existing.id = tostring(itemId) end
 		if icon and icon ~= "" then existing.icon = tostring(icon) end
 		if category then existing.category = normCat end
-		if forceManual then
-			existing.firstSeenAt = stamp
-			existing.blockedUntil = stamp + self.Duration
-			existing.source = tostring(source or "Ручной блок")
-		end
 		self:Save()
-		return true
+		return
 	end
 	self.Entries[key] = {
 		name = tostring(name),
@@ -1233,7 +1141,6 @@ function Quarantine:Block(name, releasedAt, icon, source, itemId, category, forc
 		source = tostring(source or "API")
 	}
 	self:Save()
-	return true
 end
 
 function Quarantine:CheckListing(name, itemId, _category, _icon)
@@ -1441,7 +1348,6 @@ function Presets:PackConfig()
 				items = {},
 				MaxPrice = rule.MaxPrice,
 				PercentOffRap = rule.PercentOffRap,
-				MinProfit = rule.MinProfit,
 				AllowGolden = rule.AllowGolden,
 				AllowRainbow = rule.AllowRainbow,
 				AllowShiny = rule.AllowShiny
@@ -1468,7 +1374,6 @@ function Presets:UnpackConfig(packed)
 			end
 			rule.MaxPrice = saved.MaxPrice
 			rule.PercentOffRap = saved.PercentOffRap
-			rule.MinProfit = saved.MinProfit
 			rule.AllowGolden = saved.AllowGolden
 			rule.AllowRainbow = saved.AllowRainbow
 			rule.AllowShiny = saved.AllowShiny
@@ -1478,35 +1383,16 @@ function Presets:UnpackConfig(packed)
 	return result
 end
 
-function Presets:MergeRaw(raw)
-	if type(raw) ~= "table" or type(raw.presets) ~= "table" then return end
-	for pName, pVal in pairs(raw.presets) do
-		if type(pVal) == "table" and type(pVal.config) == "table" then
-			self.Data.presets[tostring(pName)] = self:Clone(pVal)
-		end
-	end
-	if type(raw.active) == "string" and self.Data.presets[raw.active] then
-		self.Data.active = raw.active
-	end
-end
-
 function Presets:Load()
-	if type(env.PS99_SNIPER_PRESETS) == "table" then
-		self:MergeRaw(env.PS99_SNIPER_PRESETS)
-	end
-	for _, p in ipairs(self.LegacyPaths) do
-		local raw = ReadJsonFile(p)
-		if type(raw) == "table" then
-			self:MergeRaw(raw)
-		end
-	end
+	local raw = ReadJsonFile(self.Path)
+	if type(raw) ~= "table" and type(env.PS99_SNIPER_PRESETS) == "table" then raw = env.PS99_SNIPER_PRESETS end
+	if type(raw) == "table" and type(raw.presets) == "table" then self.Data = raw end
 	self.Data.presets = self.Data.presets or {}
 	self.Data.active = self.Data.active or "Default"
 	local createdDefault = false
 	if not self.Data.presets.Default then
 		self.Data.presets.Default = {
 			config = self:PackConfig(), filters = self:Clone(State.filters),
-			itemLimits = self:Clone(State.itemLimits),
 			autoHop = State.autoHop, hopInterval = State.hopInterval,
 			optimized = State.optimized, blockDuration = Quarantine.Duration,
 			textColor = self:Clone(State.textColor)
@@ -1515,7 +1401,7 @@ function Presets:Load()
 	end
 	if not self.Data.presets[self.Data.active] then self.Data.active = "Default" end
 	env.PS99_SNIPER_PRESETS = self.Data
-	if createdDefault then self:Save() end
+	if createdDefault or type(raw) ~= "table" then self:Save() end
 end
 
 function Presets:Save()
@@ -1528,7 +1414,6 @@ function Presets:Snapshot()
 	return {
 		config = self:PackConfig(),
 		filters = self:Clone(State.filters),
-		itemLimits = self:Clone(State.itemLimits),
 		autoHop = State.autoHop,
 		hopInterval = State.hopInterval,
 		optimized = State.optimized,
@@ -1562,11 +1447,7 @@ function Presets:Apply(name, silentSave)
 	local preset = self.Data.presets[name]
 	if type(preset) ~= "table" or type(preset.config) ~= "table" then return false end
 	Config = self:UnpackConfig(preset.config)
-	State.filters = self:Clone(preset.filters or {cats = {}, rules = {}, items = {}, ov = {}, minProfitGlobal = ""})
-	if type(State.filters.minProfitGlobal) ~= "string" then State.filters.minProfitGlobal = "" end
-	if type(preset.itemLimits) == "table" then
-		State.itemLimits = self:Clone(preset.itemLimits)
-	end
+	State.filters = self:Clone(preset.filters or {cats = {}, rules = {}, items = {}, ov = {}})
 	State.autoHop = preset.autoHop ~= false
 	State.hopInterval = math.clamp(tonumber(preset.hopInterval) or DEFAULT_HOP_SECONDS, 10, 3600)
 	State.optimized = preset.optimized == true
@@ -1588,19 +1469,15 @@ function Presets:Apply(name, silentSave)
 	self.Data.active = name
 	MarketUI.SelectedPreset = name
 	if MarketUI.PresetNameBox and MarketUI.PresetNameBox.Parent then MarketUI.PresetNameBox.Text = name end
-	if MarketUI.PresetQuickLbl and MarketUI.PresetQuickLbl.Parent then
-		MarketUI.PresetQuickLbl.Text = "Активный пресет: " .. tostring(name)
-	end
 	if not silentSave then
 		self:Save()
 		SaveNow()
 	end
 	CommitFilters(true)
 	ApplyTextColor(GetTextColor())
+	pcall(RefreshUI)
 	pcall(RebuildFilterList)
-	for _, list in ipairs({MarketUI.FilterPainters, MarketUI.FilterRulePainters}) do
-		for _, paint in ipairs(list or {}) do pcall(paint) end
-	end
+	for _, paint in ipairs(MarketUI.FilterPainters or {}) do pcall(paint) end
 	if MarketUI.Built then
 		pcall(function() MarketUI:RefreshSearch(); MarketUI:RefreshBlocked(); MarketUI:RefreshPresets() end)
 	end
@@ -1630,8 +1507,7 @@ end
 function Presets:ResetDefault()
 	self.Data.presets.Default = {
 		config = self:Clone(self.DefaultConfig or self:PackConfig()),
-		filters = {cats = {}, rules = {}, items = {}, ov = {}, minProfitGlobal = ""},
-		itemLimits = {},
+		filters = {cats = {}, rules = {}, items = {}, ov = {}},
 		autoHop = DEFAULT_AUTO_HOP, hopInterval = DEFAULT_HOP_SECONDS,
 		optimized = false, blockDuration = 259200,
 		textColor = {244, 248, 255}
@@ -1653,7 +1529,7 @@ pcall(function()
 end)
 
 -- ============================================================================
--- КРУПНЫЙ UI — ОДНО ОКНО, 5 ВКЛАДОК
+-- КРУПНЫЙ UI (2 ВКЛАДКИ: ФИЛЬТРЫ И СТАТИСТИКА)
 -- ============================================================================
 local function GetSafeGuiParent()
 	if type(gethui) == "function" then
@@ -1666,241 +1542,11 @@ local function GetSafeGuiParent()
 	return LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10)
 end
 
-local Theme = {
-	bg = Color3.fromRGB(10, 12, 15),
-	card = Color3.fromRGB(18, 21, 26),
-	card2 = Color3.fromRGB(26, 30, 37),
-	stroke = Color3.fromRGB(32, 37, 45),
-	accent = Color3.fromRGB(46, 204, 113),
-	toggleOn = Color3.fromRGB(38, 148, 92),
-	off = Color3.fromRGB(48, 54, 63),
-	red = Color3.fromRGB(224, 84, 94),
-	blue = Color3.fromRGB(86, 140, 214),
-	muted = Color3.fromRGB(130, 140, 154),
-}
-
-local function New(class, props, parent)
-	local o = Instance.new(class)
-	for k, v in pairs(props) do o[k] = v end
-	if parent then o.Parent = parent end
-	return o
-end
-
-local function Round(o, r)
-	return New("UICorner", {CornerRadius = UDim.new(0, r or 8)}, o)
-end
-
-local function Stroke(o, color, thick, transp)
-	return New("UIStroke", {
-		Color = color or Theme.stroke, Thickness = thick or 1,
-		Transparency = transp or 0, ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	}, o)
-end
-
-local function Pad(o, l, t, r, b)
-	return New("UIPadding", {
-		PaddingLeft = UDim.new(0, l), PaddingTop = UDim.new(0, t),
-		PaddingRight = UDim.new(0, r or l), PaddingBottom = UDim.new(0, b or t)
-	}, o)
-end
-
-local function Counter()
-	local n = 0
-	return function() n += 1 return n end
-end
-
-local function Lbl(parent, text, size, props, locked)
-	local l = StyleText(Instance.new("TextLabel"), locked)
-	l.BackgroundTransparency = 1
-	l.Text = text
-	l.TextSize = size or 13
-	l.TextXAlignment = Enum.TextXAlignment.Left
-	l.TextYAlignment = Enum.TextYAlignment.Center
-	l.Size = UDim2.new(1, 0, 0, (size or 13) + 8)
-	if locked then l.TextColor3 = Theme.muted end
-	if props then for k, v in pairs(props) do l[k] = v end end
-	l.Parent = parent
-	return l
-end
-
-local function Box(parent, text, props)
-	local b = StyleText(Instance.new("TextBox"))
-	b.BackgroundColor3 = Theme.bg
-	b.BorderSizePixel = 0
-	b.Text = text or ""
-	b.TextSize = 13
-	b.ClearTextOnFocus = false
-	b.Size = UDim2.fromOffset(60, 24)
-	b.Parent = parent
-	Round(b, 6)
-	Stroke(b, Theme.stroke, 1)
-	if props then for k, v in pairs(props) do b[k] = v end end
-	return b
-end
-
-local function Btn(parent, text, props, onClick)
-	local b = StyleText(Instance.new("TextButton"))
-	b.AutoButtonColor = false
-	b.BackgroundColor3 = Theme.card2
-	b.BorderSizePixel = 0
-	b.Text = text
-	b.TextSize = 13
-	b.Size = UDim2.fromOffset(90, 28)
-	b.Parent = parent
-	Round(b, 7)
-	if props then for k, v in pairs(props) do b[k] = v end end
-	if onClick then Track(b.MouseButton1Click:Connect(onClick)) end
-	return b
-end
-
-local function MakeToggle(parent, getVal, setVal, registryList)
-	local host = New("TextButton", {
-		Text = "", AutoButtonColor = false, Size = UDim2.fromOffset(36, 20),
-		BackgroundColor3 = Theme.off, BorderSizePixel = 0
-	}, parent)
-	Round(host, 10)
-	local knob = New("Frame", {
-		Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(2, 2),
-		BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0
-	}, host)
-	Round(knob, 8)
-	local function Paint()
-		local ok, on = pcall(getVal)
-		on = ok and on
-		host.BackgroundColor3 = on and Theme.toggleOn or Theme.off
-		knob.Position = on and UDim2.fromOffset(18, 2) or UDim2.fromOffset(2, 2)
-	end
-	local list = registryList or MarketUI.FilterPainters
-	list[#list + 1] = Paint
-	Track(host.MouseButton1Click:Connect(function()
-		setVal(not getVal())
-		Paint()
-	end))
-	Paint()
-	return host, Paint
-end
-
-local function Card(parent, title, order)
-	local card = New("Frame", {
-		Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
-		BackgroundColor3 = Theme.card, BorderSizePixel = 0, LayoutOrder = order or 0
-	}, parent)
-	Round(card, 10)
-	Stroke(card, Theme.stroke, 1)
-	Pad(card, 12, 10, 12, 10)
-	New("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 6)}, card)
-	local nextOrder = Counter()
-	if title and title ~= "" then
-		local head = New("Frame", {
-			Size = UDim2.new(1, 0, 0, 18), BackgroundTransparency = 1, LayoutOrder = nextOrder()
-		}, card)
-		local bar = New("Frame", {
-			Size = UDim2.fromOffset(3, 13), Position = UDim2.fromOffset(0, 2),
-			BackgroundColor3 = Theme.accent, BorderSizePixel = 0
-		}, head)
-		Round(bar, 2)
-		Lbl(head, title, 13, {Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -10, 1, 0)})
-	end
-	return card, nextOrder
-end
-
-local function InfoRow(card, caption, order, lockValueColor)
-	local row = New("Frame", {Size = UDim2.new(1, 0, 0, 20), BackgroundTransparency = 1, LayoutOrder = order}, card)
-	Lbl(row, caption, 12, {Size = UDim2.new(0.52, 0, 1, 0)}, true)
-	local val = StyleText(Instance.new("TextLabel"), lockValueColor)
-	val.BackgroundTransparency = 1
-	val.Text = "-"
-	val.TextSize = 12
-	val.AnchorPoint = Vector2.new(1, 0)
-	val.Position = UDim2.new(1, 0, 0, 0)
-	val.Size = UDim2.new(0.48, 0, 1, 0)
-	val.TextXAlignment = Enum.TextXAlignment.Right
-	val.TextTruncate = Enum.TextTruncate.AtEnd
-	val.Parent = row
-	return val
-end
-
-local function ToggleRow(card, caption, order, getVal, setVal)
-	local row = New("Frame", {Size = UDim2.new(1, 0, 0, 24), BackgroundTransparency = 1, LayoutOrder = order}, card)
-	Lbl(row, caption, 13, {Size = UDim2.new(1, -50, 1, 0)})
-	local tg = MakeToggle(row, getVal, setVal)
-	tg.AnchorPoint = Vector2.new(1, 0.5)
-	tg.Position = UDim2.new(1, 0, 0.5, 0)
-	return tg
-end
-
-local function ControlStrip(parent, width, height)
-	local strip = New("Frame", {
-		Size = UDim2.fromOffset(width, height or 24), AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -6, 0.5, 0), BackgroundTransparency = 1
-	}, parent)
-	New("UIListLayout", {
-		FillDirection = Enum.FillDirection.Horizontal, SortOrder = Enum.SortOrder.LayoutOrder,
-		Padding = UDim.new(0, 4), VerticalAlignment = Enum.VerticalAlignment.Center
-	}, strip)
-	return strip
-end
-
-local function IconHome(p)
-	local ring = New("Frame", {Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(9, 4), BackgroundTransparency = 1}, p)
-	Round(ring, 8)
-	local st = Stroke(ring, Theme.muted, 2)
-	local dot = New("Frame", {Size = UDim2.fromOffset(4, 4), Position = UDim2.fromOffset(15, 10), BackgroundColor3 = Theme.muted, BorderSizePixel = 0}, p)
-	Round(dot, 2)
-	return function(c) st.Color = c; dot.BackgroundColor3 = c end
-end
-
-local function IconSliders(p)
-	local parts = {}
-	local ys, kx = {6, 13, 20}, {20, 10, 16}
-	for i = 1, 3 do
-		local line = New("Frame", {Size = UDim2.fromOffset(18, 2), Position = UDim2.fromOffset(6, ys[i]), BackgroundColor3 = Theme.muted, BorderSizePixel = 0}, p)
-		local knob = New("Frame", {Size = UDim2.fromOffset(5, 5), Position = UDim2.fromOffset(kx[i], ys[i] - 1.5), BackgroundColor3 = Theme.muted, BorderSizePixel = 0}, p)
-		Round(knob, 3)
-		parts[#parts + 1] = line
-		parts[#parts + 1] = knob
-	end
-	return function(c) for _, o in ipairs(parts) do o.BackgroundColor3 = c end end
-end
-
-local function IconEye(p)
-	local shape = New("Frame", {Size = UDim2.fromOffset(20, 11), Position = UDim2.fromOffset(5, 9), BackgroundTransparency = 1}, p)
-	Round(shape, 6)
-	local st = Stroke(shape, Theme.muted, 2)
-	local pupil = New("Frame", {Size = UDim2.fromOffset(6, 6), Position = UDim2.fromOffset(12, 11.5), BackgroundColor3 = Theme.muted, BorderSizePixel = 0}, p)
-	Round(pupil, 3)
-	return function(c) st.Color = c; pupil.BackgroundColor3 = c end
-end
-
-local function IconList(p)
-	local parts = {}
-	local ys = {7, 13, 19}
-	for i = 1, 3 do
-		local d = New("Frame", {Size = UDim2.fromOffset(3, 3), Position = UDim2.fromOffset(6, ys[i]), BackgroundColor3 = Theme.muted, BorderSizePixel = 0}, p)
-		local line = New("Frame", {Size = UDim2.fromOffset(16, 2), Position = UDim2.fromOffset(12, ys[i] + 0.5), BackgroundColor3 = Theme.muted, BorderSizePixel = 0}, p)
-		parts[#parts + 1] = d
-		parts[#parts + 1] = line
-	end
-	return function(c) for _, o in ipairs(parts) do o.BackgroundColor3 = c end end
-end
-
-local function IconLayers(p)
-	local parts = {}
-	local ys, ws, xs = {6, 13, 20}, {20, 16, 12}, {5, 7, 9}
-	for i = 1, 3 do
-		local bar = New("Frame", {Size = UDim2.fromOffset(ws[i], 3), Position = UDim2.fromOffset(xs[i], ys[i]), BackgroundColor3 = Theme.muted, BorderSizePixel = 0}, p)
-		Round(bar, 2)
-		parts[#parts + 1] = bar
-	end
-	return function(c) for _, o in ipairs(parts) do o.BackgroundColor3 = c end end
-end
-
--- ============================================================================
 local function BuildUI()
 	local parentGui = GetSafeGuiParent()
 	if not parentGui or not Alive then return end
 
-	for _, oldName in ipairs({"Ps99SniperHUD", "Ps99SniperLiteUI", "PS99MarketPresetUI"}) do
+	for _, oldName in ipairs({"Ps99SniperHUD", "Ps99SniperLiteUI"}) do
 		pcall(function()
 			local old = parentGui:FindFirstChild(oldName)
 			if old then old:Destroy() end
@@ -1910,8 +1556,6 @@ local function BuildUI()
 	MarketUI.RenderedRules = {}
 	MarketUI.RuleRows = {}
 	MarketUI.FilterPainters = {}
-	MarketUI.FilterRulePainters = {}
-	MarketUI.FilterIndex = {}
 
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "Ps99SniperLiteUI"
@@ -1920,731 +1564,532 @@ local function BuildUI()
 	gui.Parent = parentGui
 	GuiRoot = gui
 
-	local WIN_W, WIN_H = 760, 560
-	local HEADER_H, FOOTER_H, SIDE_W = 60, 26, 60
+	local win = Instance.new("Frame")
+	win.Size = UDim2.fromOffset(660, 500)
+	win.Position = UDim2.fromOffset(30, 60)
+	win.BackgroundColor3 = Color3.fromRGB(14, 17, 21)
+	win.BorderColor3 = Color3.fromRGB(84, 98, 112)
+	win.BorderSizePixel = 1
+	win.Active = true
+	win.Parent = gui
 
-	local win = New("Frame", {
-		Size = UDim2.fromOffset(WIN_W, WIN_H), Position = UDim2.fromOffset(40, 60),
-		BackgroundColor3 = Theme.bg, BorderSizePixel = 0, Active = true, ClipsDescendants = true
-	}, gui)
-	Round(win, 14)
-	Stroke(win, Color3.fromRGB(70, 92, 120), 1, 0.4)
+	local top = Instance.new("Frame")
+	top.Size = UDim2.new(1, 0, 0, 44)
+	top.BackgroundColor3 = Color3.fromRGB(22, 27, 34)
+	top.BorderColor3 = Color3.fromRGB(74, 88, 102)
+	top.BorderSizePixel = 1
+	top.Parent = win
 
-	local top = New("Frame", {Size = UDim2.new(1, 0, 0, HEADER_H), BackgroundColor3 = Theme.bg, BorderSizePixel = 0, Active = true}, win)
+	local title = StyleText(Instance.new("TextLabel"))
+	title.Size = UDim2.new(1, -140, 1, 0)
+	title.Position = UDim2.fromOffset(14, 0)
+	title.BackgroundTransparency = 1
+	title.Text = "PS99 SNIPER  " .. SCRIPT_VERSION
+	title.TextSize = 17
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.Parent = top
 
-	local logo = New("Frame", {Size = UDim2.fromOffset(36, 36), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.accent, BorderSizePixel = 0}, top)
-	Round(logo, 9)
-	local logoTxt = StyleText(Instance.new("TextLabel"), true)
-	logoTxt.BackgroundTransparency = 1
-	logoTxt.Text = "S"
-	logoTxt.TextSize = 20
-	logoTxt.TextColor3 = Theme.bg
-	logoTxt.Size = UDim2.fromScale(1, 1)
-	logoTxt.TextXAlignment = Enum.TextXAlignment.Center
-	logoTxt.Parent = logo
+	local function MakeTopBtn(text, offsetX, onClick)
+		local b = StyleText(Instance.new("TextButton"))
+		b.Size = UDim2.fromOffset(34, 28)
+		b.Position = UDim2.new(1, offsetX, 0.5, -14)
+		b.BackgroundColor3 = Color3.fromRGB(34, 40, 50)
+		b.BorderColor3 = Color3.fromRGB(80, 94, 108)
+		b.BorderSizePixel = 1
+		b.Text = text
+		b.TextSize = 16
+		b.Parent = top
+		Track(b.MouseButton1Click:Connect(onClick))
+		return b
+	end
 
-	Lbl(top, "PS99 SNIPER", 15, {Position = UDim2.fromOffset(58, 8), Size = UDim2.fromOffset(260, 18)})
-	Lbl(top, "Booth Sniper  " .. SCRIPT_VERSION, 11, {Position = UDim2.fromOffset(58, 28), Size = UDim2.fromOffset(260, 14)}, true)
+	local body = Instance.new("Frame")
+	body.Size = UDim2.new(1, 0, 1, -44)
+	body.Position = UDim2.fromOffset(0, 44)
+	body.BackgroundTransparency = 1
+	body.Parent = win
 
-	local badgeDot = New("Frame", {
-		Size = UDim2.fromOffset(7, 7), AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -104, 0.5, 0), BackgroundColor3 = Theme.accent, BorderSizePixel = 0
-	}, top)
-	Round(badgeDot, 4)
-	local badgeTxt = StyleText(Instance.new("TextLabel"), true)
-	badgeTxt.BackgroundTransparency = 1
-	badgeTxt.Text = "ACTIVE"
-	badgeTxt.TextSize = 12
-	badgeTxt.TextColor3 = Theme.accent
-	badgeTxt.AnchorPoint = Vector2.new(1, 0.5)
-	badgeTxt.Position = UDim2.new(1, -16, 0.5, 0)
-	badgeTxt.Size = UDim2.fromOffset(78, 16)
-	badgeTxt.TextXAlignment = Enum.TextXAlignment.Right
-	badgeTxt.Parent = top
-
-	local minimized = false
-	local body
-	Btn(top, "-", {
-		Size = UDim2.fromOffset(26, 24), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -140, 0.5, 0), TextSize = 16
-	}, function()
-		minimized = not minimized
-		body.Visible = not minimized
-		win.Size = minimized and UDim2.fromOffset(WIN_W, HEADER_H) or UDim2.fromOffset(WIN_W, WIN_H)
+	local minState = false
+	MakeTopBtn("-", -78, function()
+		minState = not minState
+		body.Visible = not minState
+		win.Size = minState and UDim2.fromOffset(660, 44) or UDim2.fromOffset(660, 500)
 	end)
-	Btn(top, "X", {
-		Size = UDim2.fromOffset(26, 24), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -108, 0.5, 0),
-		TextSize = 16, BackgroundColor3 = Color3.fromRGB(120, 40, 46)
-	}, function() StopScript() end)
+
+	MakeTopBtn("X", -40, function()
+		StopScript()
+	end)
 
 	AttachDrag(top, win)
 
-	body = New("Frame", {Position = UDim2.fromOffset(0, HEADER_H), Size = UDim2.new(1, 0, 1, -(HEADER_H + FOOTER_H)), BackgroundTransparency = 1}, win)
+	local tabBar = Instance.new("Frame")
+	tabBar.Size = UDim2.new(1, -20, 0, 34)
+	tabBar.Position = UDim2.fromOffset(10, 8)
+	tabBar.BackgroundTransparency = 1
+	tabBar.Parent = body
 
-	local side = New("Frame", {Size = UDim2.new(0, SIDE_W, 1, 0), BackgroundTransparency = 1}, body)
-	New("Frame", {Size = UDim2.new(0, 1, 1, -10), Position = UDim2.fromOffset(SIDE_W, 5), BackgroundColor3 = Theme.stroke, BorderSizePixel = 0}, body)
+	local filtersPage = Instance.new("Frame")
+	filtersPage.Size = UDim2.new(1, -20, 1, -54)
+	filtersPage.Position = UDim2.fromOffset(10, 48)
+	filtersPage.BackgroundTransparency = 1
+	filtersPage.Visible = true
+	filtersPage.Parent = body
 
-	local pagesHolder = New("Frame", {
-		Position = UDim2.fromOffset(SIDE_W + 1, 0), Size = UDim2.new(1, -(SIDE_W + 1), 1, 0),
-		BackgroundTransparency = 1, ClipsDescendants = true
-	}, body)
+	local statsPage = Instance.new("Frame")
+	statsPage.Size = UDim2.new(1, -20, 1, -54)
+	statsPage.Position = UDim2.fromOffset(10, 48)
+	statsPage.BackgroundTransparency = 1
+	statsPage.Visible = false
+	statsPage.Parent = body
 
-	local Pages, TabButtons = {}, {}
-	local function MakePage(name)
-		local page = New("Frame", {
-			Position = UDim2.fromOffset(10, 8), Size = UDim2.new(1, -20, 1, -16),
-			BackgroundTransparency = 1, Visible = false
-		}, pagesHolder)
-		Pages[name] = page
-		return page
-	end
+	local tabF = StyleText(Instance.new("TextButton"))
+	tabF.Size = UDim2.new(0.5, -5, 1, 0)
+	tabF.BackgroundColor3 = Color3.fromRGB(40, 138, 88)
+	tabF.BorderColor3 = Color3.fromRGB(108, 198, 142)
+	tabF.BorderSizePixel = 1
+	tabF.Text = "Фильтры предметов"
+	tabF.TextSize = 15
+	tabF.Parent = tabBar
 
-	local function SelectTab(name)
-		for n, pg in pairs(Pages) do pg.Visible = (n == name) end
-		for n, tb in pairs(TabButtons) do
-			local sel = (n == name)
-			tb.btn.BackgroundColor3 = sel and Theme.card2 or Color3.fromRGB(0, 0, 0)
-			tb.btn.BackgroundTransparency = sel and 0 or 1
-			tb.paint(sel and Theme.accent or Theme.muted)
-		end
-	end
+	local tabS = StyleText(Instance.new("TextButton"))
+	tabS.Size = UDim2.new(0.5, -5, 1, 0)
+	tabS.Position = UDim2.new(0.5, 5, 0, 0)
+	tabS.BackgroundColor3 = Color3.fromRGB(24, 29, 37)
+	tabS.BorderColor3 = Color3.fromRGB(70, 82, 96)
+	tabS.BorderSizePixel = 1
+	tabS.Text = "Статистика и покупки"
+	tabS.TextSize = 15
+	tabS.Parent = tabBar
 
-	local function MakeTabIcon(iconFn, y, name)
-		local btn = New("TextButton", {
-			Text = "", AutoButtonColor = false, Size = UDim2.fromOffset(40, 40),
-			Position = UDim2.fromOffset(10, y), BackgroundTransparency = 1, BorderSizePixel = 0
-		}, side)
-		Round(btn, 11)
-		local paint = iconFn(btn)
-		TabButtons[name] = {btn = btn, paint = paint}
-		Track(btn.MouseButton1Click:Connect(function() SelectTab(name) end))
-		return btn
-	end
-
-	MakeTabIcon(IconHome, 10, "Home")
-	MakeTabIcon(IconSliders, 58, "Filters")
-	MakeTabIcon(IconEye, 106, "Market")
-	MakeTabIcon(IconList, 154, "History")
-	MakeTabIcon(IconLayers, 212, "Presets")
-
-	local homePage = MakePage("Home")
-	local filtersPage = MakePage("Filters")
-	local marketPage = MakePage("Market")
-	local historyPage = MakePage("History")
-	local presetsPage = MakePage("Presets")
-
-	local footer = New("Frame", {
-		Position = UDim2.new(0, 0, 1, -FOOTER_H), Size = UDim2.new(1, 0, 0, FOOTER_H - 1), BackgroundTransparency = 1
-	}, win)
-	New("Frame", {Size = UDim2.new(1, -28, 0, 1), Position = UDim2.fromOffset(14, 0), BackgroundColor3 = Theme.stroke, BorderSizePixel = 0}, footer)
-	local footDot = New("Frame", {Size = UDim2.fromOffset(6, 6), Position = UDim2.fromOffset(16, 11), BackgroundColor3 = Theme.accent, BorderSizePixel = 0}, footer)
-	Round(footDot, 3)
-	Lbl(footer, LocalPlayer.Name, 11, {Position = UDim2.fromOffset(28, 4), Size = UDim2.new(0.6, 0, 1, 0)}, true)
-	Lbl(footer, "Insert — скрыть", 11, {
-		AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -16, 0, 4), Size = UDim2.fromOffset(140, FOOTER_H - 4),
-		TextXAlignment = Enum.TextXAlignment.Right
-	}, true)
-
-	Track(UserInputService.InputBegan:Connect(function(input)
-		if input.KeyCode == Enum.KeyCode.Insert and not UserInputService:GetFocusedTextBox() then
-			gui.Enabled = not gui.Enabled
-		end
+	Track(tabF.MouseButton1Click:Connect(function()
+		filtersPage.Visible = true
+		statsPage.Visible = false
+		tabF.BackgroundColor3 = Color3.fromRGB(40, 138, 88)
+		tabF.BorderColor3 = Color3.fromRGB(108, 198, 142)
+		tabS.BackgroundColor3 = Color3.fromRGB(24, 29, 37)
+		tabS.BorderColor3 = Color3.fromRGB(70, 82, 96)
+		pcall(RefreshUI)
 	end))
 
-	local colL = New("Frame", {Size = UDim2.new(0.5, -5, 1, 0), BackgroundTransparency = 1}, homePage)
-	New("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 8)}, colL)
-	local colR = New("Frame", {Position = UDim2.new(0.5, 5, 0, 0), Size = UDim2.new(0.5, -5, 1, 0), BackgroundTransparency = 1}, homePage)
-	New("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 8)}, colR)
+	Track(tabS.MouseButton1Click:Connect(function()
+		filtersPage.Visible = false
+		statsPage.Visible = true
+		tabS.BackgroundColor3 = Color3.fromRGB(40, 138, 88)
+		tabS.BorderColor3 = Color3.fromRGB(108, 198, 142)
+		tabF.BackgroundColor3 = Color3.fromRGB(24, 29, 37)
+		tabF.BorderColor3 = Color3.fromRGB(70, 82, 96)
+		pcall(RefreshUI)
+	end))
 
-	local ctl, ctlOrd = Card(colL, "УПРАВЛЕНИЕ", 1)
-	ToggleRow(ctl, "Автохоп", ctlOrd(), function() return State.autoHop end, function(v)
-		State.autoHop = v
+	local fScroll = Instance.new("ScrollingFrame")
+	fScroll.Size = UDim2.fromScale(1, 1)
+	fScroll.BackgroundTransparency = 1
+	fScroll.BorderSizePixel = 0
+	fScroll.ScrollBarThickness = 6
+	fScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	fScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+	fScroll.Parent = filtersPage
+	MarketUI.FilterScroll = fScroll
+
+	local fLayout = Instance.new("UIListLayout")
+	fLayout.Padding = UDim.new(0, 6)
+	fLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	fLayout.Parent = fScroll
+
+	local function MakeSwitch(parent, getVal, onToggle)
+		local btn = StyleText(Instance.new("TextButton"))
+		btn.Size = UDim2.fromOffset(58, 24)
+		btn.BorderSizePixel = 1
+		btn.TextSize = 13
+		btn.Parent = parent
+
+		local function Paint()
+			local enabled = getVal()
+			btn.Text = enabled and "ВКЛ" or "ВЫКЛ"
+			btn.BackgroundColor3 = enabled and Color3.fromRGB(40, 138, 88) or Color3.fromRGB(64, 70, 82)
+			btn.BorderColor3 = enabled and Color3.fromRGB(108, 198, 142) or Color3.fromRGB(92, 102, 116)
+		end
+		MarketUI.FilterPainters[#MarketUI.FilterPainters + 1] = Paint
+
+		Track(btn.MouseButton1Click:Connect(function()
+			onToggle(not getVal())
+			Paint()
+		end))
+		Paint()
+		return btn, Paint
+	end
+
+	local order = 0
+	local function NextOrd()
+		order += 1
+		return order
+	end
+
+	for _, cat in ipairs(CategoryList()) do
+		local catBlock = Instance.new("Frame")
+		catBlock.Size = UDim2.new(1, -8, 0, 34)
+		catBlock.BackgroundColor3 = Color3.fromRGB(22, 27, 34)
+		catBlock.BorderColor3 = Color3.fromRGB(72, 85, 98)
+		catBlock.BorderSizePixel = 1
+		catBlock.LayoutOrder = NextOrd()
+		catBlock.Parent = fScroll
+
+		local catLbl = StyleText(Instance.new("TextLabel"))
+		catLbl.Size = UDim2.new(1, -80, 1, 0)
+		catLbl.Position = UDim2.fromOffset(12, 0)
+		catLbl.BackgroundTransparency = 1
+		catLbl.Text = cat .. " (" .. #Config[cat] .. ")"
+		catLbl.TextSize = 15
+		catLbl.TextXAlignment = Enum.TextXAlignment.Left
+		catLbl.Parent = catBlock
+
+		local catSw = MakeSwitch(catBlock,
+			function() return not RT.disabledCat[cat] end,
+			function(v)
+				RT.disabledCat[cat] = (not v) or nil
+				CommitFilters(false)
+			end)
+		catSw.Position = UDim2.new(1, -66, 0.5, -12)
+
+		for _, rule in ipairs(Config[cat]) do
+			local rKey = cat .. "#" .. tostring(rule[1])
+			MarketUI.RenderedRules[rKey] = true
+			local rRow = Instance.new("Frame")
+			rRow.Size = UDim2.new(1, -8, 0, 32)
+			rRow.BackgroundColor3 = Color3.fromRGB(18, 22, 28)
+			rRow.BorderColor3 = Color3.fromRGB(58, 68, 80)
+			rRow.BorderSizePixel = 1
+			rRow.LayoutOrder = NextOrd()
+			rRow.Parent = fScroll
+
+			local rSw = MakeSwitch(rRow,
+				function() return not RT.disabledRule[rule] end,
+				function(v)
+					RT.disabledRule[rule] = (not v) or nil
+					CommitFilters(false)
+				end)
+			rSw.Position = UDim2.fromOffset(8, 4)
+
+			local rName = tostring(rule[1]) .. (#rule > 1 and (" +" .. (#rule - 1)) or "")
+			local rLbl = StyleText(Instance.new("TextLabel"))
+			rLbl.Size = UDim2.new(1, -220, 1, 0)
+			rLbl.Position = UDim2.fromOffset(74, 0)
+			rLbl.BackgroundTransparency = 1
+			rLbl.Text = rName
+			rLbl.TextSize = 14
+			rLbl.TextXAlignment = Enum.TextXAlignment.Left
+			rLbl.TextTruncate = Enum.TextTruncate.AtEnd
+			rLbl.Parent = rRow
+
+			local mpBox = StyleText(Instance.new("TextBox"))
+			mpBox.Size = UDim2.fromOffset(66, 24)
+			mpBox.Position = UDim2.new(1, -142, 0.5, -12)
+			mpBox.BackgroundColor3 = Color3.fromRGB(10, 12, 16)
+			mpBox.BorderColor3 = Color3.fromRGB(72, 85, 98)
+			mpBox.BorderSizePixel = 1
+			mpBox.Text = tostring(rule.MaxPrice or "")
+			mpBox.TextSize = 13
+			mpBox.ClearTextOnFocus = false
+			mpBox.Parent = rRow
+
+			Track(mpBox.FocusLost:Connect(function()
+				local val, clean = ParseMaxPrice(mpBox.Text)
+				if val then
+					rule.MaxPrice = clean
+					mpBox.Text = clean
+					CommitFilters(false)
+				else
+					mpBox.Text = tostring(rule.MaxPrice or "")
+				end
+			end))
+
+			local pctBox = StyleText(Instance.new("TextBox"))
+			pctBox.Size = UDim2.fromOffset(52, 24)
+			pctBox.Position = UDim2.new(1, -72, 0.5, -12)
+			pctBox.BackgroundColor3 = Color3.fromRGB(10, 12, 16)
+			pctBox.BorderColor3 = Color3.fromRGB(72, 85, 98)
+			pctBox.BorderSizePixel = 1
+			pctBox.Text = tostring(rule.PercentOffRap or "")
+			pctBox.TextSize = 13
+			pctBox.ClearTextOnFocus = false
+			pctBox.Parent = rRow
+			MarketUI.RuleRows[rKey] = {maxBox = mpBox, pctBox = pctBox}
+
+			Track(pctBox.FocusLost:Connect(function()
+				local n, ok = ParsePct(pctBox.Text)
+				if ok then
+					rule.PercentOffRap = (n == nil) and nil or FormatPct(n)
+					pctBox.Text = rule.PercentOffRap or ""
+					CommitFilters(false)
+				else
+					pctBox.Text = tostring(rule.PercentOffRap or "")
+				end
+			end))
+
+			local expBtn = StyleText(Instance.new("TextButton"))
+			expBtn.Size = UDim2.fromOffset(16, 24)
+			expBtn.Position = UDim2.new(1, -18, 0.5, -12)
+			expBtn.BackgroundColor3 = Color3.fromRGB(34, 40, 50)
+			expBtn.BorderColor3 = Color3.fromRGB(72, 85, 98)
+			expBtn.BorderSizePixel = 1
+			expBtn.Text = ">"
+			expBtn.TextSize = 14
+			expBtn.Parent = rRow
+
+			local itemsHolder = Instance.new("Frame")
+			itemsHolder.Size = UDim2.new(1, -16, 0, #rule * 28)
+			itemsHolder.Position = UDim2.fromOffset(16, 0)
+			itemsHolder.BackgroundTransparency = 1
+			itemsHolder.Visible = false
+			itemsHolder.LayoutOrder = NextOrd()
+			itemsHolder.Parent = fScroll
+
+			local iList = Instance.new("UIListLayout")
+			iList.Padding = UDim.new(0, 2)
+			iList.Parent = itemsHolder
+
+			for _, itemName in ipairs(rule) do
+				local iRow = Instance.new("Frame")
+				iRow.Size = UDim2.new(1, 0, 0, 26)
+				iRow.BackgroundColor3 = Color3.fromRGB(15, 18, 23)
+				iRow.BorderColor3 = Color3.fromRGB(54, 64, 76)
+				iRow.BorderSizePixel = 1
+				iRow.Parent = itemsHolder
+
+				local iLbl = StyleText(Instance.new("TextLabel"))
+				iLbl.Size = UDim2.new(1, -138, 1, 0)
+				iLbl.Position = UDim2.fromOffset(8, 0)
+				iLbl.BackgroundTransparency = 1
+				iLbl.Text = tostring(itemName)
+				iLbl.TextSize = 13
+				iLbl.TextXAlignment = Enum.TextXAlignment.Left
+				iLbl.TextTruncate = Enum.TextTruncate.AtEnd
+				iLbl.Parent = iRow
+
+				local iDel = StyleText(Instance.new("TextButton"))
+				iDel.Size = UDim2.fromOffset(64, 20)
+				iDel.Position = UDim2.new(1, -130, 0.5, -10)
+				iDel.BackgroundColor3 = Color3.fromRGB(122, 42, 48)
+				iDel.BorderColor3 = Color3.fromRGB(182, 82, 90)
+				iDel.BorderSizePixel = 1
+				iDel.Text = "Убрать"
+				iDel.TextSize = 12
+				iDel.Parent = iRow
+				Track(iDel.MouseButton1Click:Connect(function()
+					if RemoveTargetItem(itemName, cat) then
+						iRow:Destroy()
+					end
+				end))
+
+				local iSw = MakeSwitch(iRow,
+					function()
+						local d = RT.disabledItem[rule]
+						return not (d and d[itemName])
+					end,
+					function(v)
+						if v then
+							if RT.disabledItem[rule] then
+								RT.disabledItem[rule][itemName] = nil
+								if next(RT.disabledItem[rule]) == nil then
+									RT.disabledItem[rule] = nil
+								end
+							end
+						else
+							RT.disabledItem[rule] = RT.disabledItem[rule] or {}
+							RT.disabledItem[rule][itemName] = true
+						end
+						CommitFilters(false)
+					end)
+				iSw.Position = UDim2.new(1, -62, 0.5, -12)
+			end
+
+			local isOpen = false
+			Track(expBtn.MouseButton1Click:Connect(function()
+				isOpen = not isOpen
+				itemsHolder.Visible = isOpen
+				expBtn.Text = isOpen and "v" or ">"
+			end))
+		end
+	end
+
+	local summaryLbl = StyleText(Instance.new("TextLabel"))
+	summaryLbl.Size = UDim2.new(1, 0, 0, 62)
+	summaryLbl.BackgroundColor3 = Color3.fromRGB(22, 27, 34)
+	summaryLbl.BorderColor3 = Color3.fromRGB(72, 85, 98)
+	summaryLbl.BorderSizePixel = 1
+	summaryLbl.TextSize = 15
+	summaryLbl.TextWrapped = true
+	summaryLbl.Parent = statsPage
+
+	local hopBar = Instance.new("Frame")
+	hopBar.Size = UDim2.new(1, 0, 0, 34)
+	hopBar.Position = UDim2.fromOffset(0, 70)
+	hopBar.BackgroundTransparency = 1
+	hopBar.Parent = statsPage
+
+	local autoHopBtn = StyleText(Instance.new("TextButton"))
+	autoHopBtn.Size = UDim2.new(0.46, 0, 1, 0)
+	autoHopBtn.BackgroundColor3 = Color3.fromRGB(40, 138, 88)
+	autoHopBtn.BorderColor3 = Color3.fromRGB(108, 198, 142)
+	autoHopBtn.BorderSizePixel = 1
+	autoHopBtn.TextSize = 14
+	autoHopBtn.Parent = hopBar
+
+	local intervalLbl = StyleText(Instance.new("TextLabel"))
+	intervalLbl.Size = UDim2.new(0.26, -4, 1, 0)
+	intervalLbl.Position = UDim2.new(0.46, 4, 0, 0)
+	intervalLbl.BackgroundColor3 = Color3.fromRGB(22, 27, 34)
+	intervalLbl.BorderColor3 = Color3.fromRGB(72, 85, 98)
+	intervalLbl.BorderSizePixel = 1
+	intervalLbl.Text = "Хоп (сек):"
+	intervalLbl.TextSize = 14
+	intervalLbl.Parent = hopBar
+
+	local intervalBox = StyleText(Instance.new("TextBox"))
+	intervalBox.Size = UDim2.new(0.14, -4, 1, 0)
+	intervalBox.Position = UDim2.new(0.72, 2, 0, 0)
+	intervalBox.BackgroundColor3 = Color3.fromRGB(10, 12, 16)
+	intervalBox.BorderColor3 = Color3.fromRGB(72, 85, 98)
+	intervalBox.BorderSizePixel = 1
+	intervalBox.Text = tostring(State.hopInterval or DEFAULT_HOP_SECONDS)
+	intervalBox.TextSize = 14
+	intervalBox.ClearTextOnFocus = false
+	intervalBox.Parent = hopBar
+
+	local hopNowBtn = StyleText(Instance.new("TextButton"))
+	hopNowBtn.Size = UDim2.new(0.14, -2, 1, 0)
+	hopNowBtn.Position = UDim2.new(0.86, 2, 0, 0)
+	hopNowBtn.BackgroundColor3 = Color3.fromRGB(52, 92, 152)
+	hopNowBtn.BorderColor3 = Color3.fromRGB(102, 144, 206)
+	hopNowBtn.BorderSizePixel = 1
+	hopNowBtn.Text = "Hop"
+	hopNowBtn.TextSize = 14
+	hopNowBtn.Parent = hopBar
+
+	Track(autoHopBtn.MouseButton1Click:Connect(function()
+		State.autoHop = not State.autoHop
 		HopElapsed = 0
 		SaveNow()
 		if PresetsReady then pcall(function() Presets:SaveActive() end) end
-	end)
+		pcall(RefreshUI)
+	end))
 
-	local hopRow = New("Frame", {Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, LayoutOrder = ctlOrd()}, ctl)
-	Lbl(hopRow, "Интервал хопа, сек", 12, {Size = UDim2.new(1, -140, 1, 0)}, true)
-	local intervalBox = Box(hopRow, tostring(State.hopInterval or DEFAULT_HOP_SECONDS), {
-		Size = UDim2.fromOffset(56, 24), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -62, 0.5, 0)
-	})
-	Btn(hopRow, "Хоп", {
-		Size = UDim2.fromOffset(54, 24), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0),
-		BackgroundColor3 = Theme.blue
-	}, function() task.spawn(DoServerHop) end)
 	Track(intervalBox.FocusLost:Connect(function()
 		local sec = tonumber((intervalBox.Text:gsub("%D", "")))
 		if sec and sec >= 10 and sec <= 3600 then
 			State.hopInterval = math.floor(sec)
+			intervalBox.Text = tostring(State.hopInterval)
 			HopElapsed = 0
 			SaveNow()
 			if PresetsReady then pcall(function() Presets:SaveActive() end) end
-		end
-		intervalBox.Text = tostring(State.hopInterval or DEFAULT_HOP_SECONDS)
-	end))
-
-	ToggleRow(ctl, "Оптимизация (без 3D)", ctlOrd(), function() return State.optimized end, function(v)
-		ApplyOptimization(v)
-		if PresetsReady then pcall(function() Presets:SaveActive() end) end
-	end)
-
-	local resetArmedAt = -100
-	local resetBtn = Btn(ctl, "Сбросить статистику", {
-		Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = Color3.fromRGB(120, 40, 46), LayoutOrder = ctlOrd()
-	}, function()
-		if os.clock() - resetArmedAt < 3 then
-			resetArmedAt = -100
-			State.stats = {bought = 0, spent = 0, rap = 0, startedAt = os.time()}
-			State.history = {}
-			for _, lim in pairs(State.itemLimits or {}) do
-				if type(lim) == "table" then lim.bought = 0 end
-			end
-			ClearHistoryRows()
-			WriteJsonFile(SavePath, State)
-			pcall(RebuildFilterList)
 		else
-			resetArmedAt = os.clock()
+			intervalBox.Text = tostring(State.hopInterval or DEFAULT_HOP_SECONDS)
 		end
 		pcall(RefreshUI)
-	end)
-
-	local statusCard, statusOrd = Card(colL, "СТАТУС", 2)
-	local statusLbl = StyleText(Instance.new("TextLabel"))
-	statusLbl.BackgroundTransparency = 1
-	statusLbl.TextSize = 13
-	statusLbl.TextWrapped = true
-	statusLbl.TextYAlignment = Enum.TextYAlignment.Top
-	statusLbl.Size = UDim2.new(1, 0, 0, 34)
-	statusLbl.LayoutOrder = statusOrd()
-	statusLbl.Parent = statusCard
-	local balanceVal = InfoRow(statusCard, "Баланс", statusOrd())
-	local hopVal = InfoRow(statusCard, "До хопа", statusOrd())
-	local serversVal = InfoRow(statusCard, "Время сессии", statusOrd())
-
-	local profitCard, profitOrd = Card(colR, "ПРОФИТ-ФИЛЬТР", 1)
-	Lbl(profitCard, "Мин. профит с лота (глобально, в гемах)", 11, {LayoutOrder = profitOrd()}, true)
-	local minProfitRow = New("Frame", {Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, LayoutOrder = profitOrd()}, profitCard)
-	local minProfitBox = Box(minProfitRow, tostring(State.filters.minProfitGlobal or ""), {
-		Size = UDim2.new(1, -96, 1, 0), PlaceholderText = "выкл (пусто) / 500k / 2m",
-		PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Left
-	})
-	Pad(minProfitBox, 8, 0)
-	local applyMinProfitBtn = Btn(minProfitRow, "OK", {
-		Size = UDim2.fromOffset(88, 26), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0),
-		BackgroundColor3 = Theme.accent
-	})
-	local function CommitGlobalMinProfit()
-		local _, clean = ParseMinProfit(minProfitBox.Text)
-		if clean == nil then
-			minProfitBox.Text = tostring(State.filters.minProfitGlobal or "")
-			return
-		end
-		State.filters.minProfitGlobal = clean
-		minProfitBox.Text = clean
-		CommitFilters(false)
-	end
-	Track(applyMinProfitBtn.MouseButton1Click:Connect(CommitGlobalMinProfit))
-	Track(minProfitBox.FocusLost:Connect(CommitGlobalMinProfit))
-
-	local presetQuickLbl = Lbl(profitCard, "Активный пресет: " .. tostring(Presets.Data.active or "Default"), 12, {LayoutOrder = profitOrd()})
-	MarketUI.PresetQuickLbl = presetQuickLbl
-	local quickRow = New("Frame", {Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, LayoutOrder = profitOrd()}, profitCard)
-	Btn(quickRow, "Сохранить", {Size = UDim2.new(0.5, -3, 1, 0)}, function()
-		if PresetsReady then Presets:SaveActive() end
-	end)
-	Btn(quickRow, "Сброс Default", {
-		Size = UDim2.new(0.5, -3, 1, 0), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0),
-		BackgroundColor3 = Color3.fromRGB(120, 40, 46)
-	}, function()
-		if PresetsReady then
-			Presets:ResetDefault()
-			presetQuickLbl.Text = "Активный пресет: " .. tostring(Presets.Data.active or "Default")
-		end
-	end)
-
-	local sumCard, sumOrd = Card(colR, "СВОДКА ЗА СЕССИЮ", 2)
-	local boughtVal = InfoRow(sumCard, "Куплено", sumOrd())
-	local spentVal = InfoRow(sumCard, "Потрачено", sumOrd())
-	local rapVal = InfoRow(sumCard, "RAP покупок", sumOrd())
-	local profitVal = InfoRow(sumCard, "Профит", sumOrd(), true)
-
-	local searchRow = New("Frame", {Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1}, filtersPage)
-	local searchBox = Box(searchRow, "", {
-		Size = UDim2.new(1, 0, 1, 0), PlaceholderText = "Поиск по правилам и предметам...",
-		PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Left
-	})
-	Pad(searchBox, 10, 0)
-
-	local colHeader = New("Frame", {Size = UDim2.new(1, -4, 0, 16), Position = UDim2.fromOffset(0, 34), BackgroundTransparency = 1}, filtersPage)
-	Lbl(colHeader, "ПРАВИЛО", 9, {Position = UDim2.fromOffset(44, 0), Size = UDim2.new(1, -250, 1, 0)}, true)
-	local capStrip = ControlStrip(colHeader, 194, 16)
-	Lbl(capStrip, "МАКС", 9, {Size = UDim2.fromOffset(56, 16), TextXAlignment = Enum.TextXAlignment.Center, LayoutOrder = 1}, true)
-	Lbl(capStrip, "%RAP", 9, {Size = UDim2.fromOffset(48, 16), TextXAlignment = Enum.TextXAlignment.Center, LayoutOrder = 2}, true)
-	Lbl(capStrip, "ПРОФИТ≥", 9, {Size = UDim2.fromOffset(58, 16), TextXAlignment = Enum.TextXAlignment.Center, LayoutOrder = 3}, true)
-	Lbl(capStrip, "", 9, {Size = UDim2.fromOffset(20, 16), LayoutOrder = 4}, true)
-
-	local fScroll = New("ScrollingFrame", {
-		Position = UDim2.fromOffset(0, 54), Size = UDim2.new(1, 0, 1, -54), BackgroundTransparency = 1,
-		BorderSizePixel = 0, ScrollBarThickness = 5, ScrollBarImageColor3 = Theme.accent,
-		CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y
-	}, filtersPage)
-	New("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 6)}, fScroll)
-	MarketUI.FilterScroll = fScroll
-
-	local function ApplyFilterSearch()
-		local q = tostring(MarketUI.FilterQuery or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
-		for _, info in pairs(MarketUI.FilterIndex) do
-			local anyVisible = (q == "")
-			for _, entry in ipairs(info.rules) do
-				local match = (q == "") or (entry.text:find(q, 1, true) ~= nil)
-				entry.row.Visible = match
-				if entry.items then entry.items.Visible = match and entry.isOpen() end
-				if match then anyVisible = true end
-			end
-			info.header.Visible = anyVisible
-		end
-	end
-
-	Track(searchBox:GetPropertyChangedSignal("Text"):Connect(function()
-		MarketUI.FilterQuery = searchBox.Text
-		ApplyFilterSearch()
 	end))
 
-	local function PopulateFilters(scroll)
-		for _, child in ipairs(scroll:GetChildren()) do
-			if not child:IsA("UIListLayout") then child:Destroy() end
-		end
-		MarketUI.RenderedRules = {}
-		MarketUI.RuleRows = {}
-		MarketUI.FilterRulePainters = {}
-		MarketUI.FilterIndex = {}
-
-		local nextOrd = Counter()
-
-		for _, cat in ipairs(CategoryList()) do
-			local catBlock = New("Frame", {
-				Size = UDim2.new(1, -4, 0, 32), BackgroundColor3 = Theme.card2, BorderSizePixel = 0, LayoutOrder = nextOrd()
-			}, scroll)
-			Round(catBlock, 8)
-			Lbl(catBlock, cat .. "  ·  " .. #Config[cat] .. " правил", 13, {Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -70, 1, 0)})
-			local catToggle = MakeToggle(catBlock,
-				function() return not RT.disabledCat[cat] end,
-				function(v)
-					RT.disabledCat[cat] = (not v) or nil
-					CommitFilters(false)
-				end, MarketUI.FilterRulePainters)
-			catToggle.AnchorPoint = Vector2.new(1, 0.5)
-			catToggle.Position = UDim2.new(1, -10, 0.5, 0)
-
-			local catRuleRows = {}
-			MarketUI.FilterIndex[cat] = {header = catBlock, rules = catRuleRows}
-
-			for _, rule in ipairs(Config[cat]) do
-				local rKey = cat .. "#" .. tostring(rule[1])
-				MarketUI.RenderedRules[rKey] = true
-
-				local rRow = New("Frame", {Size = UDim2.new(1, -4, 0, 30), BackgroundColor3 = Theme.card, BorderSizePixel = 0, LayoutOrder = nextOrd()}, scroll)
-				Round(rRow, 7)
-
-				local rToggle = MakeToggle(rRow,
-					function() return not RT.disabledRule[rule] end,
-					function(v)
-						RT.disabledRule[rule] = (not v) or nil
-						CommitFilters(false)
-					end, MarketUI.FilterRulePainters)
-				rToggle.Position = UDim2.fromOffset(8, 5)
-
-				local rName = tostring(rule[1]) .. (#rule > 1 and (" +" .. (#rule - 1)) or "")
-				Lbl(rRow, rName, 13, {Position = UDim2.fromOffset(46, 0), Size = UDim2.new(1, -256, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd})
-
-				local strip = ControlStrip(rRow, 194, 24)
-				local mpBox = Box(strip, tostring(rule.MaxPrice or ""), {Size = UDim2.fromOffset(56, 24), LayoutOrder = 1, TextXAlignment = Enum.TextXAlignment.Center})
-				Track(mpBox.FocusLost:Connect(function()
-					local val, clean = ParseMaxPrice(mpBox.Text)
-					if val then
-						rule.MaxPrice = clean
-						mpBox.Text = clean
-						CommitFilters(false)
-					else
-						mpBox.Text = tostring(rule.MaxPrice or "")
-					end
-				end))
-
-				local pctBox = Box(strip, tostring(rule.PercentOffRap or ""), {Size = UDim2.fromOffset(48, 24), LayoutOrder = 2, TextXAlignment = Enum.TextXAlignment.Center})
-				Track(pctBox.FocusLost:Connect(function()
-					local n, ok = ParsePct(pctBox.Text)
-					if ok then
-						rule.PercentOffRap = (n == nil) and nil or FormatPct(n)
-						pctBox.Text = rule.PercentOffRap or ""
-						CommitFilters(false)
-					else
-						pctBox.Text = tostring(rule.PercentOffRap or "")
-					end
-				end))
-
-				local mprofBox = Box(strip, tostring(rule.MinProfit or ""), {
-					Size = UDim2.fromOffset(58, 24), LayoutOrder = 3, TextXAlignment = Enum.TextXAlignment.Center,
-					PlaceholderText = "выкл", PlaceholderColor3 = Theme.muted
-				})
-				Track(mprofBox.FocusLost:Connect(function()
-					local _, clean = ParseMinProfit(mprofBox.Text)
-					if clean ~= nil then
-						rule.MinProfit = (clean == "") and nil or clean
-						mprofBox.Text = clean
-						CommitFilters(false)
-					else
-						mprofBox.Text = tostring(rule.MinProfit or "")
-					end
-				end))
-
-				MarketUI.RuleRows[rKey] = {maxBox = mpBox, pctBox = pctBox, minProfitBox = mprofBox}
-
-				local itemsHolder = New("Frame", {
-					Size = UDim2.new(1, -16, 0, #rule * 28), Position = UDim2.fromOffset(16, 0),
-					BackgroundTransparency = 1, Visible = false, LayoutOrder = nextOrd()
-				}, scroll)
-				New("UIListLayout", {Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder}, itemsHolder)
-
-				local itemNames = {}
-				for _, itemName in ipairs(rule) do
-					itemNames[#itemNames + 1] = tostring(itemName)
-					local iRow = New("Frame", {Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = Theme.card2, BorderSizePixel = 0}, itemsHolder)
-					Round(iRow, 6)
-					local _, curBought = GetItemLimit(itemName)
-					local iLbl = Lbl(iRow, tostring(itemName) .. "  [куп. " .. curBought .. "]", 12, {Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -224, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd})
-
-					local iStrip = ControlStrip(iRow, 206, 20)
-					local limBox = Box(iStrip, (function() local m = GetItemLimit(itemName); return m and tostring(m) or "0" end)(), {
-						Size = UDim2.fromOffset(40, 20), TextSize = 11, TextXAlignment = Enum.TextXAlignment.Center,
-						PlaceholderText = "0=∞", LayoutOrder = 1
-					})
-					Btn(iStrip, "✓", {Size = UDim2.fromOffset(24, 20), TextSize = 11, LayoutOrder = 2, BackgroundColor3 = Theme.accent}, function()
-						local n = tonumber((limBox.Text:gsub("%D", ""))) or 0
-						SetItemLimit(itemName, n)
-						limBox.Text = tostring(n)
-					end)
-					Btn(iStrip, "⟲", {Size = UDim2.fromOffset(24, 20), TextSize = 11, LayoutOrder = 3, BackgroundColor3 = Theme.blue}, function()
-						ResetItemLimit(itemName)
-						local _, b2 = GetItemLimit(itemName)
-						iLbl.Text = tostring(itemName) .. "  [куп. " .. b2 .. "]"
-					end)
-					Btn(iStrip, "Убрать", {Size = UDim2.fromOffset(56, 20), TextSize = 11, BackgroundColor3 = Color3.fromRGB(110, 38, 44), LayoutOrder = 4}, function()
-						if RemoveTargetItem(itemName, cat) then iRow:Destroy() end
-					end)
-					MakeToggle(iStrip,
-						function()
-							local d = RT.disabledItem[rule]
-							return not (d and d[itemName])
-						end,
-						function(v)
-							if v then
-								if RT.disabledItem[rule] then
-									RT.disabledItem[rule][itemName] = nil
-									if next(RT.disabledItem[rule]) == nil then RT.disabledItem[rule] = nil end
-								end
-							else
-								RT.disabledItem[rule] = RT.disabledItem[rule] or {}
-								RT.disabledItem[rule][itemName] = true
-							end
-							CommitFilters(false)
-						end, MarketUI.FilterRulePainters).LayoutOrder = 5
-				end
-
-				local isOpen = false
-				local expBtn
-				expBtn = Btn(rRow, ">", {
-					Size = UDim2.fromOffset(18, 20), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -4, 0.5, 0), TextSize = 13
-				}, function()
-					isOpen = not isOpen
-					itemsHolder.Visible = isOpen
-					expBtn.Text = isOpen and "v" or ">"
-				end)
-
-				catRuleRows[#catRuleRows + 1] = {
-					row = rRow, items = itemsHolder, isOpen = function() return isOpen end,
-					text = (rName .. " " .. table.concat(itemNames, " ")):lower()
-				}
-			end
-		end
-		ApplyFilterSearch()
-	end
-
-	PopulateFilters(fScroll)
-	RebuildFilterList = function() PopulateFilters(MarketUI.FilterScroll) end
-
-	local marketTop = New("Frame", {Size = UDim2.new(1, 0, 0.56, -4), BackgroundTransparency = 1}, marketPage)
-	local marketBottom = New("Frame", {Size = UDim2.new(1, 0, 0.44, -4), Position = UDim2.new(0, 0, 0.56, 4), BackgroundTransparency = 1}, marketPage)
-
-	local mSearchBox = Box(marketTop, "", {
-		Size = UDim2.new(0.6, -4, 0, 30), PlaceholderText = "Поиск предмета в каталоге/RAP...",
-		PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Left
-	})
-	Pad(mSearchBox, 10, 0)
-
-	local catChoices = {"Auto", "Pet", "Enchant", "Egg", "Lootbox", "Ultimate", "Misc", "Potion"}
-	local catIdx = 1
-	local catCycleBtn = Btn(marketTop, "Кат: Auto", {
-		Size = UDim2.new(0.18, -4, 0, 30), Position = UDim2.new(0.6, 4, 0, 0)
-	}, nil)
-	Track(catCycleBtn.MouseButton1Click:Connect(function()
-		catIdx = (catIdx % #catChoices) + 1
-		MarketUI.SelectedCat = catChoices[catIdx]
-		catCycleBtn.Text = "Кат: " .. MarketUI.SelectedCat
+	Track(hopNowBtn.MouseButton1Click:Connect(function()
+		task.spawn(DoServerHop)
 	end))
 
-	local customPriceBox = Box(marketTop, "", {
-		Size = UDim2.new(0.12, -4, 0, 30), Position = UDim2.new(0.78, 4, 0, 0),
-		PlaceholderText = "Макс", PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Center
-	})
-	Track(customPriceBox:GetPropertyChangedSignal("Text"):Connect(function() MarketUI.CustomMaxPrice = customPriceBox.Text end))
+	local optBtn = StyleText(Instance.new("TextButton"))
+	optBtn.Size = UDim2.new(0.5, -5, 0, 32)
+	optBtn.Position = UDim2.fromOffset(0, 112)
+	optBtn.BackgroundColor3 = Color3.fromRGB(34, 40, 50)
+	optBtn.BorderColor3 = Color3.fromRGB(72, 85, 98)
+	optBtn.BorderSizePixel = 1
+	optBtn.TextSize = 14
+	optBtn.Parent = statsPage
 
-	Btn(marketTop, "Обновить рынок", {
-		Size = UDim2.new(0.1, -4, 0, 30), Position = UDim2.new(0.9, 0, 0, 0), BackgroundColor3 = Theme.blue, TextSize = 11
-	}, function()
-		task.spawn(function() pcall(function() MarketSync:Refresh(true) end) end)
-	end)
+	local resetBtn = StyleText(Instance.new("TextButton"))
+	resetBtn.Size = UDim2.new(0.5, -5, 0, 32)
+	resetBtn.Position = UDim2.new(0.5, 5, 0, 112)
+	resetBtn.BackgroundColor3 = Color3.fromRGB(122, 42, 48)
+	resetBtn.BorderColor3 = Color3.fromRGB(182, 82, 90)
+	resetBtn.BorderSizePixel = 1
+	resetBtn.Text = "Сбросить статистику"
+	resetBtn.TextSize = 14
+	resetBtn.Parent = statsPage
 
-	local addBar = New("Frame", {Size = UDim2.new(1, 0, 0, 30), Position = UDim2.fromOffset(0, 34), BackgroundTransparency = 1}, marketTop)
-	local manualNameBox = Box(addBar, "", {
-		Size = UDim2.new(0.62, -4, 1, 0), PlaceholderText = "Имя предмета для ручного добавления...",
-		PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Left
-	})
-	Pad(manualNameBox, 8, 0)
+	local hScroll = Instance.new("ScrollingFrame")
+	hScroll.Size = UDim2.new(1, 0, 1, -154)
+	hScroll.Position = UDim2.fromOffset(0, 154)
+	hScroll.BackgroundTransparency = 1
+	hScroll.BorderSizePixel = 0
+	hScroll.ScrollBarThickness = 6
+	hScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	hScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+	hScroll.Parent = statsPage
 
-	local manualBuyBtn = Btn(addBar, "+ В закуп", {
-		Size = UDim2.new(0.18, -4, 1, 0), Position = UDim2.new(0.62, 4, 0, 0), BackgroundColor3 = Theme.accent, TextSize = 12
-	})
-	Track(manualBuyBtn.MouseButton1Click:Connect(function()
-		local chosenName = manualNameBox.Text:gsub("^%s+", ""):gsub("%s+$", "")
-		if chosenName == "" then chosenName = mSearchBox.Text:gsub("^%s+", ""):gsub("%s+$", "") end
-		if chosenName == "" then
-			manualBuyBtn.Text = "Пусто"
-			task.delay(0.8, function() if manualBuyBtn.Parent then manualBuyBtn.Text = "+ В закуп" end end)
-			return
-		end
-		local norm = MarketSync:NormalizeName(chosenName)
-		local known = MarketSync.ByName[norm]
-		local itemObj = known or {name = chosenName, category = MarketUI.SelectedCat ~= "Auto" and MarketUI.SelectedCat or "Misc", rap = 0}
-		local ok, msg = MarketUI:AddItem(itemObj, MarketUI.SelectedCat, customPriceBox.Text, MarketUI.CustomPercent)
-		manualBuyBtn.Text = ok and "Добавлено" or msg
-		if ok then
-			manualNameBox.Text = ""
-			MarketUI:RefreshSearch()
-		end
-		task.delay(0.9, function() if manualBuyBtn.Parent then manualBuyBtn.Text = "+ В закуп" end end)
-	end))
+	local hLayout = Instance.new("UIListLayout")
+	hLayout.Padding = UDim.new(0, 5)
+	hLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	hLayout.Parent = hScroll
 
-	local manualBlockBtn = Btn(addBar, "+ В блок", {
-		Size = UDim2.new(0.20, -4, 1, 0), Position = UDim2.new(0.80, 4, 0, 0), BackgroundColor3 = Color3.fromRGB(160, 48, 56), TextSize = 12
-	})
-	Track(manualBlockBtn.MouseButton1Click:Connect(function()
-		local chosenName = manualNameBox.Text:gsub("^%s+", ""):gsub("%s+$", "")
-		if chosenName == "" then chosenName = mSearchBox.Text:gsub("^%s+", ""):gsub("%s+$", "") end
-		if chosenName == "" then
-			manualBlockBtn.Text = "Пусто"
-			task.delay(0.8, function() if manualBlockBtn.Parent then manualBlockBtn.Text = "+ В блок" end end)
-			return
-		end
-		local norm = MarketSync:NormalizeName(chosenName)
-		local known = MarketSync.ByName[norm]
-		local realName = (known and known.name) or chosenName
-		local cat = (MarketUI.SelectedCat ~= "Auto" and MarketUI.SelectedCat) or (known and known.category) or "Misc"
-		local itemId = known and known.id or nil
-		local ok = Quarantine:Block(realName, os.time(), known and known.icon or "", "Ручной блок", itemId, cat, true)
-		manualBlockBtn.Text = ok and "В блоке" or "Ошибка"
-		if ok then
-			manualNameBox.Text = ""
-			MarketUI:RefreshBlocked()
-			ClearTable(Seen)
-			Dirty, DirtyAt = true, os.clock()
-		end
-		task.delay(0.9, function() if manualBlockBtn.Parent then manualBlockBtn.Text = "+ В блок" end end)
-	end))
+	local rows = {}
+	local seq = 0
 
-	local resultList = New("ScrollingFrame", {
-		Name = "Results", Position = UDim2.fromOffset(0, 68), Size = UDim2.new(1, 0, 1, -68),
-		BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 5, ScrollBarImageColor3 = Theme.accent,
-		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y
-	}, marketTop)
-	New("UIListLayout", {Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder}, resultList)
-
-	Track(mSearchBox:GetPropertyChangedSignal("Text"):Connect(function()
-		MarketUI.SearchQuery = mSearchBox.Text
-		MarketUI:RefreshSearch()
-	end))
-
-	Lbl(marketBottom, "НОВЫЕ ПРЕДМЕТЫ ПОД КАРАНТИНОМ (48–72ч)", 11, {Size = UDim2.new(1, -140, 0, 18)}, true)
-	local durationBox = Box(marketBottom, tostring(math.floor(Quarantine.Duration / 3600)), {
-		Size = UDim2.fromOffset(56, 24), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -72, 0, 0), TextXAlignment = Enum.TextXAlignment.Center
-	})
-	Btn(marketBottom, "ч", {Size = UDim2.fromOffset(64, 24), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0), BackgroundColor3 = Theme.accent}, function()
-		local hours = tonumber(durationBox.Text)
-		if hours then
-			Quarantine.Duration = math.clamp(math.floor(hours * 3600), 172800, 259200)
-			State.quarantineSeconds = Quarantine.Duration
-			Quarantine:Save()
-			SaveNow()
-			durationBox.Text = tostring(math.floor(Quarantine.Duration / 3600))
-			if PresetsReady then Presets:SaveActive() end
-			MarketUI:RefreshBlocked()
-		end
-	end)
-
-	local blockedList = New("ScrollingFrame", {
-		Name = "BlockedList", Position = UDim2.fromOffset(0, 26), Size = UDim2.new(1, 0, 1, -26),
-		BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 5, ScrollBarImageColor3 = Theme.accent,
-		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y
-	}, marketBottom)
-	New("UIListLayout", {Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder}, blockedList)
-
-	MarketUI.Pages.Search = marketTop
-	MarketUI.Pages.Quarantine = marketBottom
-
-	local histHeader = Lbl(historyPage, "", 11, {Size = UDim2.new(1, 0, 0, 18)}, true)
-	local hScroll = New("ScrollingFrame", {
-		Position = UDim2.fromOffset(0, 22), Size = UDim2.new(1, 0, 1, -22), BackgroundTransparency = 1,
-		BorderSizePixel = 0, ScrollBarThickness = 5, ScrollBarImageColor3 = Theme.accent,
-		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y
-	}, historyPage)
-	New("UIListLayout", {Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder}, hScroll)
-
-	local histRows, histSeq = {}, 0
 	ClearHistoryRows = function()
 		pcall(function()
-			for _, r in ipairs(histRows) do r:Destroy() end
-			histRows, histSeq = {}, 0
+			for _, r in ipairs(rows) do r:Destroy() end
+			rows = {}
+			seq = 0
 		end)
 	end
+
 	AddHistoryRow = function(e)
 		pcall(function()
-			if not hScroll.Parent then return end
-			histSeq += 1
+			if not hScroll or not hScroll.Parent then return end
+			seq += 1
 			local q = math.max(1, math.floor(tonumber(e.q) or 1))
 			local p = tonumber(e.p) or 0
 			local rap = tonumber(e.r) or p
 			local profit = (rap - p) * q
-			local pct = (p * q) > 0 and (profit / (p * q) * 100) or 0
 
-			local row = New("Frame", {Size = UDim2.new(1, -4, 0, 38), BackgroundColor3 = Theme.card, BorderSizePixel = 0, LayoutOrder = -histSeq}, hScroll)
-			Round(row, 7)
-			local timeTxt = tonumber(e.t) and os.date("%H:%M:%S", e.t) or "--:--:--"
-			Lbl(row, string.format("[%s] %s x%d", timeTxt, tostring(e.n), q), 12, {
-				Position = UDim2.fromOffset(10, 3), Size = UDim2.new(1, -16, 0, 16), TextTruncate = Enum.TextTruncate.AtEnd
-			})
-			local detail = StyleText(Instance.new("TextLabel"), true)
-			detail.BackgroundTransparency = 1
-			detail.Text = string.format("Цена %s | RAP %s | Профит %s (%+.1f%%)", Suffix(p * q), Suffix(rap * q), SuffixSigned(profit), pct)
-			detail.TextSize = 11
-			detail.TextColor3 = profit >= 0 and Theme.accent or Theme.red
-			detail.Position = UDim2.fromOffset(10, 19)
-			detail.Size = UDim2.new(1, -16, 0, 14)
-			detail.TextXAlignment = Enum.TextXAlignment.Left
-			detail.TextTruncate = Enum.TextTruncate.AtEnd
-			detail.Parent = row
+			local r = Instance.new("Frame")
+			r.Size = UDim2.new(1, -8, 0, 32)
+			r.BackgroundColor3 = Color3.fromRGB(19, 23, 29)
+			r.BorderColor3 = Color3.fromRGB(58, 68, 80)
+			r.BorderSizePixel = 1
+			r.LayoutOrder = -seq
+			r.Parent = hScroll
 
-			histRows[#histRows + 1] = row
-			while #histRows > HISTORY_ROWS do
-				local old = table.remove(histRows, 1)
+			local l = StyleText(Instance.new("TextLabel"), true)
+			l.Size = UDim2.new(1, -14, 1, 0)
+			l.Position = UDim2.fromOffset(7, 0)
+			l.BackgroundTransparency = 1
+			l.Text = string.format("%s x%d | Цена: %s | RAP: %s | Профит: %s",
+				tostring(e.n), q, Suffix(p * q), Suffix(rap * q), SuffixSigned(profit))
+			l.TextColor3 = profit >= 0 and Color3.fromRGB(92, 238, 142) or Color3.fromRGB(248, 108, 118)
+			l.TextSize = 14
+			l.TextXAlignment = Enum.TextXAlignment.Left
+			l.TextTruncate = Enum.TextTruncate.AtEnd
+			l.Parent = r
+
+			rows[#rows + 1] = r
+			while #rows > HISTORY_ROWS do
+				local old = table.remove(rows, 1)
 				old:Destroy()
 			end
 		end)
 	end
+
 	for i = math.max(1, #State.history - HISTORY_ROWS + 1), #State.history do
 		AddHistoryRow(State.history[i])
 	end
 
-	local presetNameBox = Box(presetsPage, MarketUI.SelectedPreset or Presets.Data.active or "Default", {
-		Size = UDim2.new(1, 0, 0, 32), PlaceholderText = "Имя пресета"
-	})
-	MarketUI.PresetNameBox = presetNameBox
-
-	local presetBtnRow = New("Frame", {Size = UDim2.new(1, 0, 0, 30), Position = UDim2.fromOffset(0, 40), BackgroundTransparency = 1}, presetsPage)
-	local function PresetBtn(label, x, w, color, onClick)
-		return Btn(presetBtnRow, label, {Size = UDim2.new(w, -3, 1, 0), Position = UDim2.new(x, 0, 0, 0), BackgroundColor3 = color, TextSize = 12}, onClick)
-	end
-	PresetBtn("Создать", 0, 0.2, Theme.card2, function()
-		local ok, msg = Presets:Create(presetNameBox.Text)
-		if not ok then presetNameBox.Text = msg else MarketUI.SelectedPreset = Presets.Data.active end
-		MarketUI:RefreshPresets()
-	end)
-	PresetBtn("Сохранить", 0.2, 0.2, Theme.card2, function()
-		Presets:SaveActive()
-		MarketUI:RefreshPresets()
-	end)
-	PresetBtn("Применить", 0.4, 0.2, Theme.accent, function()
-		if Presets:Apply(MarketUI.SelectedPreset) then
-			presetQuickLbl.Text = "Активный пресет: " .. tostring(Presets.Data.active or "Default")
-			MarketUI:RefreshPresets()
-		end
-	end)
-	PresetBtn("Переим.", 0.6, 0.2, Theme.blue, function()
-		if Presets:Rename(MarketUI.SelectedPreset, presetNameBox.Text) then
-			MarketUI.SelectedPreset = presetNameBox.Text
-			MarketUI:RefreshPresets()
-		end
-	end)
-	PresetBtn("Удалить", 0.8, 0.2, Color3.fromRGB(120, 40, 46), function()
-		if Presets:Delete(MarketUI.SelectedPreset) then
-			MarketUI.SelectedPreset = Presets.Data.active
-			MarketUI:RefreshPresets()
-		end
-	end)
-
-	local colorCard, colorOrd = Card(presetsPage, "ЦВЕТ ТЕКСТА", nil)
-	colorCard.Position = UDim2.fromOffset(0, 78)
-	colorCard.Size = UDim2.new(1, 0, 0, 0)
-	local curRgb = State.textColor or {244, 248, 255}
-	local colorRow = New("Frame", {Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, LayoutOrder = colorOrd()}, colorCard)
-	local function RgbBox(xScale) return Box(colorRow, "0", {Size = UDim2.fromOffset(44, 26), Position = UDim2.new(xScale, 0, 0, 0), TextXAlignment = Enum.TextXAlignment.Center}) end
-	local rBox = RgbBox(0); rBox.Text = tostring(curRgb[1])
-	local gBox = RgbBox(0.16); gBox.Text = tostring(curRgb[2])
-	local bBox = RgbBox(0.32); bBox.Text = tostring(curRgb[3])
-	local applyColBtn = Btn(colorRow, "Применить", {Size = UDim2.new(0.22, 0, 1, 0), Position = UDim2.new(0.5, 0, 0, 0), BackgroundColor3 = Theme.accent, TextSize = 12})
-	local function MakeSwatch(rgb, xScale)
-		local sw = StyleText(Instance.new("TextButton"), true)
-		sw.Size = UDim2.fromOffset(26, 26)
-		sw.Position = UDim2.new(xScale, 0, 0, 0)
-		sw.BackgroundColor3 = Color3.fromRGB(rgb[1], rgb[2], rgb[3])
-		sw.Text = ""
-		sw.Parent = colorRow
-		Round(sw, 13)
-		Track(sw.MouseButton1Click:Connect(function()
-			rBox.Text, gBox.Text, bBox.Text = tostring(rgb[1]), tostring(rgb[2]), tostring(rgb[3])
-			ApplyTextColor(Color3.fromRGB(rgb[1], rgb[2], rgb[3]))
-			if PresetsReady then Presets:SaveActive() end
-		end))
-	end
-	MakeSwatch({244, 248, 255}, 0.76)
-	MakeSwatch({125, 240, 175}, 0.84)
-	MakeSwatch({255, 218, 110}, 0.92)
-	Track(applyColBtn.MouseButton1Click:Connect(function()
-		local r = math.clamp(math.floor(tonumber(rBox.Text) or 244), 0, 255)
-		local g = math.clamp(math.floor(tonumber(gBox.Text) or 248), 0, 255)
-		local b = math.clamp(math.floor(tonumber(bBox.Text) or 255), 0, 255)
-		rBox.Text, gBox.Text, bBox.Text = tostring(r), tostring(g), tostring(b)
-		ApplyTextColor(Color3.fromRGB(r, g, b))
-		if PresetsReady then Presets:SaveActive() end
+	Track(optBtn.MouseButton1Click:Connect(function()
+		ApplyOptimization(not State.optimized)
+		if PresetsReady then pcall(function() Presets:SaveActive() end) end
 	end))
 
-	Lbl(presetsPage, "ПРЕСЕТЫ", 11, {Position = UDim2.fromOffset(0, 168)}, true)
-	local presetList = New("ScrollingFrame", {
-		Name = "PresetList", Position = UDim2.fromOffset(0, 186), Size = UDim2.new(1, 0, 1, -218),
-		BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 5, ScrollBarImageColor3 = Theme.accent,
-		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y
-	}, presetsPage)
-	New("UIListLayout", {Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder}, presetList)
-
-	Btn(presetsPage, "Сбросить Default", {
-		Size = UDim2.fromOffset(160, 28), AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, 0, 1, 0),
-		BackgroundColor3 = Color3.fromRGB(120, 40, 46)
-	}, function()
-		Presets:ResetDefault()
-		MarketUI.SelectedPreset = "Default"
-		rBox.Text, gBox.Text, bBox.Text = "244", "248", "255"
-		MarketUI:RefreshPresets()
-	end)
-
-	MarketUI.Pages.Presets = presetsPage
+	Track(resetBtn.MouseButton1Click:Connect(function()
+		State.stats = {bought = 0, spent = 0, rap = 0, startedAt = os.time()}
+		State.history = {}
+		ClearHistoryRows()
+		SaveNow()
+		pcall(RefreshUI)
+	end))
 
 	RefreshUI = function()
 		pcall(function()
@@ -2653,37 +2098,246 @@ local function BuildUI()
 			local profit = (s.rap or 0) - (s.spent or 0)
 			local interval = tonumber(State.hopInterval) or DEFAULT_HOP_SECONDS
 			local left = math.max(0, math.ceil(interval - HopElapsed))
-
-			statusLbl.Text = StatusLine
-			balanceVal.Text = Suffix(DiamondCount)
-			hopVal.Text = State.autoHop and (tostring(left) .. "с") or "выкл"
-			serversVal.Text = string.format("%ds", math.floor(os.time() - (s.startedAt or os.time())))
-
-			boughtVal.Text = tostring(s.bought or 0) .. " шт"
-			spentVal.Text = Suffix(s.spent or 0)
-			rapVal.Text = Suffix(s.rap or 0)
-			profitVal.Text = SuffixSigned(profit)
-			profitVal.TextColor3 = profit >= 0 and Theme.accent or Theme.red
-
-			resetBtn.Text = (os.clock() - resetArmedAt < 3) and "Точно сбросить? Ещё раз" or "Сбросить статистику"
-
-			if Teleporting then
-				badgeTxt.Text = "HOP..."
-				badgeTxt.TextColor3 = Theme.blue
-				badgeDot.BackgroundColor3 = Theme.blue
-			else
-				badgeTxt.Text = "ACTIVE"
-				badgeTxt.TextColor3 = Theme.accent
-				badgeDot.BackgroundColor3 = Theme.accent
-			end
-
-			histHeader.Text = string.format("Всего покупок: %d  |  показано последних: %d", #State.history, #histRows)
+			local hopInfo = State.autoHop and ("Хоп через " .. tostring(left) .. "с") or "Авто-хоп выкл"
+			summaryLbl.Text = string.format(
+				"%s (%s)\nБаланс: %s | Куплено: %d шт | Потрачено: %s | RAP: %s | Профит: %s",
+				StatusLine, hopInfo, Suffix(DiamondCount), s.bought or 0, Suffix(s.spent or 0), Suffix(s.rap or 0), SuffixSigned(profit)
+			)
+			optBtn.Text = State.optimized and "Оптимизация 3D: ВКЛ" or "Оптимизация 3D: ВЫКЛ"
+			autoHopBtn.Text = State.autoHop and ("Авто-хоп: ВКЛ (" .. tostring(interval) .. "с)") or "Авто-хоп: ВЫКЛ"
+			autoHopBtn.BackgroundColor3 = State.autoHop and Color3.fromRGB(40, 138, 88) or Color3.fromRGB(64, 70, 82)
 		end)
 	end
 
-	SelectTab("Home")
-	ApplyTextColor(GetTextColor())
 	pcall(RefreshUI)
+end
+
+RebuildFilterList = function()
+	local scroll = MarketUI.FilterScroll
+	if not scroll or not scroll.Parent then return end
+	for _, child in ipairs(scroll:GetChildren()) do
+		if not child:IsA("UIListLayout") then
+			child:Destroy()
+		end
+	end
+	MarketUI.RenderedRules = {}
+	MarketUI.RuleRows = {}
+
+	local order = 0
+	local function NextOrd()
+		order += 1
+		return order
+	end
+
+	local function MakeSwitch(parent, getVal, onToggle)
+		local btn = StyleText(Instance.new("TextButton"))
+		btn.Size = UDim2.fromOffset(58, 24)
+		btn.BorderSizePixel = 1
+		btn.TextSize = 13
+		btn.Parent = parent
+
+		local function Paint()
+			local enabled = getVal()
+			btn.Text = enabled and "ВКЛ" or "ВЫКЛ"
+			btn.BackgroundColor3 = enabled and Color3.fromRGB(40, 138, 88) or Color3.fromRGB(64, 70, 82)
+			btn.BorderColor3 = enabled and Color3.fromRGB(108, 198, 142) or Color3.fromRGB(92, 102, 116)
+		end
+		MarketUI.FilterPainters[#MarketUI.FilterPainters + 1] = Paint
+
+		Track(btn.MouseButton1Click:Connect(function()
+			onToggle(not getVal())
+			Paint()
+		end))
+		Paint()
+		return btn
+	end
+
+	for _, cat in ipairs(CategoryList()) do
+		local catBlock = Instance.new("Frame")
+		catBlock.Size = UDim2.new(1, -8, 0, 34)
+		catBlock.BackgroundColor3 = Color3.fromRGB(22, 27, 34)
+		catBlock.BorderColor3 = Color3.fromRGB(72, 85, 98)
+		catBlock.BorderSizePixel = 1
+		catBlock.LayoutOrder = NextOrd()
+		catBlock.Parent = scroll
+
+		local catLbl = StyleText(Instance.new("TextLabel"))
+		catLbl.Size = UDim2.new(1, -80, 1, 0)
+		catLbl.Position = UDim2.fromOffset(12, 0)
+		catLbl.BackgroundTransparency = 1
+		catLbl.Text = cat .. " (" .. #Config[cat] .. ")"
+		catLbl.TextSize = 15
+		catLbl.TextXAlignment = Enum.TextXAlignment.Left
+		catLbl.Parent = catBlock
+
+		local catSw = MakeSwitch(catBlock,
+			function() return not RT.disabledCat[cat] end,
+			function(v)
+				RT.disabledCat[cat] = (not v) or nil
+				CommitFilters(false)
+			end)
+		catSw.Position = UDim2.new(1, -66, 0.5, -12)
+
+		for _, rule in ipairs(Config[cat]) do
+			local rKey = cat .. "#" .. tostring(rule[1])
+			MarketUI.RenderedRules[rKey] = true
+			local rRow = Instance.new("Frame")
+			rRow.Size = UDim2.new(1, -8, 0, 32)
+			rRow.BackgroundColor3 = Color3.fromRGB(18, 22, 28)
+			rRow.BorderColor3 = Color3.fromRGB(58, 68, 80)
+			rRow.BorderSizePixel = 1
+			rRow.LayoutOrder = NextOrd()
+			rRow.Parent = scroll
+
+			local rSw = MakeSwitch(rRow,
+				function() return not RT.disabledRule[rule] end,
+				function(v)
+					RT.disabledRule[rule] = (not v) or nil
+					CommitFilters(false)
+				end)
+			rSw.Position = UDim2.fromOffset(8, 4)
+
+			local rName = tostring(rule[1]) .. (#rule > 1 and (" +" .. (#rule - 1)) or "")
+			local rLbl = StyleText(Instance.new("TextLabel"))
+			rLbl.Size = UDim2.new(1, -220, 1, 0)
+			rLbl.Position = UDim2.fromOffset(74, 0)
+			rLbl.BackgroundTransparency = 1
+			rLbl.Text = rName
+			rLbl.TextSize = 14
+			rLbl.TextXAlignment = Enum.TextXAlignment.Left
+			rLbl.TextTruncate = Enum.TextTruncate.AtEnd
+			rLbl.Parent = rRow
+
+			local mpBox = StyleText(Instance.new("TextBox"))
+			mpBox.Size = UDim2.fromOffset(66, 24)
+			mpBox.Position = UDim2.new(1, -142, 0.5, -12)
+			mpBox.BackgroundColor3 = Color3.fromRGB(10, 12, 16)
+			mpBox.BorderColor3 = Color3.fromRGB(72, 85, 98)
+			mpBox.BorderSizePixel = 1
+			mpBox.Text = tostring(rule.MaxPrice or "")
+			mpBox.TextSize = 13
+			mpBox.ClearTextOnFocus = false
+			mpBox.Parent = rRow
+
+			Track(mpBox.FocusLost:Connect(function()
+				local val, clean = ParseMaxPrice(mpBox.Text)
+				if val then
+					rule.MaxPrice = clean
+					mpBox.Text = clean
+					CommitFilters(false)
+				else
+					mpBox.Text = tostring(rule.MaxPrice or "")
+				end
+			end))
+
+			local pctBox = StyleText(Instance.new("TextBox"))
+			pctBox.Size = UDim2.fromOffset(52, 24)
+			pctBox.Position = UDim2.new(1, -72, 0.5, -12)
+			pctBox.BackgroundColor3 = Color3.fromRGB(10, 12, 16)
+			pctBox.BorderColor3 = Color3.fromRGB(72, 85, 98)
+			pctBox.BorderSizePixel = 1
+			pctBox.Text = tostring(rule.PercentOffRap or "")
+			pctBox.TextSize = 13
+			pctBox.ClearTextOnFocus = false
+			pctBox.Parent = rRow
+			MarketUI.RuleRows[rKey] = {maxBox = mpBox, pctBox = pctBox}
+
+			Track(pctBox.FocusLost:Connect(function()
+				local n, ok = ParsePct(pctBox.Text)
+				if ok then
+					rule.PercentOffRap = (n == nil) and nil or FormatPct(n)
+					pctBox.Text = rule.PercentOffRap or ""
+					CommitFilters(false)
+				else
+					pctBox.Text = tostring(rule.PercentOffRap or "")
+				end
+			end))
+
+			local expBtn = StyleText(Instance.new("TextButton"))
+			expBtn.Size = UDim2.fromOffset(16, 24)
+			expBtn.Position = UDim2.new(1, -18, 0.5, -12)
+			expBtn.BackgroundColor3 = Color3.fromRGB(34, 40, 50)
+			expBtn.BorderColor3 = Color3.fromRGB(72, 85, 98)
+			expBtn.BorderSizePixel = 1
+			expBtn.Text = ">"
+			expBtn.TextSize = 14
+			expBtn.Parent = rRow
+
+			local itemsHolder = Instance.new("Frame")
+			itemsHolder.Size = UDim2.new(1, -16, 0, #rule * 28)
+			itemsHolder.Position = UDim2.fromOffset(16, 0)
+			itemsHolder.BackgroundTransparency = 1
+			itemsHolder.Visible = false
+			itemsHolder.LayoutOrder = NextOrd()
+			itemsHolder.Parent = scroll
+
+			local iList = Instance.new("UIListLayout")
+			iList.Padding = UDim.new(0, 2)
+			iList.Parent = itemsHolder
+
+			for _, itemName in ipairs(rule) do
+				local iRow = Instance.new("Frame")
+				iRow.Size = UDim2.new(1, 0, 0, 26)
+				iRow.BackgroundColor3 = Color3.fromRGB(15, 18, 23)
+				iRow.BorderColor3 = Color3.fromRGB(54, 64, 76)
+				iRow.BorderSizePixel = 1
+				iRow.Parent = itemsHolder
+
+				local iLbl = StyleText(Instance.new("TextLabel"))
+				iLbl.Size = UDim2.new(1, -138, 1, 0)
+				iLbl.Position = UDim2.fromOffset(8, 0)
+				iLbl.BackgroundTransparency = 1
+				iLbl.Text = tostring(itemName)
+				iLbl.TextSize = 13
+				iLbl.TextXAlignment = Enum.TextXAlignment.Left
+				iLbl.TextTruncate = Enum.TextTruncate.AtEnd
+				iLbl.Parent = iRow
+
+				local iDel = StyleText(Instance.new("TextButton"))
+				iDel.Size = UDim2.fromOffset(64, 20)
+				iDel.Position = UDim2.new(1, -130, 0.5, -10)
+				iDel.BackgroundColor3 = Color3.fromRGB(122, 42, 48)
+				iDel.BorderColor3 = Color3.fromRGB(182, 82, 90)
+				iDel.BorderSizePixel = 1
+				iDel.Text = "Убрать"
+				iDel.TextSize = 12
+				iDel.Parent = iRow
+				Track(iDel.MouseButton1Click:Connect(function()
+					if RemoveTargetItem(itemName, cat) then
+						iRow:Destroy()
+					end
+				end))
+
+				local iSw = MakeSwitch(iRow,
+					function()
+						local d = RT.disabledItem[rule]
+						return not (d and d[itemName])
+					end,
+					function(v)
+						if v then
+							if RT.disabledItem[rule] then
+								RT.disabledItem[rule][itemName] = nil
+								if next(RT.disabledItem[rule]) == nil then
+									RT.disabledItem[rule] = nil
+								end
+							end
+						else
+							RT.disabledItem[rule] = RT.disabledItem[rule] or {}
+							RT.disabledItem[rule][itemName] = true
+						end
+						CommitFilters(false)
+					end)
+				iSw.Position = UDim2.new(1, -62, 0.5, -12)
+			end
+
+			local isOpen = false
+			Track(expBtn.MouseButton1Click:Connect(function()
+				isOpen = not isOpen
+				itemsHolder.Visible = isOpen
+				expBtn.Text = isOpen and "v" or ">"
+			end))
+		end
+	end
 end
 
 function MarketUI:ClearRows(container)
@@ -2693,7 +2347,15 @@ function MarketUI:ClearRows(container)
 end
 
 function MarketUI:MakeLabel(parent, text, y, height)
-	return Lbl(parent, text, 13, {Position = UDim2.fromOffset(6, y), Size = UDim2.new(1, -12, 0, height or 24)}, true)
+	local label = StyleText(Instance.new("TextLabel"))
+	label.Size = UDim2.new(1, -12, 0, height or 28)
+	label.Position = UDim2.fromOffset(6, y)
+	label.BackgroundTransparency = 1
+	label.Text = text
+	label.TextSize = 14
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.Parent = parent
+	return label
 end
 
 function MarketUI:AddItem(item, customCat, customMaxPrice, customPercent)
@@ -2726,7 +2388,7 @@ function MarketUI:AddItem(item, customCat, customMaxPrice, customPercent)
 	local rule = {item.name, MaxPrice = finalMax, PercentOffRap = finalPct}
 	table.insert(Config[category], rule)
 	RuleKeys[rule] = category .. "#custom#" .. normalized
-	RuleDefaults[rule] = {mp = rule.MaxPrice, pct = rule.PercentOffRap, mprof = rule.MinProfit}
+	RuleDefaults[rule] = {mp = rule.MaxPrice, pct = rule.PercentOffRap}
 	CommitFilters(false)
 	RebuildFilterList()
 	return true
@@ -2741,36 +2403,132 @@ function MarketUI:RefreshSearch()
 	local results = MarketSync:Search(self.SearchQuery)
 	local shown = 0
 	for _, item in ipairs(results) do
-		if shown >= 40 then break end
+		if shown >= 45 then break end
 		shown += 1
-		local row = New("Frame", {Size = UDim2.new(1, -4, 0, 32), BackgroundColor3 = Theme.card, BorderSizePixel = 0}, list)
-		Round(row, 6)
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, -8, 0, 34)
+		row.BackgroundColor3 = Color3.fromRGB(18, 22, 28)
+		row.BorderColor3 = Color3.fromRGB(58, 68, 80)
+		row.BorderSizePixel = 1
+		row.Parent = list
 
 		local rapText = item.rap and item.rap > 0 and Suffix(item.rap) or "нет RAP"
-		Lbl(row, item.name .. " | " .. tostring(item.category) .. " | RAP: " .. rapText, 12, {
-			Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -170, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd
-		})
+		local title = StyleText(Instance.new("TextLabel"))
+		title.Size = UDim2.new(1, -184, 1, 0)
+		title.Position = UDim2.fromOffset(8, 0)
+		title.BackgroundTransparency = 1
+		title.Text = item.name .. " | " .. tostring(item.category) .. " | RAP: " .. rapText
+		title.TextSize = 13
+		title.TextXAlignment = Enum.TextXAlignment.Left
+		title.TextTruncate = Enum.TextTruncate.AtEnd
+		title.Parent = row
 
 		local inList = IsItemInConfig(item.name, item.category)
-		local strip = ControlStrip(row, 160, 24)
-		local del = Btn(strip, "Убрать", {
-			Size = UDim2.fromOffset(72, 22), TextSize = 11, LayoutOrder = 1,
-			BackgroundColor3 = inList and Color3.fromRGB(110, 38, 44) or Theme.card2
-		}, nil)
+
+		local del = StyleText(Instance.new("TextButton"))
+		del.Size = UDim2.fromOffset(76, 24)
+		del.Position = UDim2.new(1, -174, 0.5, -12)
+		del.BackgroundColor3 = inList and Color3.fromRGB(122, 42, 48) or Color3.fromRGB(36, 40, 48)
+		del.BorderColor3 = inList and Color3.fromRGB(182, 82, 90) or Color3.fromRGB(70, 78, 90)
+		del.BorderSizePixel = 1
+		del.Text = "Убрать"
+		del.TextSize = 12
+		del.Parent = row
 		Track(del.MouseButton1Click:Connect(function()
 			local okRem = RemoveTargetItem(item.name, item.category)
-			del.Text = okRem and "Убрано" or "Нет"
-			task.delay(0.8, function() if del.Parent then self:RefreshSearch() end end)
+			del.Text = okRem and "Убрано" or "Нет в списке"
+			task.delay(0.8, function()
+				if del.Parent then self:RefreshSearch() end
+			end)
 		end))
 
-		local add = Btn(strip, inList and "В списке" or "Добавить", {Size = UDim2.fromOffset(84, 22), TextSize = 11, LayoutOrder = 2, BackgroundColor3 = Theme.accent}, nil)
+		local add = StyleText(Instance.new("TextButton"))
+		add.Size = UDim2.fromOffset(88, 24)
+		add.Position = UDim2.new(1, -94, 0.5, -12)
+		add.BackgroundColor3 = Color3.fromRGB(40, 138, 88)
+		add.BorderColor3 = Color3.fromRGB(108, 198, 142)
+		add.BorderSizePixel = 1
+		add.Text = inList and "В списке" or "Добавить"
+		add.TextSize = 12
+		add.Parent = row
 		Track(add.MouseButton1Click:Connect(function()
 			local ok, message = self:AddItem(item, self.SelectedCat, self.CustomMaxPrice, self.CustomPercent)
 			add.Text = ok and "Добавлено" or message
 			if ok then task.delay(0.8, function() if add.Parent then self:RefreshSearch() end end) end
 		end))
 	end
-	if shown == 0 then self:MakeLabel(list, "Нет совпадений. Нажми «Обновить рынок» или измени запрос.", 4, 26) end
+	if shown == 0 then self:MakeLabel(list, "Нет совпадений. Нажми UPDATE или измени запрос.", 4, 28) end
+end
+
+function MarketUI:RefreshMiniBlocked()
+	local list = self.MiniBlockedList
+	if not list or not list.Parent then return end
+	self:ClearRows(list)
+	local entries = Quarantine:GetActive()
+	for i, entry in ipairs(entries) do
+		if i > 5 then break end
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, -4, 0, 28)
+		row.BackgroundColor3 = Color3.fromRGB(19, 23, 29)
+		row.BorderColor3 = Color3.fromRGB(58, 68, 80)
+		row.BorderSizePixel = 1
+		row.Parent = list
+
+		local image = Instance.new("ImageLabel")
+		image.Size = UDim2.fromOffset(22, 22)
+		image.Position = UDim2.fromOffset(3, 3)
+		image.BackgroundColor3 = Color3.fromRGB(10, 12, 16)
+		image.BorderSizePixel = 0
+		image.Image = ""
+		image.Parent = row
+
+		local fallback = StyleText(Instance.new("TextLabel"))
+		fallback.Size = UDim2.fromScale(1, 1)
+		fallback.BackgroundTransparency = 1
+		fallback.Text = "?"
+		fallback.TextSize = 13
+		fallback.Parent = image
+
+		local iconValue = tostring(entry.icon or "")
+		local assetId = iconValue:match("^rbxassetid://(%d+)$") or iconValue:match("^(%d+)$")
+		if assetId then
+			task.spawn(function()
+				local ok = pcall(function()
+					image.Image = "rbxassetid://" .. assetId
+					game:GetService("ContentProvider"):PreloadAsync({image})
+				end)
+				if ok and image.Parent and image.IsLoaded then fallback.Visible = false end
+			end)
+		end
+
+		local remaining = math.max(0, (tonumber(entry.blockedUntil) or os.time()) - os.time())
+		local mins = math.floor(remaining / 60)
+		local label = StyleText(Instance.new("TextLabel"))
+		label.Size = UDim2.new(1, -78, 1, 0)
+		label.Position = UDim2.fromOffset(28, 0)
+		label.BackgroundTransparency = 1
+		label.Text = tostring(entry.name) .. " | " .. math.floor(mins / 60) .. "ч " .. (mins % 60) .. "м"
+		label.TextSize = 12
+		label.TextXAlignment = Enum.TextXAlignment.Left
+		label.TextTruncate = Enum.TextTruncate.AtEnd
+		label.Parent = row
+
+		local unblock = StyleText(Instance.new("TextButton"))
+		unblock.Size = UDim2.fromOffset(46, 22)
+		unblock.Position = UDim2.new(1, -48, 0.5, -11)
+		unblock.BackgroundColor3 = Color3.fromRGB(115, 42, 48)
+		unblock.BorderColor3 = Color3.fromRGB(175, 76, 84)
+		unblock.BorderSizePixel = 1
+		unblock.Text = "UNBLK"
+		unblock.TextSize = 11
+		unblock.Parent = row
+		Track(unblock.MouseButton1Click:Connect(function()
+			Quarantine:Unblock(entry.name, entry.id)
+			self:RefreshMiniBlocked()
+			self:RefreshBlocked()
+		end))
+	end
+	if #entries == 0 then self:MakeLabel(list, "Нет активных блокировок", 1, 24) end
 end
 
 function MarketUI:RefreshBlocked()
@@ -2782,27 +2540,43 @@ function MarketUI:RefreshBlocked()
 	local entries = Quarantine:GetActive()
 	for i, entry in ipairs(entries) do
 		if i > 40 then break end
-		local row = New("Frame", {Size = UDim2.new(1, -4, 0, 30), BackgroundColor3 = Theme.card, BorderSizePixel = 0}, list)
-		Round(row, 6)
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, -8, 0, 38)
+		row.BackgroundColor3 = Color3.fromRGB(18, 22, 28)
+		row.BorderColor3 = Color3.fromRGB(58, 68, 80)
+		row.BorderSizePixel = 1
+		row.Parent = list
+
 		local remaining = math.max(0, entry.blockedUntil - os.time())
 		local hours = math.floor(remaining / 3600)
 		local minutes = math.floor((remaining % 3600) / 60)
-		Lbl(row, tostring(entry.name) .. " [" .. tostring(entry.category or "ITEM") .. "] | " .. tostring(hours) .. "ч " .. tostring(minutes) .. "м", 12, {
-			Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -110, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd
-		})
-		local unblock = Btn(row, "Снять блок", {
-			Size = UDim2.fromOffset(96, 24), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -6, 0.5, 0),
-			TextSize = 11, BackgroundColor3 = Color3.fromRGB(110, 38, 44)
-		}, nil)
+		local name = StyleText(Instance.new("TextLabel"))
+		name.Size = UDim2.new(1, -124, 1, 0)
+		name.Position = UDim2.fromOffset(8, 0)
+		name.BackgroundTransparency = 1
+		name.Text = tostring(entry.name) .. " [" .. tostring(entry.category or "ITEM") .. "] | " .. tostring(hours) .. "ч " .. tostring(minutes) .. "м"
+		name.TextSize = 13
+		name.TextXAlignment = Enum.TextXAlignment.Left
+		name.TextTruncate = Enum.TextTruncate.AtEnd
+		name.Parent = row
+
+		local unblock = StyleText(Instance.new("TextButton"))
+		unblock.Size = UDim2.fromOffset(106, 26)
+		unblock.Position = UDim2.new(1, -112, 0.5, -13)
+		unblock.BackgroundColor3 = Color3.fromRGB(122, 42, 48)
+		unblock.BorderColor3 = Color3.fromRGB(182, 82, 90)
+		unblock.BorderSizePixel = 1
+		unblock.Text = "Снять блок"
+		unblock.TextSize = 13
+		unblock.Parent = row
 		Track(unblock.MouseButton1Click:Connect(function()
 			Quarantine:Unblock(entry.name, entry.id)
 			self:RefreshBlocked()
+			self:RefreshMiniBlocked()
 		end))
 	end
-	if #entries == 0 then self:MakeLabel(list, "Новых предметов и петов под блокировкой нет.", 4, 26) end
-end
-
-function MarketUI:RefreshMiniBlocked()
+	if #entries == 0 then self:MakeLabel(list, "Новых предметов и петов под блокировкой нет.", 4, 28) end
+	self:RefreshMiniBlocked()
 end
 
 function MarketUI:RefreshPresets()
@@ -2813,18 +2587,24 @@ function MarketUI:RefreshPresets()
 	self:ClearRows(list)
 	for name in pairs(Presets.Data.presets) do
 		local isActive = name == Presets.Data.active
-		local row = New("Frame", {
-			Size = UDim2.new(1, -4, 0, 32), BackgroundColor3 = isActive and Color3.fromRGB(26, 62, 46) or Theme.card,
-			BorderSizePixel = 0
-		}, list)
-		Round(row, 6)
-		if isActive then Stroke(row, Theme.accent, 1, 0.4) end
-		local sel = Btn(row, (isActive and "●  " or "○  ") .. name, {
-			Size = UDim2.new(1, -8, 1, -4), Position = UDim2.fromOffset(4, 2), BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Left
-		}, nil)
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, -8, 0, 34)
+		row.BackgroundColor3 = isActive and Color3.fromRGB(28, 66, 48) or Color3.fromRGB(20, 24, 30)
+		row.BorderColor3 = isActive and Color3.fromRGB(108, 198, 142) or Color3.fromRGB(58, 68, 80)
+		row.BorderSizePixel = 1
+		row.Parent = list
+
+		local sel = StyleText(Instance.new("TextButton"))
+		sel.Size = UDim2.new(1, -10, 1, -4)
+		sel.Position = UDim2.fromOffset(5, 2)
+		sel.BackgroundTransparency = 1
+		sel.Text = (isActive and "●  " or "○  ") .. name
+		sel.TextSize = 14
+		sel.TextXAlignment = Enum.TextXAlignment.Left
+		sel.Parent = row
 		Track(sel.MouseButton1Click:Connect(function()
-			MarketUI.SelectedPreset = name
-			if MarketUI.PresetNameBox and MarketUI.PresetNameBox.Parent then MarketUI.PresetNameBox.Text = name end
+			self.SelectedPreset = name
+			if self.PresetNameBox and self.PresetNameBox.Parent then self.PresetNameBox.Text = name end
 			self:RefreshPresets()
 		end))
 	end
@@ -2832,10 +2612,522 @@ end
 
 function MarketUI:Build()
 	if self.Built then return end
+	local parent = GetSafeGuiParent()
+	if not parent or not Alive then return end
+	local old = parent:FindFirstChild("PS99MarketPresetUI")
+	if old then old:Destroy() end
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "PS99MarketPresetUI"
+	gui.ResetOnSpawn = false
+	gui.DisplayOrder = 1000000
+	gui.Parent = parent
+	MarketGuiRoot = gui
+
+	local win = Instance.new("Frame")
+	win.Size = UDim2.fromOffset(740, 540)
+	win.Position = UDim2.fromOffset(705, 60)
+	win.BackgroundColor3 = Color3.fromRGB(12, 14, 18)
+	win.BorderColor3 = Color3.fromRGB(84, 98, 112)
+	win.BorderSizePixel = 1
+	win.Active = true
+	win.Parent = gui
+
+	local top = Instance.new("Frame")
+	top.Size = UDim2.new(1, 0, 0, 40)
+	top.BackgroundColor3 = Color3.fromRGB(22, 27, 34)
+	top.BorderColor3 = Color3.fromRGB(74, 88, 102)
+	top.BorderSizePixel = 1
+	top.Parent = win
+
+	local heading = self:MakeLabel(top, "PS99 MARKET / QUARANTINE / PRESETS", 4, 32)
+	heading.TextSize = 15
+
+	local close = StyleText(Instance.new("TextButton"))
+	close.Size = UDim2.fromOffset(32, 28)
+	close.Position = UDim2.new(1, -38, 0, 6)
+	close.BackgroundColor3 = Color3.fromRGB(108, 44, 50)
+	close.BorderColor3 = Color3.fromRGB(172, 78, 86)
+	close.BorderSizePixel = 1
+	close.Text = "X"
+	close.TextSize = 15
+	close.Parent = top
+
+	local reopen = StyleText(Instance.new("TextButton"))
+	reopen.Size = UDim2.fromOffset(64, 34)
+	reopen.Position = UDim2.fromOffset(705, 60)
+	reopen.BackgroundColor3 = Color3.fromRGB(40, 122, 84)
+	reopen.BorderColor3 = Color3.fromRGB(108, 198, 142)
+	reopen.BorderSizePixel = 1
+	reopen.Text = "MKT"
+	reopen.TextSize = 14
+	reopen.Visible = false
+	reopen.Parent = gui
+
+	Track(close.MouseButton1Click:Connect(function()
+		win.Visible = false
+		reopen.Visible = true
+	end))
+	Track(reopen.MouseButton1Click:Connect(function()
+		win.Visible = true
+		reopen.Visible = false
+	end))
+
+	AttachDrag(top, win)
+
+	local tabs = Instance.new("Frame")
+	tabs.Size = UDim2.new(1, -12, 0, 34)
+	tabs.Position = UDim2.fromOffset(6, 46)
+	tabs.BackgroundTransparency = 1
+	tabs.Parent = win
+
+	local content = Instance.new("Frame")
+	content.Size = UDim2.new(1, -12, 1, -88)
+	content.Position = UDim2.fromOffset(6, 84)
+	content.BackgroundTransparency = 1
+	content.Parent = win
+
+	local function makePage(name)
+		local page = Instance.new("Frame")
+		page.Name = name
+		page.Size = UDim2.fromScale(1, 1)
+		page.BackgroundTransparency = 1
+		page.Visible = false
+		page.Parent = content
+		self.Pages[name] = page
+		return page
+	end
+
+	local searchPage = makePage("Search")
+	local newPage = makePage("Quarantine")
+	local presetPage = makePage("Presets")
+
+	local function makeTab(label, index, pageName)
+		local isSel = pageName == "Search"
+		local button = StyleText(Instance.new("TextButton"))
+		button.Size = UDim2.new(1/3, -4, 1, 0)
+		button.Position = UDim2.new((index - 1)/3, (index - 1)*2, 0, 0)
+		button.BackgroundColor3 = isSel and Color3.fromRGB(40, 122, 84) or Color3.fromRGB(22, 26, 32)
+		button.BorderColor3 = isSel and Color3.fromRGB(108, 198, 142) or Color3.fromRGB(70, 82, 96)
+		button.BorderSizePixel = 1
+		button.Text = label
+		button.TextSize = 14
+		button.Parent = tabs
+		Track(button.MouseButton1Click:Connect(function()
+			for key, page in pairs(self.Pages) do page.Visible = key == pageName end
+			for _, sibling in ipairs(tabs:GetChildren()) do
+				if sibling:IsA("TextButton") then
+					local active = sibling == button
+					sibling.BackgroundColor3 = active and Color3.fromRGB(40, 122, 84) or Color3.fromRGB(22, 26, 32)
+					sibling.BorderColor3 = active and Color3.fromRGB(108, 198, 142) or Color3.fromRGB(70, 82, 96)
+				end
+			end
+		end))
+		return button
+	end
+	makeTab("ПОИСК ПРЕДМЕТОВ", 1, "Search")
+	makeTab("NEW / QUARANTINE", 2, "Quarantine")
+	makeTab("PRESETS / CONFIG", 3, "Presets")
+	searchPage.Visible = true
+
+	local query = StyleText(Instance.new("TextBox"))
+	query.Size = UDim2.new(0.59, -8, 0, 32)
+	query.Position = UDim2.fromOffset(6, 4)
+	query.BackgroundColor3 = Color3.fromRGB(9, 11, 15)
+	query.BorderColor3 = Color3.fromRGB(80, 94, 108)
+	query.BorderSizePixel = 1
+	query.PlaceholderText = "Поиск предмета в каталоге/RAP..."
+	query.PlaceholderColor3 = Color3.fromRGB(138, 150, 166)
+	query.TextSize = 14
+	query.ClearTextOnFocus = false
+	query.Parent = searchPage
+	Track(query:GetPropertyChangedSignal("Text"):Connect(function()
+		self.SearchQuery = query.Text
+		self:RefreshSearch()
+	end))
+
+	local addBar = Instance.new("Frame")
+	addBar.Size = UDim2.new(0.59, -8, 0, 32)
+	addBar.Position = UDim2.fromOffset(6, 42)
+	addBar.BackgroundColor3 = Color3.fromRGB(16, 20, 26)
+	addBar.BorderColor3 = Color3.fromRGB(64, 76, 90)
+	addBar.BorderSizePixel = 1
+	addBar.Parent = searchPage
+
+	local manualNameBox = StyleText(Instance.new("TextBox"))
+	manualNameBox.Size = UDim2.new(0.42, -4, 1, -4)
+	manualNameBox.Position = UDim2.fromOffset(2, 2)
+	manualNameBox.BackgroundColor3 = Color3.fromRGB(9, 11, 15)
+	manualNameBox.BorderColor3 = Color3.fromRGB(72, 85, 98)
+	manualNameBox.BorderSizePixel = 1
+	manualNameBox.PlaceholderText = "Имя предмета..."
+	manualNameBox.PlaceholderColor3 = Color3.fromRGB(130, 142, 158)
+	manualNameBox.TextSize = 12
+	manualNameBox.ClearTextOnFocus = false
+	manualNameBox.Parent = addBar
+
+	local catCycleBtn = StyleText(Instance.new("TextButton"))
+	catCycleBtn.Size = UDim2.new(0.20, -4, 1, -4)
+	catCycleBtn.Position = UDim2.new(0.42, 1, 0, 2)
+	catCycleBtn.BackgroundColor3 = Color3.fromRGB(32, 38, 48)
+	catCycleBtn.BorderColor3 = Color3.fromRGB(80, 94, 108)
+	catCycleBtn.BorderSizePixel = 1
+	catCycleBtn.Text = "Кат: Auto"
+	catCycleBtn.TextSize = 12
+	catCycleBtn.Parent = addBar
+
+	local catChoices = {"Auto", "Pet", "Enchant", "Egg", "Lootbox", "Ultimate", "Misc", "Potion"}
+	local catIdx = 1
+	Track(catCycleBtn.MouseButton1Click:Connect(function()
+		catIdx = (catIdx % #catChoices) + 1
+		self.SelectedCat = catChoices[catIdx]
+		catCycleBtn.Text = "Кат: " .. self.SelectedCat
+	end))
+
+	local customPriceBox = StyleText(Instance.new("TextBox"))
+	customPriceBox.Size = UDim2.new(0.16, -4, 1, -4)
+	customPriceBox.Position = UDim2.new(0.62, 1, 0, 2)
+	customPriceBox.BackgroundColor3 = Color3.fromRGB(9, 11, 15)
+	customPriceBox.BorderColor3 = Color3.fromRGB(72, 85, 98)
+	customPriceBox.BorderSizePixel = 1
+	customPriceBox.PlaceholderText = "Макс"
+	customPriceBox.PlaceholderColor3 = Color3.fromRGB(130, 142, 158)
+	customPriceBox.TextSize = 12
+	customPriceBox.ClearTextOnFocus = false
+	customPriceBox.Parent = addBar
+	Track(customPriceBox:GetPropertyChangedSignal("Text"):Connect(function()
+		self.CustomMaxPrice = customPriceBox.Text
+	end))
+
+	local manualAddBtn = StyleText(Instance.new("TextButton"))
+	manualAddBtn.Size = UDim2.new(0.22, -4, 1, -4)
+	manualAddBtn.Position = UDim2.new(0.78, 1, 0, 2)
+	manualAddBtn.BackgroundColor3 = Color3.fromRGB(40, 122, 84)
+	manualAddBtn.BorderColor3 = Color3.fromRGB(108, 198, 142)
+	manualAddBtn.BorderSizePixel = 1
+	manualAddBtn.Text = "+ В блок"
+	manualAddBtn.TextSize = 12
+	manualAddBtn.Parent = addBar
+
+	Track(manualAddBtn.MouseButton1Click:Connect(function()
+		local chosenName = manualNameBox.Text:gsub("^%s+", ""):gsub("%s+$", "")
+		if chosenName == "" then
+			chosenName = query.Text:gsub("^%s+", ""):gsub("%s+$", "")
+		end
+		if chosenName == "" then
+			manualAddBtn.Text = "Пусто"
+			task.delay(0.8, function() if manualAddBtn.Parent then manualAddBtn.Text = "+ В блок" end end)
+			return
+		end
+		local norm = MarketSync:NormalizeName(chosenName)
+		local known = MarketSync.ByName[norm]
+		local itemObj = known or {
+			name = chosenName,
+			category = self.SelectedCat ~= "Auto" and self.SelectedCat or "Misc",
+			rap = 0
+		}
+		local ok, msg = self:AddItem(itemObj, self.SelectedCat, customPriceBox.Text, self.CustomPercent)
+		manualAddBtn.Text = ok and "Добавлено" or msg
+		if ok then
+			manualNameBox.Text = ""
+			self:RefreshSearch()
+		end
+		task.delay(0.9, function() if manualAddBtn.Parent then manualAddBtn.Text = "+ В блок" end end)
+	end))
+
+	local mini = Instance.new("Frame")
+	mini.Name = "MiniBlocked"
+	mini.Size = UDim2.new(0.39, -4, 0, 96)
+	mini.Position = UDim2.new(0.61, 0, 0, 4)
+	mini.BackgroundColor3 = Color3.fromRGB(13, 16, 21)
+	mini.BorderColor3 = Color3.fromRGB(72, 86, 100)
+	mini.BorderSizePixel = 1
+	mini.Parent = searchPage
+
+	local miniTitle = StyleText(Instance.new("TextLabel"))
+	miniTitle.Size = UDim2.new(1, -86, 0, 22)
+	miniTitle.Position = UDim2.fromOffset(6, 0)
+	miniTitle.BackgroundTransparency = 1
+	miniTitle.Text = "NEW / BLOCK"
+	miniTitle.TextSize = 12
+	miniTitle.TextXAlignment = Enum.TextXAlignment.Left
+	miniTitle.Parent = mini
+
+	local forceRefresh = StyleText(Instance.new("TextButton"))
+	forceRefresh.Size = UDim2.fromOffset(74, 20)
+	forceRefresh.Position = UDim2.new(1, -78, 0, 1)
+	forceRefresh.BackgroundColor3 = Color3.fromRGB(38, 104, 76)
+	forceRefresh.BorderColor3 = Color3.fromRGB(98, 174, 130)
+	forceRefresh.BorderSizePixel = 1
+	forceRefresh.Text = "UPDATE"
+	forceRefresh.TextSize = 11
+	forceRefresh.Parent = mini
+	Track(forceRefresh.MouseButton1Click:Connect(function()
+		forceRefresh.Text = "..."
+		task.spawn(function()
+			pcall(function() MarketSync:Refresh(true) end)
+			if forceRefresh.Parent then forceRefresh.Text = "UPDATE" end
+		end)
+	end))
+
+	local miniList = Instance.new("ScrollingFrame")
+	miniList.Name = "MiniBlockedList"
+	miniList.Size = UDim2.new(1, -8, 1, -25)
+	miniList.Position = UDim2.fromOffset(4, 23)
+	miniList.BackgroundTransparency = 1
+	miniList.BorderSizePixel = 0
+	miniList.ScrollBarThickness = 4
+	miniList.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	miniList.CanvasSize = UDim2.new()
+	miniList.Parent = mini
+
+	local miniLayout = Instance.new("UIListLayout")
+	miniLayout.Padding = UDim.new(0, 3)
+	miniLayout.Parent = miniList
+	self.MiniBlockedList = miniList
+
+	local resultList = Instance.new("ScrollingFrame")
+	resultList.Name = "Results"
+	resultList.Size = UDim2.new(1, -12, 1, -108)
+	resultList.Position = UDim2.fromOffset(6, 106)
+	resultList.BackgroundTransparency = 1
+	resultList.BorderSizePixel = 0
+	resultList.ScrollBarThickness = 6
+	resultList.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	resultList.CanvasSize = UDim2.new()
+	resultList.Parent = searchPage
+
+	local resultLayout = Instance.new("UIListLayout")
+	resultLayout.Padding = UDim.new(0, 4)
+	resultLayout.Parent = resultList
+
+	self:MakeLabel(newPage, "Новые петы и свежие предметы с датой релиза блокируются на 48–72 часа.", 0, 28)
+
+	local durationBox = StyleText(Instance.new("TextBox"))
+	durationBox.Size = UDim2.fromOffset(100, 30)
+	durationBox.Position = UDim2.fromOffset(8, 32)
+	durationBox.BackgroundColor3 = Color3.fromRGB(9, 11, 15)
+	durationBox.BorderColor3 = Color3.fromRGB(80, 94, 108)
+	durationBox.BorderSizePixel = 1
+	durationBox.Text = tostring(math.floor(Quarantine.Duration / 3600))
+	durationBox.TextSize = 14
+	durationBox.ClearTextOnFocus = false
+	durationBox.Parent = newPage
+
+	local durationSave = StyleText(Instance.new("TextButton"))
+	durationSave.Size = UDim2.fromOffset(140, 30)
+	durationSave.Position = UDim2.fromOffset(118, 32)
+	durationSave.BackgroundColor3 = Color3.fromRGB(40, 122, 84)
+	durationSave.BorderColor3 = Color3.fromRGB(108, 198, 142)
+	durationSave.BorderSizePixel = 1
+	durationSave.Text = "Сохранить часы"
+	durationSave.TextSize = 13
+	durationSave.Parent = newPage
+	Track(durationSave.MouseButton1Click:Connect(function()
+		local hours = tonumber(durationBox.Text)
+		if hours then
+			Quarantine.Duration = math.clamp(math.floor(hours * 3600), 172800, 259200)
+			State.quarantineSeconds = Quarantine.Duration
+			Quarantine:Save()
+			SaveNow()
+			durationBox.Text = tostring(math.floor(Quarantine.Duration / 3600))
+			Presets:SaveActive()
+			self:RefreshBlocked()
+		end
+	end))
+
+	local blockedList = Instance.new("ScrollingFrame")
+	blockedList.Name = "BlockedList"
+	blockedList.Size = UDim2.new(1, -12, 1, -70)
+	blockedList.Position = UDim2.fromOffset(6, 68)
+	blockedList.BackgroundTransparency = 1
+	blockedList.BorderSizePixel = 0
+	blockedList.ScrollBarThickness = 6
+	blockedList.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	blockedList.CanvasSize = UDim2.new()
+	blockedList.Parent = newPage
+
+	local blockedLayout = Instance.new("UIListLayout")
+	blockedLayout.Padding = UDim.new(0, 4)
+	blockedLayout.Parent = blockedList
+
+	local presetName = StyleText(Instance.new("TextBox"))
+	presetName.Size = UDim2.new(1, -12, 0, 34)
+	presetName.Position = UDim2.fromOffset(6, 4)
+	presetName.BackgroundColor3 = Color3.fromRGB(9, 11, 15)
+	presetName.BorderColor3 = Color3.fromRGB(80, 94, 108)
+	presetName.BorderSizePixel = 1
+	presetName.PlaceholderText = "Имя пресета"
+	presetName.TextSize = 14
+	presetName.ClearTextOnFocus = false
+	presetName.Parent = presetPage
+	self.PresetNameBox = presetName
+	presetName.Text = self.SelectedPreset or Presets.Data.active or "Default"
+
+	local presetButtons = Instance.new("Frame")
+	presetButtons.Size = UDim2.new(1, -12, 0, 32)
+	presetButtons.Position = UDim2.fromOffset(6, 44)
+	presetButtons.BackgroundTransparency = 1
+	presetButtons.Parent = presetPage
+
+	local colorBar = Instance.new("Frame")
+	colorBar.Size = UDim2.new(1, -12, 0, 32)
+	colorBar.Position = UDim2.fromOffset(6, 82)
+	colorBar.BackgroundColor3 = Color3.fromRGB(16, 20, 26)
+	colorBar.BorderColor3 = Color3.fromRGB(64, 76, 90)
+	colorBar.BorderSizePixel = 1
+	colorBar.Parent = presetPage
+
+	local colorLbl = StyleText(Instance.new("TextLabel"))
+	colorLbl.Size = UDim2.fromOffset(116, 24)
+	colorLbl.Position = UDim2.fromOffset(6, 4)
+	colorLbl.BackgroundTransparency = 1
+	colorLbl.Text = "Цвет букв RGB:"
+	colorLbl.TextSize = 13
+	colorLbl.TextXAlignment = Enum.TextXAlignment.Left
+	colorLbl.Parent = colorBar
+
+	local curRgb = State.textColor or {244, 248, 255}
+	local function MakeRgbBox(val, xPos)
+		local box = StyleText(Instance.new("TextBox"))
+		box.Size = UDim2.fromOffset(44, 24)
+		box.Position = UDim2.fromOffset(xPos, 4)
+		box.BackgroundColor3 = Color3.fromRGB(9, 11, 15)
+		box.BorderColor3 = Color3.fromRGB(72, 85, 98)
+		box.BorderSizePixel = 1
+		box.Text = tostring(val)
+		box.TextSize = 13
+		box.ClearTextOnFocus = false
+		box.Parent = colorBar
+		return box
+	end
+
+	local rBox = MakeRgbBox(curRgb[1], 126)
+	local gBox = MakeRgbBox(curRgb[2], 174)
+	local bBox = MakeRgbBox(curRgb[3], 222)
+
+	local applyColBtn = StyleText(Instance.new("TextButton"))
+	applyColBtn.Size = UDim2.fromOffset(84, 24)
+	applyColBtn.Position = UDim2.fromOffset(274, 4)
+	applyColBtn.BackgroundColor3 = Color3.fromRGB(40, 122, 84)
+	applyColBtn.BorderColor3 = Color3.fromRGB(108, 198, 142)
+	applyColBtn.BorderSizePixel = 1
+	applyColBtn.Text = "Применить"
+	applyColBtn.TextSize = 12
+	applyColBtn.Parent = colorBar
+
+	local function MakeSwatch(rgb, btnX, col3)
+		local sw = StyleText(Instance.new("TextButton"), true)
+		sw.Size = UDim2.fromOffset(28, 24)
+		sw.Position = UDim2.fromOffset(btnX, 4)
+		sw.BackgroundColor3 = col3
+		sw.BorderColor3 = Color3.fromRGB(140, 152, 168)
+		sw.BorderSizePixel = 1
+		sw.Text = "A"
+		sw.TextColor3 = Color3.fromRGB(15, 18, 22)
+		sw.TextSize = 13
+		sw.Parent = colorBar
+		Track(sw.MouseButton1Click:Connect(function()
+			rBox.Text = tostring(rgb[1])
+			gBox.Text = tostring(rgb[2])
+			bBox.Text = tostring(rgb[3])
+			ApplyTextColor(col3)
+			Presets:SaveActive()
+		end))
+	end
+
+	MakeSwatch({244, 248, 255}, 366, Color3.fromRGB(244, 248, 255))
+	MakeSwatch({125, 240, 175}, 398, Color3.fromRGB(125, 240, 175))
+	MakeSwatch({255, 218, 110}, 430, Color3.fromRGB(255, 218, 110))
+	MakeSwatch({135, 206, 255}, 462, Color3.fromRGB(135, 206, 255))
+
+	Track(applyColBtn.MouseButton1Click:Connect(function()
+		local r = math.clamp(math.floor(tonumber(rBox.Text) or 244), 0, 255)
+		local g = math.clamp(math.floor(tonumber(gBox.Text) or 248), 0, 255)
+		local b = math.clamp(math.floor(tonumber(bBox.Text) or 255), 0, 255)
+		rBox.Text, gBox.Text, bBox.Text = tostring(r), tostring(g), tostring(b)
+		ApplyTextColor(Color3.fromRGB(r, g, b))
+		Presets:SaveActive()
+	end))
+
+	local presetList = Instance.new("ScrollingFrame")
+	presetList.Name = "PresetList"
+	presetList.Size = UDim2.new(1, -12, 1, -156)
+	presetList.Position = UDim2.fromOffset(6, 120)
+	presetList.BackgroundTransparency = 1
+	presetList.BorderSizePixel = 0
+	presetList.ScrollBarThickness = 6
+	presetList.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	presetList.CanvasSize = UDim2.new()
+	presetList.Parent = presetPage
+
+	local presetLayout = Instance.new("UIListLayout")
+	presetLayout.Padding = UDim.new(0, 4)
+	presetLayout.Parent = presetList
+
+	local function presetButton(label, x, width, callback, color)
+		local button = StyleText(Instance.new("TextButton"))
+		button.Size = UDim2.new(width, -4, 1, 0)
+		button.Position = UDim2.new(x, 0, 0, 0)
+		button.BackgroundColor3 = color or Color3.fromRGB(40, 122, 84)
+		button.BorderColor3 = Color3.fromRGB(96, 112, 128)
+		button.BorderSizePixel = 1
+		button.Text = label
+		button.TextSize = 12
+		button.Parent = presetButtons
+		Track(button.MouseButton1Click:Connect(callback))
+	end
+
+	presetButton("СОЗДАТЬ", 0, 0.2, function()
+		local ok, msg = Presets:Create(presetName.Text)
+		if not ok then presetName.Text = msg else self.SelectedPreset = Presets.Data.active end
+		self:RefreshPresets()
+	end)
+	presetButton("СОХРАНИТЬ", 0.2, 0.2, function()
+		Presets:SaveActive()
+		self:RefreshPresets()
+	end)
+	presetButton("ПРИМЕНИТЬ", 0.4, 0.2, function()
+		if Presets:Apply(self.SelectedPreset) then
+			local c = State.textColor or {244, 248, 255}
+			rBox.Text, gBox.Text, bBox.Text = tostring(c[1]), tostring(c[2]), tostring(c[3])
+			self:RefreshPresets()
+		end
+	end)
+	presetButton("ПЕРЕИМЕНОВАТЬ", 0.6, 0.2, function()
+		if Presets:Rename(self.SelectedPreset, presetName.Text) then
+			self.SelectedPreset = presetName.Text
+			self:RefreshPresets()
+		end
+	end, Color3.fromRGB(64, 88, 134))
+	presetButton("УДАЛИТЬ", 0.8, 0.2, function()
+		if Presets:Delete(self.SelectedPreset) then
+			self.SelectedPreset = Presets.Data.active
+			self:RefreshPresets()
+		end
+	end, Color3.fromRGB(122, 42, 48))
+
+	local reset = StyleText(Instance.new("TextButton"))
+	reset.Size = UDim2.fromOffset(156, 28)
+	reset.Position = UDim2.new(1, -162, 1, -30)
+	reset.BackgroundColor3 = Color3.fromRGB(122, 42, 48)
+	reset.BorderColor3 = Color3.fromRGB(182, 82, 90)
+	reset.BorderSizePixel = 1
+	reset.Text = "Сбросить Default"
+	reset.TextSize = 13
+	reset.Parent = presetPage
+	Track(reset.MouseButton1Click:Connect(function()
+		Presets:ResetDefault()
+		self.SelectedPreset = "Default"
+		rBox.Text, gBox.Text, bBox.Text = "244", "248", "255"
+		self:RefreshPresets()
+	end))
+
 	self.Built = true
 	ApplyTextColor(GetTextColor())
 	self:RefreshSearch()
 	self:RefreshBlocked()
+	self:RefreshMiniBlocked()
 	self:RefreshPresets()
 end
 
@@ -2843,9 +3135,16 @@ task.spawn(function()
 	local ok, err = pcall(BuildUI)
 	if not ok then
 		swarn("UI пропущен:", tostring(err))
-	else
-		pcall(function() MarketUI:Build() end)
 	end
+end)
+
+task.spawn(function()
+	pcall(function()
+		while not PresetsReady and Alive do task.wait(0.05) end
+		if not Alive then return end
+		MarketUI.SelectedPreset = Presets.Data.active or "Default"
+		MarketUI:Build()
+	end)
 end)
 
 if State.optimized then
@@ -2902,8 +3201,6 @@ if game.PlaceId ~= PLAZA_PLACE_ID then
 	return
 end
 
-Hopper.failStreak = 0
-
 local loadWait = 0
 while Alive and loadWait < 2.5 do
 	local okAttr, loadedAttr = pcall(function() return LocalPlayer:GetAttribute("__LOADED") end)
@@ -2921,23 +3218,9 @@ local Library = ReplicatedStorage:FindFirstChild("Library") or ReplicatedStorage
 local ClientLib = Library and (Library:FindFirstChild("Client") or Library:WaitForChild("Client", 15))
 local ItemsModule = Library and Library:FindFirstChild("Items")
 local ItemsLib = nil
-local ItemSubModules = {}
-
 if ItemsModule and type(require) == "function" then
 	local okReq, mod = pcall(require, ItemsModule)
-	if okReq and type(mod) == "table" then
-		ItemsLib = mod
-	end
-	if ItemsModule:IsA("Folder") then
-		for _, child in ipairs(ItemsModule:GetChildren()) do
-			if child:IsA("ModuleScript") then
-				local okSub, subMod = pcall(require, child)
-				if okSub and subMod then
-					ItemSubModules[child.Name] = subMod
-				end
-			end
-		end
-	end
+	if okReq then ItemsLib = mod end
 end
 
 local BoothCmds = nil
@@ -2969,29 +3252,14 @@ end
 local Network = ReplicatedStorage:FindFirstChild("Network") or ReplicatedStorage:WaitForChild("Network", 15)
 local PurchaseThing = Network and (Network:FindFirstChild("Booths_RequestPurchase") or Network:WaitForChild("Booths_RequestPurchase", 15))
 
-if not Currency or type(Currency.Get) ~= "function" or not Network or not PurchaseThing or type(PurchaseThing.InvokeServer) ~= "function" then
+if not BoothCmds or not Currency or type(Currency.Get) ~= "function" or not Network or not PurchaseThing or type(PurchaseThing.InvokeServer) ~= "function" then
 	SetStatus("Ошибка модулей Plaza (ожидание/UI активен)")
 	swarn("Не найдены модули/ремоуты или заблокирован require/InvokeServer")
 	return
 end
 
-local function SyncDiamonds()
-	if Currency and type(Currency.Get) == "function" then
-		local ok, v = pcall(Currency.Get, "Diamonds")
-		if ok and type(v) == "number" then
-			DiamondCount = v
-			return DiamondCount
-		end
-	end
-	local ls = LocalPlayer:FindFirstChild("leaderstats")
-	local d = ls and (ls:FindFirstChild("Diamonds") or ls:FindFirstChild("Gems"))
-	if d and type(d.Value) == "number" then
-		DiamondCount = d.Value
-	end
-	return DiamondCount
-end
-
-SyncDiamonds()
+local okInitGems, initGems = pcall(Currency.Get, "Diamonds")
+DiamondCount = (okInitGems and type(initGems) == "number") and initGems or 0
 slog("Баланс гемов:", DiamondCount)
 SetStatus("Снайпер активен")
 
@@ -3037,132 +3305,53 @@ local function SendWebhook(DisplayName, Quantity, Spent, Rap, Icon)
 	end)
 end
 
-local function ExtractRawClassFromAny(tbl)
-	if type(tbl) ~= "table" then return nil end
-	local c = rawget(tbl, "_Class") or rawget(tbl, "Class") or rawget(tbl, "Category") or rawget(tbl, "class") or rawget(tbl, "category")
-	if type(c) == "table" then
-		c = rawget(c, "Name") or rawget(c, "_id") or rawget(c, "id") or rawget(c, "name")
-	end
-	if type(c) == "string" and c ~= "" then
-		return c
-	end
-	return nil
-end
-
-local function BuildItemFromData(rawCat, id, inner)
-	if not id then return nil end
-	local normCat = NormalizeClass(rawCat)
-	local pluralMap = {
-		Pet = "Pets", Enchant = "Enchants", Egg = "Eggs", Lootbox = "Lootboxes",
-		Ultimate = "Ultimates", Misc = "MiscItems", Potion = "Potions",
-	}
-	local candidates = {}
-	if type(rawCat) == "string" then table.insert(candidates, rawCat) end
-	if normCat and normCat ~= rawCat then table.insert(candidates, normCat) end
-	if normCat and pluralMap[normCat] then table.insert(candidates, pluralMap[normCat]) end
-	if normCat == "Misc" then
-		table.insert(candidates, "Misc"); table.insert(candidates, "MiscItems")
-		table.insert(candidates, "Consumable"); table.insert(candidates, "Consumables")
-	end
-
-	for _, cName in ipairs(candidates) do
-		if type(ItemsLib) == "table" then
-			local fn = ItemsLib[cName]
-			if type(fn) == "function" then
-				local ok, built = pcall(fn, id, inner)
-				if ok and type(built) == "table" then return built end
-			elseif type(fn) == "table" and type(fn.new) == "function" then
-				local ok, built = pcall(fn.new, id, inner)
-				if ok and type(built) == "table" then return built end
-			end
-		end
-
-		local sub = ItemSubModules[cName]
-		if type(sub) == "function" then
-			local ok, built = pcall(sub, id, inner)
-			if ok and type(built) == "table" then return built end
-		elseif type(sub) == "table" then
-			if type(sub.new) == "function" then
-				local ok, built = pcall(sub.new, id, inner)
-				if ok and type(built) == "table" then return built end
-			end
-			if type(sub[cName]) == "function" then
-				local ok, built = pcall(sub[cName], id, inner)
-				if ok and type(built) == "table" then return built end
-			end
-		end
-	end
-	return nil
-end
-
 local function ResolveItemObj(rawListing)
-	if type(rawListing) ~= "table" then return nil, nil, nil end
-
-	local item = rawget(rawListing, "Item") or rawget(rawListing, "item")
-	local directData = rawget(rawListing, "ItemData")
-		or rawget(rawListing, "itemData")
-		or rawget(rawListing, "data")
-		or rawget(rawListing, "Data")
-		or (type(item) == "table" and (rawget(item, "_data") or rawget(item, "data") or item))
-		or rawget(rawListing, "_data")
-		or rawListing
-
-	local inner = (type(directData) == "table" and type(rawget(directData, "_data")) == "table") and rawget(directData, "_data")
-		or (type(directData) == "table" and type(rawget(directData, "data")) == "table") and rawget(directData, "data")
-		or directData
-
-	local rawCat = ExtractRawClassFromAny(item)
-		or ExtractRawClassFromAny(rawListing)
-		or ExtractRawClassFromAny(directData)
-		or ExtractRawClassFromAny(inner)
-
+	local item = type(rawListing) == "table" and (rawget(rawListing, "Item") or rawget(rawListing, "item")) or nil
 	if type(item) == "table" and type(item.GetName) == "function" then
-		return item, inner, rawCat
+		return item
 	end
-
-	local id = (type(inner) == "table" and (rawget(inner, "id") or rawget(inner, "_id") or rawget(inner, "Name")))
-		or (type(directData) == "table" and (rawget(directData, "id") or rawget(directData, "_id") or rawget(directData, "Name")))
-		or (type(rawListing) == "table" and (rawget(rawListing, "id") or rawget(rawListing, "_id") or rawget(rawListing, "Name")))
-
-	local built = BuildItemFromData(rawCat, id, inner)
-	if built then
-		return built, inner, rawCat or ExtractRawClassFromAny(built)
-	end
-
-	return item, inner, rawCat
-end
-
-local function RomanTier(tn)
-	tn = tonumber(tn)
-	if not tn or tn <= 1 then return "" end
-	local map = {[2] = " II", [3] = " III", [4] = " IV", [5] = " V", [6] = " VI", [7] = " VII", [8] = " VIII", [9] = " IX", [10] = " X"}
-	return map[tn] or (" " .. tostring(tn))
-end
-
-local function GetItemRap(itemObj, className, itemId, data, displayName)
-	if type(itemObj) == "table" and type(itemObj.GetRAP) == "function" then
-		local ok, r = pcall(function() return itemObj:GetRAP() end)
-		if ok and type(r) == "number" and r > 0 then return r end
-	end
-	if RAPCmds and type(RAPCmds.Get) == "function" then
-		local ok, r = pcall(function()
-			if type(itemObj) == "table" then
-				return RAPCmds.Get(itemObj)
+	local data = type(rawListing) == "table" and (rawget(rawListing, "ItemData") or rawget(rawListing, "itemData") or rawget(rawListing, "_data") or rawListing) or nil
+	if type(data) == "table" and ItemsLib then
+		local rawCat = rawget(data, "Category") or rawget(data, "Class") or (type(rawget(data, "_data")) == "table" and (rawget(rawget(data, "_data"), "Category") or rawget(rawget(data, "_data"), "Class"))) or nil
+		local normCat = NormalizeClass(rawCat)
+		local id = rawget(data, "id") or (type(rawget(data, "_data")) == "table" and rawget(rawget(data, "_data"), "id")) or nil
+		if id and type(ItemsLib) == "table" then
+			local candidates = {}
+			if type(rawCat) == "string" then table.insert(candidates, rawCat) end
+			if normCat and normCat ~= rawCat then table.insert(candidates, normCat) end
+			if normCat == "Misc" then
+				table.insert(candidates, "Consumable")
+				table.insert(candidates, "Misc")
+			elseif normCat == "Potion" then
+				table.insert(candidates, "Potion")
+			elseif normCat == "Lootbox" then
+				table.insert(candidates, "Lootbox")
 			end
-			return RAPCmds.Get({Class = {Name = className}, GetId = function() return itemId end, _data = data or {}})
-		end)
-		if ok and type(r) == "number" and r > 0 then return r end
-	end
-	if MarketSync and MarketSync.ByName then
-		local candidates = {displayName, itemId}
-		for _, cand in ipairs(candidates) do
-			if cand then
-				local cached = MarketSync.ByName[MarketSync:NormalizeName(cand)]
-				if cached and tonumber(cached.rap) and tonumber(cached.rap) > 0 then
-					return tonumber(cached.rap)
+			for _, cName in ipairs(candidates) do
+				local ok, built = pcall(function()
+					if ItemsLib[cName] and type(ItemsLib[cName]) == "function" then
+						return ItemsLib[cName](id, rawget(data, "_data") or data)
+					end
+				end)
+				if ok and type(built) == "table" then
+					return built, data
 				end
 			end
 		end
+	end
+	return item, data
+end
+
+local function GetItemRap(itemObj, className, itemId, data)
+	if type(itemObj) == "table" and type(itemObj.GetRAP) == "function" then
+		local ok, r = pcall(function() return itemObj:GetRAP() end)
+		if ok and type(r) == "number" then return r end
+	end
+	if RAPCmds and type(RAPCmds.Get) == "function" then
+		local ok, r = pcall(function()
+			return RAPCmds.Get({Class = {Name = className}, GetId = function() return itemId end, _data = data or {}})
+		end)
+		if ok and type(r) == "number" then return r end
 	end
 	return 0
 end
@@ -3184,27 +3373,36 @@ local function RecordBuy(DisplayName, Quantity, ItemPrice, Rap)
 end
 
 local function Purchase(UserId, ListingUid, Quantity, DisplayName, Rap, ItemPrice, Icon)
-	local payloadMap = {[ListingUid] = Quantity}
-	local ok1, res1 = pcall(function()
-		return PurchaseThing:InvokeServer(UserId, payloadMap)
+	local args = {
+		UserId,
+		{[ListingUid] = Quantity},
+		{
+			Caller = {
+				LineNumber = 527,
+				ScriptClass = "ModuleScript",
+				Variadic = false,
+				Traceback = "ReplicatedStorage.Library.Client.BoothCmds:527 function PromptPurchase2\nReplicatedStorage.Library.Client.BoothCmds:654 function promptOtherPlayerBooth2\nReplicatedStorage.Library.Client.BoothCmds:157",
+				ScriptPath = "ReplicatedStorage.Library.Client.BoothCmds",
+				FunctionName = "PromptPurchase2",
+				Handle = "function: 0x0000000000000000",
+				ScriptType = "Instance",
+				ParameterCount = 2,
+				SourceIdentifier = "ReplicatedStorage.Library.Client.BoothCmds"
+			}
+		}
+	}
+
+	local Success, Result = pcall(function()
+		return PurchaseThing:InvokeServer(UnpackFn(args))
 	end)
-	slog("PurchaseThing v1:", DisplayName, "x" .. tostring(Quantity), "ok=", tostring(ok1), "res=", tostring(res1))
-	if ok1 and res1 then
+
+	slog("PurchaseThing:", DisplayName, "x" .. tostring(Quantity), "Success=", tostring(Success), "Result=", tostring(Result))
+
+	if Success and Result then
 		RecordBuy(DisplayName, Quantity, ItemPrice, Rap)
 		SendWebhook(DisplayName, Quantity, ItemPrice, Rap, Icon)
 		return true
 	end
-
-	local ok2, res2 = pcall(function()
-		return PurchaseThing:InvokeServer(UserId, ListingUid, Quantity)
-	end)
-	slog("PurchaseThing v2:", DisplayName, "x" .. tostring(Quantity), "ok=", tostring(ok2), "res=", tostring(res2))
-	if ok2 and res2 then
-		RecordBuy(DisplayName, Quantity, ItemPrice, Rap)
-		SendWebhook(DisplayName, Quantity, ItemPrice, Rap, Icon)
-		return true
-	end
-
 	return false
 end
 
@@ -3218,14 +3416,12 @@ end
 
 local function ConfigHelper(entries, name, itemObj)
 	if type(entries) ~= "table" then return nil end
-	local normName = (MarketSync and MarketSync.NormalizeName) and MarketSync:NormalizeName(name) or tostring(name or ""):lower()
 	for _, rule in ipairs(entries) do
 		if not RT.disabledRule[rule] and CheckVariants(rule, itemObj) then
 			local dis = RT.disabledItem[rule]
 			for _, entry in ipairs(rule) do
 				if not (dis and dis[entry]) then
-					local normEntry = (MarketSync and MarketSync.NormalizeName) and MarketSync:NormalizeName(entry) or tostring(entry or ""):lower()
-					if entry == name or normEntry == normName or entry == "All" then return rule
+					if entry == name or (MarketSync and MarketSync.NormalizeName and MarketSync:NormalizeName(entry) == MarketSync:NormalizeName(name)) or entry == "All" then return rule
 					elseif entry == "All Huges" and itemObj and itemObj.IsHuge and itemObj:IsHuge() then return rule
 					elseif entry == "All Titanics" and itemObj and itemObj.IsTitanic and itemObj:IsTitanic() then return rule
 					elseif entry == "All Gargantuans" and itemObj and itemObj.IsGargantuan and itemObj:IsGargantuan() then return rule
@@ -3253,9 +3449,8 @@ end
 local function PercentOffRap(rule, cost, rap)
 	if not rule.PercentOffRap then return true end
 	local minPct = tonumber((tostring(rule.PercentOffRap):gsub("%%", ""))) or 0
-	if minPct <= 0 then return true end
 	if not rap or rap <= 0 then
-		return true
+		return false
 	end
 	if ((rap - cost) / rap) * 100 < minPct then
 		return false
@@ -3361,152 +3556,56 @@ local function CollectBooths()
 	return out
 end
 
-local function IsAttemptedBlocking(key)
-	local rec = Attempted[key]
-	if not rec then return false end
-	if rec.ok then return true end
-	if (os.clock() - rec.ts) >= ATTEMPT_RETRY_COOLDOWN then
-		Attempted[key] = nil
-		return false
-	end
-	return true
-end
-
-local function DebugSkip(tag, key, info)
-	if not env.SNIPER_DEBUG_SKIPS then
-		env.SNIPER_DEBUG_SKIPS = {}
-	end
-	local bucket = env.SNIPER_DEBUG_SKIPS[tag] or {}
-	if not bucket[key] then
-		bucket[key] = true
-		env.SNIPER_DEBUG_SKIPS[tag] = bucket
-		swarn("[SKIP:" .. tostring(tag) .. "]", tostring(info))
-	end
-end
-
 local function ProcessListing(ownerId, uid, v, key)
-	local ItemPrice = rawget(v, "DiamondCost") or rawget(v, "diamondCost") or rawget(v, "Cost")
-	if type(ItemPrice) ~= "number" or ItemPrice <= 0 then
-		DebugSkip("BAD_PRICE", key, "uid=" .. tostring(uid) .. " cost=" .. tostring(ItemPrice))
-		return
+	local okCur, curGems = pcall(Currency.Get, "Diamonds")
+	if okCur and type(curGems) == "number" then
+		DiamondCount = curGems
 	end
+
+	local ItemPrice = rawget(v, "DiamondCost")
+	if type(ItemPrice) ~= "number" or ItemPrice <= 0 then return end
 	if ItemPrice > DiamondCount then
-		DebugSkip("NO_GEMS", key, "cost=" .. tostring(ItemPrice) .. " gems=" .. tostring(DiamondCount))
 		return
 	end
 
-	local itemObj, resolvedData, resolvedCat = ResolveItemObj(v)
-	local data = resolvedData or rawget(v, "ItemData") or rawget(v, "data") or (type(itemObj) == "table" and rawget(itemObj, "_data")) or {}
-	local rawClass = resolvedCat
-		or ExtractRawClassFromAny(itemObj)
-		or ExtractRawClassFromAny(v)
-		or ExtractRawClassFromAny(data)
+	local itemObj, resolvedData = ResolveItemObj(v)
+	local data = resolvedData or rawget(v, "ItemData") or (type(itemObj) == "table" and rawget(itemObj, "_data")) or {}
+	local rawClass = (type(itemObj) == "table" and itemObj.Class) or (type(data) == "table" and (rawget(data, "Category") or rawget(data, "Class")))
 	local cls = NormalizeClass(rawClass)
+	if not cls or RT.disabledCat[cls] then return end
 
-	if not cls then
-		DebugSkip("NO_CLASS", key, "rawClass=" .. tostring(rawClass))
-		return
-	end
-	if RT.disabledCat[cls] then
-		DebugSkip("CAT_OFF", key, "cls=" .. tostring(cls))
-		return
-	end
+	local maxCat = CategoryMaxPrice[cls]
+	if not maxCat or ItemPrice > maxCat then return end
 
-	local maxCat = CategoryMaxPrice[cls] or 0
-	if ItemPrice > maxCat then
-		DebugSkip("CAT_MAX", key, "cls=" .. tostring(cls) .. " price=" .. tostring(ItemPrice) .. " maxCat=" .. tostring(maxCat))
-		return
-	end
+	local name = (type(itemObj) == "table" and type(itemObj.GetName) == "function" and itemObj:GetName())
+		or (type(data) == "table" and (rawget(data, "id") or rawget(data, "Name")))
+	if not name or IsBlacklisted(name, cls) then return end
 
-	local resolvedName = nil
-	if type(itemObj) == "table" and type(itemObj.GetName) == "function" then
-		local okN, nVal = pcall(function() return itemObj:GetName() end)
-		if okN and type(nVal) == "string" and nVal ~= "" then
-			resolvedName = nVal
-		end
-	end
-	if not resolvedName and type(data) == "table" then
-		local baseId = rawget(data, "id") or rawget(data, "_id") or rawget(data, "Name")
-		if baseId then
-			resolvedName = tostring(baseId) .. RomanTier(rawget(data, "tn"))
-		end
-	end
-	local name = resolvedName
-	if not name or name == "" then
-		DebugSkip("NO_NAME", key, "cls=" .. tostring(cls))
-		return
-	end
-	if IsBlacklisted(name, cls) then
-		DebugSkip("BLACKLIST", key, name .. " [" .. tostring(cls) .. "]")
-		return
-	end
-
-	local itemId = (type(itemObj) == "table" and type(itemObj.GetId) == "function" and select(2, pcall(function() return itemObj:GetId() end)))
+	local itemId = (type(itemObj) == "table" and type(itemObj.GetId) == "function" and itemObj:GetId())
 		or (type(data) == "table" and (rawget(data, "id") or rawget(data, "configName"))) or name
 	local iconForBlock = (type(data) == "table" and (rawget(data, "thumbnail") or rawget(data, "icon"))) or ""
-	if Quarantine.CheckListing and Quarantine:CheckListing(name, itemId, cls, iconForBlock) then
-		DebugSkip("QUARANTINE", key, name .. " [" .. tostring(cls) .. "]")
-		return
-	end
+	if Quarantine.CheckListing and Quarantine:CheckListing(name, itemId, cls, iconForBlock) then return end
 
 	local rule = ConfigHelper(Config[cls], name, itemObj)
-	if not rule then
-		DebugSkip("NO_RULE", key, name .. " [" .. tostring(cls) .. "]")
-		return
-	end
+	if not rule then return end
 
-	local rap = GetItemRap(itemObj, cls, itemId, data, name)
+	local rap = GetItemRap(itemObj, cls, itemId, data)
 
-	if not MaxPrice(rule, ItemPrice) then
-		DebugSkip("RULE_MAX", key, name .. " price=" .. tostring(ItemPrice) .. " max=" .. tostring(rule.MaxPrice))
-		return
-	end
-	if not PercentOffRap(rule, ItemPrice, rap) then
-		DebugSkip("RULE_PCT", key, name .. " price=" .. tostring(ItemPrice) .. " rap=" .. tostring(rap) .. " req=" .. tostring(rule.PercentOffRap))
-		return
-	end
+	if not MaxPrice(rule, ItemPrice) then return end
+	if not PercentOffRap(rule, ItemPrice, rap) then return end
 
 	local am = (type(data) == "table" and (rawget(data, "_am") or rawget(data, "Amount"))) or rawget(v, "Amount") or 1
 	local qty = math.min(tonumber(am) or 1, math.floor(DiamondCount / ItemPrice))
 	if qty <= 0 then return end
 
-	local remainLimit = RemainingForItem(name)
-	if remainLimit <= 0 then
-		DebugSkip("ITEM_LIMIT", key, name)
-		return
-	end
-	qty = math.min(qty, remainLimit)
-	if qty <= 0 then return end
-
-	local minProfitReq = EffectiveMinProfit(rule)
-	if minProfitReq then
-		if not rap or rap <= 0 then
-			DebugSkip("NO_RAP_PROF", key, name)
-			return
-		end
-		if (rap - ItemPrice) * qty < minProfitReq then
-			DebugSkip("MIN_PROF", key, name .. " prof=" .. tostring((rap - ItemPrice) * qty))
-			return
-		end
-	end
-
-	SetStatus("Покупка: " .. tostring(name) .. " x" .. tostring(qty) .. " за " .. Suffix(ItemPrice * qty))
 	TeleportToBooth(ownerId)
-	task.wait(0.05)
+	task.wait(0.08)
 
 	local icon = (type(itemObj) == "table" and type(itemObj.GetIcon) == "function" and select(2, pcall(function() return itemObj:GetIcon() end))) or ""
-	Attempted[key] = {ts = os.clock(), ok = false}
-	local bought = Purchase(ownerId, uid, qty, name, rap, ItemPrice, icon)
-	Attempted[key].ok = bought
-	if bought then
+	Attempted[key] = true
+	if Purchase(ownerId, uid, qty, name, rap, ItemPrice, icon) then
 		DiamondCount = math.max(0, DiamondCount - ItemPrice * qty)
-		BumpItemBought(name, qty)
-		if MarketUI.FilterScroll and MarketUI.FilterScroll.Parent then
-			pcall(RebuildFilterList)
-		end
 		pcall(RefreshUI)
-	else
-		SetStatus("Не удалось купить " .. tostring(name) .. " (проверь консоль)")
 	end
 end
 
@@ -3515,13 +3614,12 @@ ScanBooths = function()
 	Busy = true
 	BusySince = os.clock()
 	ClearTable(Seen)
-	SyncDiamonds()
 	pcall(function()
 		local booths = CollectBooths()
 		if #booths == 0 then
 			SetStatus("Лавки не найдены (ожидание/хоп)")
 		else
-			SetStatus("Сканирую лавок: " .. tostring(#booths) .. " | Гем: " .. Suffix(DiamondCount))
+			SetStatus("Сканирую лавок: " .. tostring(#booths))
 		end
 		for _, b in ipairs(booths) do
 			if not Alive or Teleporting then break end
@@ -3532,7 +3630,7 @@ ScanBooths = function()
 					for uid, v in next, listings do
 						if not Alive or Teleporting then break end
 						local key = tostring(ownerId) .. ":" .. tostring(uid)
-						if not Seen[key] and not IsAttemptedBlocking(key) and type(v) == "table" then
+						if not Seen[key] and not Attempted[key] and type(v) == "table" then
 							Seen[key] = true
 							ProcessListing(ownerId, uid, v, key)
 						end
@@ -3571,8 +3669,11 @@ end)
 
 task.spawn(function()
 	while Alive do
-		if not Busy then
-			SyncDiamonds()
+		if not Busy and Currency and type(Currency.Get) == "function" then
+			local ok, v = pcall(Currency.Get, "Diamonds")
+			if ok and type(v) == "number" then
+				DiamondCount = v
+			end
 		end
 		task.wait(1)
 	end
