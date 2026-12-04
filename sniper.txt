@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.18 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v4.19 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.18 Lite"
+local SCRIPT_VERSION = "v4.19 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -199,7 +199,7 @@ local AllPotionTiers = {
 	"Mastery XP Potion", "Titanic XP Potion", "Huge XP Potion", "Ultimate XP Potion", "Ultra Mastery XP Potion",
 	"Lucky Eggs Potion", "Lucky Eggs Potion II", "Lucky Eggs Potion III", "Lucky Eggs Potion IV", "Lucky Eggs Potion V", "Lucky Eggs Potion VI", "Lucky Eggs Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
 	"Lucky Eggs IX", "Lucky Eggs X", "Lucky Eggs XI",
-	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Egg Potion VIII", "Lucky Eggs Potion IX", "Lucky Egg Potion X", "Lucky Eggs Potion XI",
+	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Egg Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
 	"Coins Potion", "Coins Potion II", "Coins Potion III", "Coins Potion IV", "Coins Potion V", "Coins Potion VI", "Coins Potion VII", "Coins Potion VIII", "Coins Potion IX", "Coins Potion X", "Coins Potion XI",
 	"Coins IX", "Coins X", "Coins XI",
 	"Damage Potion", "Damage Potion II", "Damage Potion III", "Damage Potion IV", "Damage Potion V", "Damage Potion VI", "Damage Potion VII", "Damage Potion VIII", "Damage Potion IX", "Damage Potion X", "Damage Potion XI",
@@ -213,60 +213,89 @@ local AllPotionTiers = {
 	"Huge Potion",
 }
 
-local Config = {
-	["Pet"] = {
-		{"All Huges", MaxPrice = "100m", PercentOffRap = "20%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
-		{"All Titanics", MaxPrice = "500m", PercentOffRap = "20%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
-		{"All Gargantuans", MaxPrice = "500m", PercentOffRap = "20%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
-		{"All Non Big Exclusives", MaxPrice = "50m", PercentOffRap = "70%", AllowGolden = true, AllowRainbow = true, AllowShiny = true}
-	},
-	["Enchant"] = {
-		{"All Exclusives", MaxPrice = "50m", PercentOffRap = "45%"}
-	},
-	["Egg"] = {
-		{"Active Huge Egg", "Buff Gym Egg", "Cosmic Basketball Egg", "Dark Unit Egg", "Event Cool Egg", "Exclusive Anime Egg", "Exclusive Atlantean Egg", "Exclusive Aura Egg", "Exclusive Balloon Egg", "Exclusive Beast Egg",
-		"Exclusive Bejeweled Egg", "Exclusive Black Hole Egg", "Exclusive Blazing Egg", "Exclusive Brainrot Egg", "Exclusive Capybara Egg", "Exclusive Cartoon Egg", "Exclusive Chad Egg", "Exclusive Classic Egg",
-		"Exclusive Cosmic Egg", "Exclusive Crystal Egg", "Exclusive Dominus Egg", "Exclusive Dot Matrix Egg", "Exclusive Dragon Egg", "Exclusive Elemental Egg", "Exclusive Emoji Egg", "Exclusive Flex Egg", "Exclusive Fruit Egg",
-		"Exclusive Googly Egg", "Exclusive Hologram Egg", "Exclusive Horror Egg", "Exclusive Hypnotic Egg", "Exclusive Jelly Egg", "Exclusive Jolly Egg", "Exclusive Jurassic Egg", "Exclusive Kaiju Egg", "Exclusive Luchador Egg",
-		"Exclusive Matryoshka Egg", "Exclusive Meme Egg", "Exclusive Midnight Egg", "Exclusive Neon Egg", "Exclusive Neon Twilight Egg", "Exclusive Nightmare Egg", "Exclusive Original Egg", "Exclusive Patchwork Egg", "Exclusive Sad Egg",
-		"Exclusive Sketch Egg", "Exclusive Snow Globe Egg", "Exclusive Snowflake Egg", "Exclusive Soul Egg", "Exclusive Spirit Egg", "Exclusive SpongeBob Egg", "Exclusive Stargazing Egg", "Exclusive Super Coral Egg", "Exclusive Super Jelly Egg",
-		"Exclusive Superhero Egg", "Exclusive Totem Egg", "Exclusive Treasure Egg", "Exclusive Valentine's Egg", "Exclusive Valkyrie Egg", "Exclusive Xmas Egg", "Exclusive Yin-Yang Egg", "Gargantuan Machine Grim Reaper Egg", "Grinch Egg", "Gym Egg",
-		"Huge Machine Angelus Egg", "Huge Machine Blurred Dominus Egg", "Huge Machine Butterfly Egg", "Huge Machine Kraken Egg", "Magma Unit Egg", "Valentine's Present", MaxPrice = "170m", PercentOffRap = "30%"}
-	},
-	["Lootbox"] = {
-		{"Hype Egg", "Hype Egg#2", "Hype Egg #3", "2026 New Year's Gift", "Adventurer's Lootbox", "Global Event Gift", "Halloween Lucky Block Gift", "Titanic Easter Gift", "Time Trial Gift", "2023 Titanic Christmas Present", "2024 Anniversary Gift", "2024 Gargantuan Christmas Present",
-		"2024 New Year's Gift", "2025 New Year's Gift", "Adoption Gift", "Autumn Gift", "Basketball Gift", "Buff Gym Gift", "Candy Corn Gift", "Clan Gift", "Clan Gift #2", "Color Gift", "Cosmic Basketball Gift", "Dino Gift", "Doodle Gift",
-		"Elemental Gift", "Evil Gift", "Ghostface Gift", "Glitched Gift", "Good Gift", "Good vs. Evil Gift", "Graffiti Gift", "Gym Gift", "Hellfire Gift", "Huge Easter Gift", "Jolly Gift", "Love Gift", "Lucky Gift", "Magma Tower Defense Gift",
-		"Matrix Tower Defense Gift", "Meteor Gift", "Pet Games Gift", "Pumpkin Gift", "Rave Gift", "School Gift", "Slime Gift", "Snowflake Gift", "Spider Gift", "Summer Gift", "Sun Angelus Gift", "Tower Defense Gift", "Tropical Gift",
-		"Turkey Gift", "Wooden Gift", MaxPrice = "100m", PercentOffRap = "25%"},
-		{"All Exclusives", MaxPrice = "100m", PercentOffRap = "30%"}
-	},
-	["Ultimate"] = {
-		{"All Exclusives", MaxPrice = "50m", PercentOffRap = "40%"}
-	},
-	["Booth"] = {
-		{"All Exclusives", MaxPrice = "50m", PercentOffRap = "40%"}
-	},
-	["Hoverboard"] = {
-		{"All Exclusives", MaxPrice = "50m", PercentOffRap = "40%"}
-	},
-	["Misc"] = {
-		{"Customer Rarity Boost", "Customer Rarity Boost II", "Box Drops Boost", "Box Drops Boost II", "Booth Slot Voucher", MaxPrice = "5m", PercentOffRap = "99%"},
-		{"Crystal Key", MaxPrice = "10.5k", PercentOffRap = "15%"},
-		{"Crystal Key: Upper Half", "Crystal Key: Lower Half", MaxPrice = "500k", PercentOffRap = "15%"},
-		{"Exclusive Ticket", MaxPrice = "18m", PercentOffRap = "15%"},
-		{"Fantasy Key", MaxPrice = "16k", PercentOffRap = "15%"},
-		{"Tech Key", MaxPrice = "10k", PercentOffRap = "15%"},
-		{"MVP Key", MaxPrice = "1.2m", PercentOffRap = "10%"},
-		{"Clan Ticket", MaxPrice = "20m", PercentOffRap = "15%"},
-		{"Mystery Ticket", MaxPrice = "100m", PercentOffRap = "15%"}
-	},
-	["Potion"] = {
-		{"Customer Rarity Boost", "Customer Rarity Boost II", "Box Drops Boost", "Box Drops Boost II", "Booth Slot Voucher", MaxPrice = "2m", PercentOffRap = "99%"},
-		{"The Cocktail", MaxPrice = "155k", PercentOffRap = "20%"},
-		{"The Cocktail II", MaxPrice = "15m", PercentOffRap = "20%"}
+local function BuildDefaultConfig()
+	local cfg = {
+		["Pet"] = {
+			{"All Huges", MaxPrice = "100m", PercentOffRap = "20%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
+			{"All Titanics", MaxPrice = "500m", PercentOffRap = "20%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
+			{"All Gargantuans", MaxPrice = "500m", PercentOffRap = "20%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
+			{"All Non Big Exclusives", MaxPrice = "50m", PercentOffRap = "70%", AllowGolden = true, AllowRainbow = true, AllowShiny = true}
+		},
+		["Enchant"] = {
+			{"All Exclusives", MaxPrice = "50m", PercentOffRap = "45%"}
+		},
+		["Egg"] = {
+			{"Active Huge Egg", "Buff Gym Egg", "Cosmic Basketball Egg", "Dark Unit Egg", "Event Cool Egg", "Exclusive Anime Egg", "Exclusive Atlantean Egg", "Exclusive Aura Egg", "Exclusive Balloon Egg", "Exclusive Beast Egg",
+			"Exclusive Bejeweled Egg", "Exclusive Black Hole Egg", "Exclusive Blazing Egg", "Exclusive Brainrot Egg", "Exclusive Capybara Egg", "Exclusive Cartoon Egg", "Exclusive Chad Egg", "Exclusive Classic Egg",
+			"Exclusive Cosmic Egg", "Exclusive Crystal Egg", "Exclusive Dominus Egg", "Exclusive Dot Matrix Egg", "Exclusive Dragon Egg", "Exclusive Elemental Egg", "Exclusive Emoji Egg", "Exclusive Flex Egg", "Exclusive Fruit Egg",
+			"Exclusive Googly Egg", "Exclusive Hologram Egg", "Exclusive Horror Egg", "Exclusive Hypnotic Egg", "Exclusive Jelly Egg", "Exclusive Jolly Egg", "Exclusive Jurassic Egg", "Exclusive Kaiju Egg", "Exclusive Luchador Egg",
+			"Exclusive Matryoshka Egg", "Exclusive Meme Egg", "Exclusive Midnight Egg", "Exclusive Neon Egg", "Exclusive Neon Twilight Egg", "Exclusive Nightmare Egg", "Exclusive Original Egg", "Exclusive Patchwork Egg", "Exclusive Sad Egg",
+			"Exclusive Sketch Egg", "Exclusive Snow Globe Egg", "Exclusive Snowflake Egg", "Exclusive Soul Egg", "Exclusive Spirit Egg", "Exclusive SpongeBob Egg", "Exclusive Stargazing Egg", "Exclusive Super Coral Egg", "Exclusive Super Jelly Egg",
+			"Exclusive Superhero Egg", "Exclusive Totem Egg", "Exclusive Treasure Egg", "Exclusive Valentine's Egg", "Exclusive Valkyrie Egg", "Exclusive Xmas Egg", "Exclusive Yin-Yang Egg", "Gargantuan Machine Grim Reaper Egg", "Grinch Egg", "Gym Egg",
+			"Huge Machine Angelus Egg", "Huge Machine Blurred Dominus Egg", "Huge Machine Butterfly Egg", "Huge Machine Kraken Egg", "Magma Unit Egg", "Valentine's Present", MaxPrice = "170m", PercentOffRap = "30%"}
+		},
+		["Lootbox"] = {
+			{"Hype Egg", "Hype Egg#2", "Hype Egg #3", "2026 New Year's Gift", "Adventurer's Lootbox", "Global Event Gift", "Halloween Lucky Block Gift", "Titanic Easter Gift", "Time Trial Gift", "2023 Titanic Christmas Present", "2024 Anniversary Gift", "2024 Gargantuan Christmas Present",
+			"2024 New Year's Gift", "2025 New Year's Gift", "Adoption Gift", "Autumn Gift", "Basketball Gift", "Buff Gym Gift", "Candy Corn Gift", "Clan Gift", "Clan Gift #2", "Color Gift", "Cosmic Basketball Gift", "Dino Gift", "Doodle Gift",
+			"Elemental Gift", "Evil Gift", "Ghostface Gift", "Glitched Gift", "Good Gift", "Good vs. Evil Gift", "Graffiti Gift", "Gym Gift", "Hellfire Gift", "Huge Easter Gift", "Jolly Gift", "Love Gift", "Lucky Gift", "Magma Tower Defense Gift",
+			"Matrix Tower Defense Gift", "Meteor Gift", "Pet Games Gift", "Pumpkin Gift", "Rave Gift", "School Gift", "Slime Gift", "Snowflake Gift", "Spider Gift", "Summer Gift", "Sun Angelus Gift", "Tower Defense Gift", "Tropical Gift",
+			"Turkey Gift", "Wooden Gift", MaxPrice = "100m", PercentOffRap = "25%"},
+			{"All Exclusives", MaxPrice = "100m", PercentOffRap = "30%"}
+		},
+		["Ultimate"] = {
+			{"All Exclusives", MaxPrice = "50m", PercentOffRap = "40%"}
+		},
+		["Booth"] = {
+			{"All Exclusives", MaxPrice = "50m", PercentOffRap = "40%"}
+		},
+		["Hoverboard"] = {
+			{"All Exclusives", MaxPrice = "50m", PercentOffRap = "40%"}
+		},
+		["Misc"] = {
+			{"Customer Rarity Boost", "Customer Rarity Boost II", "Box Drops Boost", "Box Drops Boost II", "Booth Slot Voucher", MaxPrice = "5m", PercentOffRap = "99%"},
+			{"Crystal Key", MaxPrice = "10.5k", PercentOffRap = "15%"},
+			{"Crystal Key: Upper Half", "Crystal Key: Lower Half", MaxPrice = "500k", PercentOffRap = "15%"},
+			{"Exclusive Ticket", MaxPrice = "18m", PercentOffRap = "15%"},
+			{"Fantasy Key", MaxPrice = "16k", PercentOffRap = "15%"},
+			{"Tech Key", MaxPrice = "10k", PercentOffRap = "15%"},
+			{"MVP Key", MaxPrice = "1.2m", PercentOffRap = "10%"},
+			{"Clan Ticket", MaxPrice = "20m", PercentOffRap = "15%"},
+			{"Mystery Ticket", MaxPrice = "100m", PercentOffRap = "15%"}
+		},
+		["Potion"] = {
+			{"Customer Rarity Boost", "Customer Rarity Boost II", "Box Drops Boost", "Box Drops Boost II", "Booth Slot Voucher", MaxPrice = "2m", PercentOffRap = "99%"},
+			{"The Cocktail", MaxPrice = "155k", PercentOffRap = "20%"},
+			{"The Cocktail II", MaxPrice = "15m", PercentOffRap = "20%"}
+		}
 	}
-}
+
+	-- Разносим мульти-предметные правила на отдельные правила, чтобы можно было
+	-- включать/выключать и настраивать каждый предмет по отдельности в категории.
+	local expanded = {}
+	for cat, rules in pairs(cfg) do
+		expanded[cat] = {}
+		for _, rule in ipairs(rules) do
+			if #rule > 1 then
+				for _, itemName in ipairs(rule) do
+					expanded[cat][#expanded[cat] + 1] = {
+						itemName,
+						MaxPrice = rule.MaxPrice,
+						PercentOffRap = rule.PercentOffRap,
+						MinProfit = rule.MinProfit,
+						AllowGolden = rule.AllowGolden,
+						AllowRainbow = rule.AllowRainbow,
+						AllowShiny = rule.AllowShiny,
+					}
+				end
+			else
+				expanded[cat][#expanded[cat] + 1] = rule
+			end
+		end
+	end
+	return expanded
+end
+
+local Config = BuildDefaultConfig()
 
 local ALL_CATEGORIES = {"Pet", "Enchant", "Egg", "Lootbox", "Ultimate", "Booth", "Hoverboard", "Misc", "Potion"}
 
@@ -295,7 +324,6 @@ local function NormalizeClass(rawClass)
 	return ClassAliases[rawClass] or rawClass
 end
 
--- Безопасная проверка методов объекта предмета
 local function CallPetFlag(itemObj, methodName)
 	if type(itemObj) ~= "table" or type(itemObj[methodName]) ~= "function" then
 		return false
@@ -387,7 +415,7 @@ local function DefaultState()
 	return {
 		stats = {bought = 0, spent = 0, rap = 0, startedAt = os.time()},
 		history = {},
-		filters = {cats = {}, rules = {}, items = {}, ov = {}, minProfitGlobal = ""},
+		filters = {cats = {}, onlyCustomCat = {}, rules = {}, items = {}, ov = {}, minProfitGlobal = ""},
 		itemLimits = {},
 		optimized = false,
 		autoHop = DEFAULT_AUTO_HOP,
@@ -444,7 +472,7 @@ local function LoadState()
 		end
 	end
 	if type(rawData.filters) == "table" then
-		for _, k in ipairs({"cats", "rules", "items", "ov"}) do
+		for _, k in ipairs({"cats", "onlyCustomCat", "rules", "items", "ov"}) do
 			if type(rawData.filters[k]) == "table" then d.filters[k] = rawData.filters[k] end
 		end
 		if type(rawData.filters.minProfitGlobal) == "string" and (rawData.filters.minProfitGlobal == "" or ParseMinProfit(rawData.filters.minProfitGlobal)) then
@@ -595,7 +623,7 @@ end
 -- ============================================================================
 -- ФИЛЬТРЫ И СОСТОЯНИЕ РАБОТЫ
 -- ============================================================================
-local RT = {disabledCat = {}, disabledRule = {}, disabledItem = {}}
+local RT = {disabledCat = {}, onlyCustomCat = {}, disabledRule = {}, disabledItem = {}}
 local RuleKeys, RuleDefaults = {}, {}
 local CategoryMaxPrice = {}
 local Seen = {}
@@ -627,12 +655,20 @@ local function CategoryList()
 	return list
 end
 
+local function IsRuleActiveInCategory(cat, rule)
+	if RT.disabledRule[rule] then return false end
+	if RT.onlyCustomCat[cat] and not rule.ManualCustom then
+		return false
+	end
+	return true
+end
+
 local function RecalcCategoryMax()
 	for cat, entries in pairs(Config) do
 		local best = 0
 		if not RT.disabledCat[cat] then
 			for _, entry in ipairs(entries) do
-				if not RT.disabledRule[entry] then
+				if IsRuleActiveInCategory(cat, entry) then
 					local val = ParseMaxPrice(entry.MaxPrice)
 					if val and val > best then best = val end
 				end
@@ -651,8 +687,10 @@ end
 
 local function InitFilters()
 	local f = State.filters
+	f.onlyCustomCat = type(f.onlyCustomCat) == "table" and f.onlyCustomCat or {}
 	for cat, rules in pairs(Config) do
 		if f.cats[cat] then RT.disabledCat[cat] = true end
+		if f.onlyCustomCat[cat] then RT.onlyCustomCat[cat] = true end
 		for idx, rule in ipairs(rules) do
 			local rk = cat .. "#" .. idx .. "#" .. tostring(rule[1])
 			RuleKeys[rule] = rk
@@ -695,9 +733,10 @@ end
 
 local function SyncFilters()
 	local f = State.filters
-	f.cats, f.rules, f.items, f.ov = {}, {}, {}, {}
+	f.cats, f.onlyCustomCat, f.rules, f.items, f.ov = {}, {}, {}, {}, {}
 	for cat, rules in pairs(Config) do
 		if RT.disabledCat[cat] then f.cats[cat] = true end
+		if RT.onlyCustomCat[cat] then f.onlyCustomCat[cat] = true end
 		for _, rule in ipairs(rules) do
 			local rk = RuleKeys[rule]
 			if rk then
@@ -1565,7 +1604,8 @@ function Presets:PackConfig()
 				MinProfit = rule.MinProfit,
 				AllowGolden = rule.AllowGolden,
 				AllowRainbow = rule.AllowRainbow,
-				AllowShiny = rule.AllowShiny
+				AllowShiny = rule.AllowShiny,
+				ManualCustom = rule.ManualCustom == true
 			}
 			for _, itemName in ipairs(rule) do
 				entry.items[#entry.items + 1] = itemName
@@ -1594,6 +1634,7 @@ function Presets:UnpackConfig(packed)
 			rule.AllowGolden = saved.AllowGolden
 			rule.AllowRainbow = saved.AllowRainbow
 			rule.AllowShiny = saved.AllowShiny
+			rule.ManualCustom = saved.ManualCustom == true
 			result[normCat][#result[normCat] + 1] = rule
 		end
 	end
@@ -1671,7 +1712,7 @@ function Presets:Apply(name, silentSave)
 	local preset = self.Data.presets[name]
 	if type(preset) ~= "table" or type(preset.config) ~= "table" then return false end
 	Config = self:UnpackConfig(preset.config)
-	State.filters = self:Clone(preset.filters or {cats = {}, rules = {}, items = {}, ov = {}, minProfitGlobal = ""})
+	State.filters = self:Clone(preset.filters or {cats = {}, onlyCustomCat = {}, rules = {}, items = {}, ov = {}, minProfitGlobal = ""})
 	if type(State.filters.minProfitGlobal) ~= "string" then State.filters.minProfitGlobal = "" end
 	if type(preset.itemLimits) == "table" then
 		State.itemLimits = self:Clone(preset.itemLimits)
@@ -1689,6 +1730,7 @@ function Presets:Apply(name, silentSave)
 		}
 	end
 	ClearTable(RT.disabledCat)
+	ClearTable(RT.onlyCustomCat)
 	ClearTable(RT.disabledRule)
 	ClearTable(RT.disabledItem)
 	ClearTable(RuleKeys)
@@ -1739,7 +1781,7 @@ end
 function Presets:ResetDefault()
 	self.Data.presets.Default = {
 		config = self:Clone(self.DefaultConfig or self:PackConfig()),
-		filters = {cats = {}, rules = {}, items = {}, ov = {}, minProfitGlobal = ""},
+		filters = {cats = {}, onlyCustomCat = {}, rules = {}, items = {}, ov = {}, minProfitGlobal = ""},
 		itemLimits = {},
 		autoHop = DEFAULT_AUTO_HOP, hopInterval = DEFAULT_HOP_SECONDS,
 		optimized = false, blockDuration = 259200,
@@ -2340,7 +2382,19 @@ local function BuildUI()
 				Size = UDim2.new(1, -4, 0, 32), BackgroundColor3 = Theme.card2, BorderSizePixel = 0, LayoutOrder = nextOrd()
 			}, scroll)
 			Round(catBlock, 8)
-			Lbl(catBlock, cat .. "  ·  " .. #catRules .. " правил", 13, {Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -70, 1, 0)})
+			Lbl(catBlock, cat .. "  ·  " .. #catRules .. " правил", 13, {Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -180, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd})
+
+			local onlyBtn = Btn(catBlock, RT.onlyCustomCat[cat] and "Только свои" or "Все в кат.", {
+				Size = UDim2.fromOffset(92, 22), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -54, 0.5, 0),
+				TextSize = 10, BackgroundColor3 = RT.onlyCustomCat[cat] and Theme.blue or Theme.card
+			}, nil)
+			Track(onlyBtn.MouseButton1Click:Connect(function()
+				RT.onlyCustomCat[cat] = (not RT.onlyCustomCat[cat]) or nil
+				onlyBtn.Text = RT.onlyCustomCat[cat] and "Только свои" or "Все в кат."
+				onlyBtn.BackgroundColor3 = RT.onlyCustomCat[cat] and Theme.blue or Theme.card
+				CommitFilters(false)
+			end))
+
 			local catToggle = MakeToggle(catBlock,
 				function() return not RT.disabledCat[cat] end,
 				function(v)
@@ -2368,7 +2422,8 @@ local function BuildUI()
 					end, MarketUI.FilterRulePainters)
 				rToggle.Position = UDim2.fromOffset(8, 5)
 
-				local rName = tostring(rule[1]) .. (#rule > 1 and (" +" .. (#rule - 1)) or "")
+				local rPrefix = rule.ManualCustom and "[СВОЁ] " or ""
+				local rName = rPrefix .. tostring(rule[1]) .. (#rule > 1 and (" +" .. (#rule - 1)) or "")
 				Lbl(rRow, rName, 13, {Position = UDim2.fromOffset(46, 0), Size = UDim2.new(1, -256, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd})
 
 				local strip = ControlStrip(rRow, 194, 24)
@@ -2875,7 +2930,7 @@ function MarketUI:AddItem(item, customCat, customMaxPrice, customPercent)
 		finalPct = n and FormatPct(n) or nil
 	end
 
-	local rule = {item.name, MaxPrice = finalMax, PercentOffRap = finalPct}
+	local rule = {item.name, MaxPrice = finalMax, PercentOffRap = finalPct, ManualCustom = true}
 	table.insert(Config[category], rule)
 	RuleKeys[rule] = category .. "#custom#" .. normalized
 	RuleDefaults[rule] = {mp = rule.MaxPrice, pct = rule.PercentOffRap, mprof = rule.MinProfit}
@@ -3338,12 +3393,12 @@ local function CheckVariants(rule, itemObj)
 	return true
 end
 
-local function ConfigHelper(entries, name, itemObj, cls, altName, data)
+local function ConfigHelper(entries, name, itemObj, cls, altName, data, catName)
 	if type(entries) ~= "table" then return nil end
 	local normName = MarketSync:NormalizeName(name)
 	local normAlt = MarketSync:NormalizeName(altName)
 	for _, rule in ipairs(entries) do
-		if not RT.disabledRule[rule] and CheckVariants(rule, itemObj) then
+		if IsRuleActiveInCategory(catName or cls, rule) and CheckVariants(rule, itemObj) then
 			local dis = RT.disabledItem[rule]
 			for _, entry in ipairs(rule) do
 				if not (dis and dis[entry]) then
@@ -3529,7 +3584,7 @@ local function FindMatchingRule(cls, name, itemId, itemObj, data)
 		if not RT.disabledCat[c] then
 			local maxC = CategoryMaxPrice[c]
 			if maxC and maxC > 0 then
-				local rule = ConfigHelper(Config[c], name, itemObj, c, itemId, data)
+				local rule = ConfigHelper(Config[c], name, itemObj, c, itemId, data, c)
 				if rule then
 					return rule, c
 				end
