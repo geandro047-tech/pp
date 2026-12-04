@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.20 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v4.21 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.20 Lite"
+local SCRIPT_VERSION = "v4.21 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -199,7 +199,7 @@ local AllPotionTiers = {
 	"Mastery XP Potion", "Titanic XP Potion", "Huge XP Potion", "Ultimate XP Potion", "Ultra Mastery XP Potion",
 	"Lucky Eggs Potion", "Lucky Eggs Potion II", "Lucky Eggs Potion III", "Lucky Eggs Potion IV", "Lucky Eggs Potion V", "Lucky Eggs Potion VI", "Lucky Eggs Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
 	"Lucky Eggs IX", "Lucky Eggs X", "Lucky Eggs XI",
-	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Egg Potion VIII", "Lucky Eggs Potion IX", "Lucky Egg Potion X", "Lucky Eggs Potion XI",
+	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Egg Potion VIII", "Lucky Egg Potion IX", "Lucky Egg Potion X", "Lucky Egg Potion XI",
 	"Coins Potion", "Coins Potion II", "Coins Potion III", "Coins Potion IV", "Coins Potion V", "Coins Potion VI", "Coins Potion VII", "Coins Potion VIII", "Coins Potion IX", "Coins Potion X", "Coins Potion XI",
 	"Coins IX", "Coins X", "Coins XI",
 	"Damage Potion", "Damage Potion II", "Damage Potion III", "Damage Potion IV", "Damage Potion V", "Damage Potion VI", "Damage Potion VII", "Damage Potion VIII", "Damage Potion IX", "Damage Potion X", "Damage Potion XI",
@@ -657,9 +657,16 @@ local function CategoryList()
 	return list
 end
 
+local function MakeStableRuleKey(cat, rule, occurrenceIndex)
+	local baseName = tostring((type(rule) == "table" and rule[1]) or "")
+	local prefix = (type(rule) == "table" and rule.ManualCustom) and "custom" or "default"
+	return tostring(cat) .. "::" .. prefix .. "::" .. baseName:lower() .. "::" .. tostring(occurrenceIndex or 1)
+end
+
 local function IsRuleActiveInCategory(cat, rule)
+	if RT.disabledCat[cat] then return false end
 	if RT.disabledRule[rule] then return false end
-	if RT.onlyCustomCat[cat] and not rule.ManualCustom then
+	if RT.onlyCustomCat[cat] and not (type(rule) == "table" and rule.ManualCustom == true) then
 		return false
 	end
 	return true
@@ -693,8 +700,12 @@ local function InitFilters()
 	for cat, rules in pairs(Config) do
 		if f.cats[cat] then RT.disabledCat[cat] = true end
 		if f.onlyCustomCat[cat] then RT.onlyCustomCat[cat] = true end
-		for idx, rule in ipairs(rules) do
-			local rk = cat .. "#" .. idx .. "#" .. tostring(rule[1])
+		local seenCount = {}
+		for _, rule in ipairs(rules) do
+			local baseName = tostring(rule[1] or "")
+			local sig = ((rule.ManualCustom and "c:" or "d:") .. baseName:lower())
+			seenCount[sig] = (seenCount[sig] or 0) + 1
+			local rk = MakeStableRuleKey(cat, rule, seenCount[sig])
 			RuleKeys[rule] = rk
 			RuleDefaults[rule] = {mp = rule.MaxPrice, pct = rule.PercentOffRap, mprof = rule.MinProfit}
 			if f.rules[rk] then RT.disabledRule[rule] = true end
@@ -739,24 +750,27 @@ local function SyncFilters()
 	for cat, rules in pairs(Config) do
 		if RT.disabledCat[cat] then f.cats[cat] = true end
 		if RT.onlyCustomCat[cat] then f.onlyCustomCat[cat] = true end
+		local seenCount = {}
 		for _, rule in ipairs(rules) do
-			local rk = RuleKeys[rule]
-			if rk then
-				if RT.disabledRule[rule] then f.rules[rk] = true end
-				if RT.disabledItem[rule] then
-					for itemName, isDisabled in pairs(RT.disabledItem[rule]) do
-						if isDisabled then
-							f.items[rk .. "#" .. tostring(itemName)] = true
-						end
+			local baseName = tostring(rule[1] or "")
+			local sig = ((rule.ManualCustom and "c:" or "d:") .. baseName:lower())
+			seenCount[sig] = (seenCount[sig] or 0) + 1
+			local rk = RuleKeys[rule] or MakeStableRuleKey(cat, rule, seenCount[sig])
+			RuleKeys[rule] = rk
+			if RT.disabledRule[rule] then f.rules[rk] = true end
+			if RT.disabledItem[rule] then
+				for itemName, isDisabled in pairs(RT.disabledItem[rule]) do
+					if isDisabled then
+						f.items[rk .. "#" .. tostring(itemName)] = true
 					end
 				end
-				local d = RuleDefaults[rule]
-				if d and (rule.MaxPrice ~= d.mp or rule.PercentOffRap ~= d.pct or rule.MinProfit ~= d.mprof) then
-					f.ov[rk] = {
-						mp = rule.MaxPrice, pct = rule.PercentOffRap or "", mprof = rule.MinProfit or "",
-						bmp = d.mp, bpct = d.pct, bmprof = d.mprof,
-					}
-				end
+			end
+			local d = RuleDefaults[rule]
+			if d and (rule.MaxPrice ~= d.mp or rule.PercentOffRap ~= d.pct or rule.MinProfit ~= d.mprof) then
+				f.ov[rk] = {
+					mp = rule.MaxPrice, pct = rule.PercentOffRap or "", mprof = rule.MinProfit or "",
+					bmp = d.mp, bpct = d.pct, bmprof = d.mprof,
+				}
 			end
 		end
 	end
@@ -2934,7 +2948,7 @@ function MarketUI:AddItem(item, customCat, customMaxPrice, customPercent)
 
 	local rule = {item.name, MaxPrice = finalMax, PercentOffRap = finalPct, ManualCustom = true}
 	table.insert(Config[category], rule)
-	RuleKeys[rule] = category .. "#custom#" .. normalized
+	RuleKeys[rule] = MakeStableRuleKey(category, rule, 1)
 	RuleDefaults[rule] = {mp = rule.MaxPrice, pct = rule.PercentOffRap, mprof = rule.MinProfit}
 	CommitFilters(false)
 	RebuildFilterList()
@@ -3397,10 +3411,13 @@ end
 
 local function ConfigHelper(entries, name, itemObj, cls, altName, data, catName)
 	if type(entries) ~= "table" then return nil end
+	local activeCat = catName or cls
+	local onlyCustom = RT.onlyCustomCat[activeCat] == true
 	local normName = MarketSync:NormalizeName(name)
 	local normAlt = MarketSync:NormalizeName(altName)
+
 	for _, rule in ipairs(entries) do
-		if IsRuleActiveInCategory(catName or cls, rule) and CheckVariants(rule, itemObj) then
+		if IsRuleActiveInCategory(activeCat, rule) and CheckVariants(rule, itemObj) then
 			local dis = RT.disabledItem[rule]
 			for _, entry in ipairs(rule) do
 				if not (dis and dis[entry]) then
@@ -3408,31 +3425,35 @@ local function ConfigHelper(entries, name, itemObj, cls, altName, data, catName)
 					if entry == name
 						or (altName and entry == altName)
 						or (normName ~= "" and normEntry == normName)
-						or (normAlt ~= "" and normEntry == normAlt)
-						or entry == "All"
-						or (entry == "All Potions" and cls == "Potion") then
+						or (normAlt ~= "" and normEntry == normAlt) then
 						return rule
-					elseif entry == "All Huges" and IsHugePet(itemObj, data, name, altName) then return rule
-					elseif entry == "All Titanics" and IsTitanicPet(itemObj, data, name, altName) then return rule
-					elseif entry == "All Gargantuans" and IsGargantuanPet(itemObj, data, name, altName) then return rule
-					elseif entry == "All Exclusives" then
-						local okRar, rar = pcall(function()
-							return itemObj and itemObj.GetRarity and itemObj:GetRarity()
-						end)
-						if okRar and rar and rar._id == "Exclusive" then
+					end
+					if not onlyCustom then
+						if entry == "All"
+							or (entry == "All Potions" and cls == "Potion") then
 							return rule
-						elseif cls == "Booth" or cls == "Hoverboard" or cls == "Ultimate" or cls == "Enchant" then
-							return rule
-						end
-					elseif entry == "All Non Big Exclusives" then
-						local okRar, rar = pcall(function()
-							return itemObj and itemObj.GetRarity and itemObj:GetRarity()
-						end)
-						if okRar and rar and rar._id == "Exclusive"
-							and not IsHugePet(itemObj, data, name, altName)
-							and not IsTitanicPet(itemObj, data, name, altName)
-							and not IsGargantuanPet(itemObj, data, name, altName) then
-							return rule
+						elseif entry == "All Huges" and IsHugePet(itemObj, data, name, altName) then return rule
+						elseif entry == "All Titanics" and IsTitanicPet(itemObj, data, name, altName) then return rule
+						elseif entry == "All Gargantuans" and IsGargantuanPet(itemObj, data, name, altName) then return rule
+						elseif entry == "All Exclusives" then
+							local okRar, rar = pcall(function()
+								return itemObj and itemObj.GetRarity and itemObj:GetRarity()
+							end)
+							if okRar and rar and rar._id == "Exclusive" then
+								return rule
+							elseif cls == "Booth" or cls == "Hoverboard" or cls == "Ultimate" then
+								return rule
+							end
+						elseif entry == "All Non Big Exclusives" then
+							local okRar, rar = pcall(function()
+								return itemObj and itemObj.GetRarity and itemObj:GetRarity()
+							end)
+							if okRar and rar and rar._id == "Exclusive"
+								and not IsHugePet(itemObj, data, name, altName)
+								and not IsTitanicPet(itemObj, data, name, altName)
+								and not IsGargantuanPet(itemObj, data, name, altName) then
+								return rule
+							end
 						end
 					end
 				end
