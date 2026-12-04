@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.19 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v4.20 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.19 Lite"
+local SCRIPT_VERSION = "v4.20 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -199,7 +199,7 @@ local AllPotionTiers = {
 	"Mastery XP Potion", "Titanic XP Potion", "Huge XP Potion", "Ultimate XP Potion", "Ultra Mastery XP Potion",
 	"Lucky Eggs Potion", "Lucky Eggs Potion II", "Lucky Eggs Potion III", "Lucky Eggs Potion IV", "Lucky Eggs Potion V", "Lucky Eggs Potion VI", "Lucky Eggs Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
 	"Lucky Eggs IX", "Lucky Eggs X", "Lucky Eggs XI",
-	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Egg Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
+	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Egg Potion VIII", "Lucky Eggs Potion IX", "Lucky Egg Potion X", "Lucky Eggs Potion XI",
 	"Coins Potion", "Coins Potion II", "Coins Potion III", "Coins Potion IV", "Coins Potion V", "Coins Potion VI", "Coins Potion VII", "Coins Potion VIII", "Coins Potion IX", "Coins Potion X", "Coins Potion XI",
 	"Coins IX", "Coins X", "Coins XI",
 	"Damage Potion", "Damage Potion II", "Damage Potion III", "Damage Potion IV", "Damage Potion V", "Damage Potion VI", "Damage Potion VII", "Damage Potion VIII", "Damage Potion IX", "Damage Potion X", "Damage Potion XI",
@@ -269,8 +269,6 @@ local function BuildDefaultConfig()
 		}
 	}
 
-	-- Разносим мульти-предметные правила на отдельные правила, чтобы можно было
-	-- включать/выключать и настраивать каждый предмет по отдельности в категории.
 	local expanded = {}
 	for cat, rules in pairs(cfg) do
 		expanded[cat] = {}
@@ -519,7 +517,11 @@ local function SaveNow()
 end
 
 local function NormItemKey(name)
-	return tostring(name or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+	local s = tostring(name or ""):lower()
+	s = s:gsub("^%s+", ""):gsub("%s+$", "")
+	s = s:gsub("%s+enchant$", ""):gsub("^enchant%s+", "")
+	s = s:gsub("%s+", " ")
+	return s
 end
 
 local function GetItemLimit(name)
@@ -1143,10 +1145,10 @@ function MarketSync:NormalizeName(value)
 	local s = tostring(value or ""):lower()
 	s = s:gsub("™", ""):gsub("®", ""):gsub("’", "'")
 	s = s:gsub("[%p]", " ")
-	s = s:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
 	s = s:gsub("%f[%w](xi|x|ix|viii|vii|vi|iv|v|iii|ii|i)%f[%W]", function(r)
 		return tostring(RomanToNum[r] or r)
 	end)
+	s = s:gsub("%s+enchant%s*$", ""):gsub("^%s*enchant%s+", "")
 	s = s:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
 	return s
 end
@@ -1183,7 +1185,7 @@ local function DetectListingCategory(rawClass, name, itemId, data, itemObj)
 	if checkStr:find("ultimate") then
 		return "Ultimate"
 	end
-	if checkStr:find("enchant") or checkStr:find("chest breaker") or checkStr:find("mimic") or checkStr:find("boss chest")
+	if norm == "Enchant" or checkStr:find("enchant") or checkStr:find("chest breaker") or checkStr:find("mimic") or checkStr:find("boss chest")
 		or checkStr:find("super lightning") or checkStr:find("tap power") or checkStr:find("magnet")
 		or checkStr:find("strong pet") or checkStr:find("lucky block") or checkStr:find("huge hunter")
 		or checkStr:find("diamond gift hunter") or checkStr:find("secret hunter") or checkStr:find("fortune") then
@@ -2606,7 +2608,7 @@ local function BuildUI()
 
 	local addBar = New("Frame", {Size = UDim2.new(1, 0, 0, 30), Position = UDim2.fromOffset(0, 34), BackgroundTransparency = 1}, marketTop)
 	local manualNameBox = Box(addBar, "", {
-		Size = UDim2.new(0.62, -4, 1, 0), PlaceholderText = "Имя предмета (например: Chest Breaker, Lucky Eggs Potion II)...",
+		Size = UDim2.new(0.62, -4, 1, 0), PlaceholderText = "Имя книги/предмета по одной (например: Chest Breaker)...",
 		PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Left
 	})
 	Pad(manualNameBox, 8, 0)
