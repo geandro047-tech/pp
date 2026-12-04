@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v4.21 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v4.22 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v4.21 Lite"
+local SCRIPT_VERSION = "v4.22 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -199,7 +199,7 @@ local AllPotionTiers = {
 	"Mastery XP Potion", "Titanic XP Potion", "Huge XP Potion", "Ultimate XP Potion", "Ultra Mastery XP Potion",
 	"Lucky Eggs Potion", "Lucky Eggs Potion II", "Lucky Eggs Potion III", "Lucky Eggs Potion IV", "Lucky Eggs Potion V", "Lucky Eggs Potion VI", "Lucky Eggs Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
 	"Lucky Eggs IX", "Lucky Eggs X", "Lucky Eggs XI",
-	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Egg Potion VIII", "Lucky Egg Potion IX", "Lucky Egg Potion X", "Lucky Egg Potion XI",
+	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Eggs Potion VII", "Lucky Egg Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
 	"Coins Potion", "Coins Potion II", "Coins Potion III", "Coins Potion IV", "Coins Potion V", "Coins Potion VI", "Coins Potion VII", "Coins Potion VIII", "Coins Potion IX", "Coins Potion X", "Coins Potion XI",
 	"Coins IX", "Coins X", "Coins XI",
 	"Damage Potion", "Damage Potion II", "Damage Potion III", "Damage Potion IV", "Damage Potion V", "Damage Potion VI", "Damage Potion VII", "Damage Potion VIII", "Damage Potion IX", "Damage Potion X", "Damage Potion XI",
@@ -221,9 +221,7 @@ local function BuildDefaultConfig()
 			{"All Gargantuans", MaxPrice = "500m", PercentOffRap = "20%", AllowGolden = true, AllowRainbow = true, AllowShiny = true},
 			{"All Non Big Exclusives", MaxPrice = "50m", PercentOffRap = "70%", AllowGolden = true, AllowRainbow = true, AllowShiny = true}
 		},
-		["Enchant"] = {
-			{"All Exclusives", MaxPrice = "50m", PercentOffRap = "45%"}
-		},
+		["Enchant"] = {},
 		["Egg"] = {
 			{"Active Huge Egg", "Buff Gym Egg", "Cosmic Basketball Egg", "Dark Unit Egg", "Event Cool Egg", "Exclusive Anime Egg", "Exclusive Atlantean Egg", "Exclusive Aura Egg", "Exclusive Balloon Egg", "Exclusive Beast Egg",
 			"Exclusive Bejeweled Egg", "Exclusive Black Hole Egg", "Exclusive Blazing Egg", "Exclusive Brainrot Egg", "Exclusive Capybara Egg", "Exclusive Cartoon Egg", "Exclusive Chad Egg", "Exclusive Classic Egg",
@@ -242,15 +240,9 @@ local function BuildDefaultConfig()
 			"Turkey Gift", "Wooden Gift", MaxPrice = "100m", PercentOffRap = "25%"},
 			{"All Exclusives", MaxPrice = "100m", PercentOffRap = "30%"}
 		},
-		["Ultimate"] = {
-			{"All Exclusives", MaxPrice = "50m", PercentOffRap = "40%"}
-		},
-		["Booth"] = {
-			{"All Exclusives", MaxPrice = "50m", PercentOffRap = "40%"}
-		},
-		["Hoverboard"] = {
-			{"All Exclusives", MaxPrice = "50m", PercentOffRap = "40%"}
-		},
+		["Ultimate"] = {},
+		["Booth"] = {},
+		["Hoverboard"] = {},
 		["Misc"] = {
 			{"Customer Rarity Boost", "Customer Rarity Boost II", "Box Drops Boost", "Box Drops Boost II", "Booth Slot Voucher", MaxPrice = "5m", PercentOffRap = "99%"},
 			{"Crystal Key", MaxPrice = "10.5k", PercentOffRap = "15%"},
@@ -407,7 +399,7 @@ end
 -- ============================================================================
 -- ОБЩИЕ СОХРАНЕНИЯ ДЛЯ ВСЕХ АККАУНТОВ (JSON + ENV)
 -- ============================================================================
-local SavePath = "ps99_sniper_shared_v45.json"
+local SavePath = "ps99_sniper_shared_v46.json"
 
 local function DefaultState()
 	return {
@@ -1098,7 +1090,7 @@ MarketSync = {
 	PriceTtl = 600,
 	CatalogTtl = 21600,
 	ReleaseTtl = 900,
-	CachePath = "ps99_market_cache_shared_v45.json",
+	CachePath = "ps99_market_cache_shared_v46.json",
 	Items = {},
 	ByName = {},
 	ById = {},
@@ -1112,14 +1104,14 @@ MarketSync = {
 
 Quarantine = {
 	Duration = tonumber(State.quarantineSeconds) or 259200,
-	CachePath = "ps99_quarantine_shared_v45.json",
+	CachePath = "ps99_quarantine_shared_v46.json",
 	Entries = {},
 	Unblocked = {},
 	Loaded = false,
 }
 
 Presets = {
-	Path = "ps99_presets_shared_v45.json",
+	Path = "ps99_presets_shared_v46.json",
 	Data = {active = "Default", presets = {}},
 	DefaultConfig = nil,
 }
@@ -3440,8 +3432,6 @@ local function ConfigHelper(entries, name, itemObj, cls, altName, data, catName)
 								return itemObj and itemObj.GetRarity and itemObj:GetRarity()
 							end)
 							if okRar and rar and rar._id == "Exclusive" then
-								return rule
-							elseif cls == "Booth" or cls == "Hoverboard" or cls == "Ultimate" then
 								return rule
 							end
 						elseif entry == "All Non Big Exclusives" then
