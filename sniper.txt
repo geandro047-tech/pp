@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v2.4 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v2.3 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v2.4 Lite"
+local SCRIPT_VERSION = "v2.3 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -129,7 +129,7 @@ local function CaptureCurrentSource()
 		return env.SNIPER_LITE_SOURCE
 	end
 	if debug and type(debug.info) == "function" then
-		for level = 1, 6 do
+		for level = 1, 8 do
 			local okS, src = pcall(debug.info, level, "s")
 			if okS and type(src) == "string" and src ~= "" then
 				local fromFile = ReadExecutorFile(src)
@@ -1055,9 +1055,12 @@ local function BuildAutoInjectPayload()
 	if type(src) == "string" and #src > 100 then
 		return string.format([[
 local g = (type(getgenv) == "function" and getgenv()) or (type(shared) == "table" and shared) or _G
+if g.SNIPER_LITE_BOOTING then return end
+g.SNIPER_LITE_BOOTING = true
 local payload = %q
 g.SNIPER_LITE_SOURCE = payload
 local fn, err = loadstring(payload)
+g.SNIPER_LITE_BOOTING = false
 if type(fn) == "function" then
 	fn()
 else
@@ -1066,34 +1069,31 @@ end
 ]], src)
 	end
 
-	for _, fname in ipairs(SCRIPT_CANDIDATE_FILES) do
-		local txt = ReadExecutorFile(fname)
-		if txt then
-			env.SNIPER_LITE_SOURCE = txt
-			return string.format([[
-local g = (type(getgenv) == "function" and getgenv()) or (type(shared) == "table" and shared) or _G
-local payload = %q
-g.SNIPER_LITE_SOURCE = payload
-local fn, err = loadstring(payload)
-if type(fn) == "function" then
-	fn()
-else
-	warn("[SNIPER AUTO-INJECT] loadstring error:", tostring(err))
-end
-]], txt)
-		end
-	end
-
 	return [[
 local g = (type(getgenv) == "function" and getgenv()) or (type(shared) == "table" and shared) or _G
+if g.SNIPER_LITE_BOOTING then return end
+g.SNIPER_LITE_BOOTING = true
 if type(g.SNIPER_LITE_SOURCE) == "string" and #g.SNIPER_LITE_SOURCE > 100 then
-	local fn = loadstring(g.SNIPER_LITE_SOURCE)
-	if type(fn) == "function" then fn() end
+	local fn, err = loadstring(g.SNIPER_LITE_SOURCE)
+	g.SNIPER_LITE_BOOTING = false
+	if type(fn) == "function" then
+		fn()
+	else
+		warn("[SNIPER AUTO-INJECT] cached loadstring error:", tostring(err))
+	end
+else
+	g.SNIPER_LITE_BOOTING = false
 end
 ]]
 end
 
-local function ArmNextServerLaunch()
+local lastArmedClock = 0
+local function ArmNextServerLaunch(force)
+	local now = os.clock()
+	if not force and (now - lastArmedClock) < 0.35 then
+		return
+	end
+	lastArmedClock = now
 	local payload = BuildAutoInjectPayload()
 	if type(payload) ~= "string" or #payload < 30 then return end
 	local queues = GetQueueFunctions()
@@ -1102,15 +1102,40 @@ local function ArmNextServerLaunch()
 	end
 end
 
--- Включаем автоинжект сразу и при каждом состоянии телепорта, чтобы Real не требовал ручного автоинжекта
-ArmNextServerLaunch()
+ArmNextServerLaunch(true)
 
 if LocalPlayer and LocalPlayer.OnTeleport then
 	Track(LocalPlayer.OnTeleport:Connect(function(tpState)
 		if tpState == Enum.TeleportState.Started or tpState == Enum.TeleportState.InProgress or tpState == Enum.TeleportState.WaitingForServer then
-			ArmNextServerLaunch()
+			ArmNextServerLaunch(true)
 		end
 	end))
+end
+
+if TeleportService and not env.SNIPER_TP_HOOKED and type(hookfunction) == "function" then
+	env.SNIPER_TP_HOOKED = true
+	pcall(function()
+		local oldTp = TeleportService.Teleport
+		if type(oldTp) == "function" then
+			hookfunction(oldTp, newcclosure(function(self, ...)
+				if self == TeleportService then
+					pcall(ArmNextServerLaunch, true)
+				end
+				return oldTp(self, ...)
+			end))
+		end
+	end)
+	pcall(function()
+		local oldTpInst = TeleportService.TeleportToPlaceInstance
+		if type(oldTpInst) == "function" then
+			hookfunction(oldTpInst, newcclosure(function(self, ...)
+				if self == TeleportService then
+					pcall(ArmNextServerLaunch, true)
+				end
+				return oldTpInst(self, ...)
+			end))
+		end
+	end)
 end
 
 env.SNIPER_VISITED_JOBS = type(env.SNIPER_VISITED_JOBS) == "table" and env.SNIPER_VISITED_JOBS or {}
@@ -1229,7 +1254,7 @@ end
 local function ForceTeleportPlaza()
 	local lp = LocalPlayer or Players.LocalPlayer
 	if not lp then return end
-	ArmNextServerLaunch()
+	ArmNextServerLaunch(true)
 	local targetJob = Hopper.PickJobId()
 	if targetJob then
 		slog("Хоп на JobId:", targetJob)
@@ -1251,7 +1276,7 @@ local function DoServerHop()
 	HopElapsed = 0
 	ClearTable(Attempted)
 	SaveNow()
-	ArmNextServerLaunch()
+	ArmNextServerLaunch(true)
 	SetStatus("Смена сервера...")
 	slog("Хоп на PlaceId:", PLAZA_PLACE_ID)
 	ForceTeleportPlaza()
@@ -1275,6 +1300,7 @@ if TeleportService and TeleportService.TeleportInitFailed then
 				env.SNIPER_VISITED_JOBS[Hopper.lastJob] = os.clock() + 1500
 				Hopper.lastJob = nil
 			end
+			ArmNextServerLaunch(true)
 			SetStatus("Телепорт отклонён (" .. tostring(result) .. "), быстрый ретрай...")
 			local backoff = math.min(2.5 + Hopper.failStreak * 1.5, 12)
 			task.delay(backoff, function()
