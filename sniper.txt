@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v2.2 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v2.3 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v2.2 Lite"
+local SCRIPT_VERSION = "v2.3 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -191,7 +191,7 @@ local AllPotionTiers = {
 	"Mastery XP Potion", "Titanic XP Potion", "Huge XP Potion", "Ultimate XP Potion", "Ultra Mastery XP Potion",
 	"Lucky Eggs Potion", "Lucky Eggs Potion II", "Lucky Eggs Potion III", "Lucky Eggs Potion IV", "Lucky Eggs Potion V", "Lucky Eggs Potion VI", "Lucky Eggs Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
 	"Lucky Eggs IX", "Lucky Eggs X", "Lucky Eggs XI",
-	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Egg Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
+	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
 	"Coins Potion", "Coins Potion II", "Coins Potion III", "Coins Potion IV", "Coins Potion V", "Coins Potion VI", "Coins Potion VII", "Coins Potion VIII", "Coins Potion IX", "Coins Potion X", "Coins Potion XI",
 	"Coins IX", "Coins X", "Coins XI",
 	"Damage Potion", "Damage Potion II", "Damage Potion III", "Damage Potion IV", "Damage Potion V", "Damage Potion VI", "Damage Potion VII", "Damage Potion VIII", "Damage Potion IX", "Damage Potion X", "Damage Potion XI",
@@ -515,9 +515,11 @@ end
 local State = LoadState()
 env.SNIPER_LITE_STATE = State
 
+local lastSaveClock = 0
 local function SaveNow()
 	State.updatedAt = os.time()
 	env.SNIPER_LITE_STATE = State
+	lastSaveClock = os.clock()
 	WriteJsonFile(SavePath, State)
 end
 
@@ -556,7 +558,10 @@ local function BumpItemBought(name, qty)
 	local k = NormItemKey(name)
 	State.itemLimits[k] = State.itemLimits[k] or {max = 0, bought = 0}
 	State.itemLimits[k].bought = (tonumber(State.itemLimits[k].bought) or 0) + (tonumber(qty) or 0)
-	SaveNow()
+	env.SNIPER_LITE_STATE = State
+	if (os.clock() - lastSaveClock) >= 5 then
+		SaveNow()
+	end
 end
 
 local function RemainingForItem(name)
@@ -3341,12 +3346,12 @@ Track(RunService.Heartbeat:Connect(function(dt)
 end))
 
 task.spawn(function()
-	task.wait(1.5)
+	task.wait(2)
 	while Alive do
 		if not MarketSync.Busy then
 			pcall(function() MarketSync:Refresh(false) end)
 		end
-		task.wait(30)
+		task.wait(240)
 	end
 end)
 
@@ -3609,7 +3614,7 @@ local function GetItemRap(itemObj, className, itemId, data, displayName)
 		local ok, r = pcall(function() return itemObj:GetRAP() end)
 		if ok and type(r) == "number" and r > 0 then return r end
 	end
-	if RAPCmds and type(RAPCmds.Get) == "function" then
+	if RAPCmds and type(RAPCmds.Get) == "function" and type(className) == "string" and className ~= "" and itemId ~= nil then
 		local ok, r = pcall(function()
 			if type(itemObj) == "table" then
 				return RAPCmds.Get(itemObj)
@@ -3725,14 +3730,14 @@ local function ConfigHelper(entries, name, itemObj, cls, altName, data, catName)
 							local okRar, rar = pcall(function()
 								return itemObj and itemObj.GetRarity and itemObj:GetRarity()
 							end)
-							if okRar and rar and rar._id == "Exclusive" then
+							if okRar and type(rar) == "table" and rar._id == "Exclusive" then
 								return rule
 							end
 						elseif entry == "All Non Big Exclusives" then
 							local okRar, rar = pcall(function()
 								return itemObj and itemObj.GetRarity and itemObj:GetRarity()
 							end)
-							if okRar and rar and rar._id == "Exclusive"
+							if okRar and type(rar) == "table" and rar._id == "Exclusive"
 								and not IsHugePet(itemObj, data, name, altName)
 								and not IsTitanicPet(itemObj, data, name, altName)
 								and not IsGargantuanPet(itemObj, data, name, altName) then
@@ -3829,7 +3834,7 @@ local function GetUpvalSources()
 	if UpvalSources then return UpvalSources end
 	local sources, seen = {}, {}
 	local function walk(fn, depth)
-		if depth > 4 or type(fn) ~= "function" or seen[fn] or not getUpvals then return end
+		if depth > 3 or type(fn) ~= "function" or seen[fn] or not getUpvals then return end
 		seen[fn] = true
 		local ok, ups = pcall(getUpvals, fn)
 		if ok and type(ups) == "table" then
@@ -3852,6 +3857,7 @@ local function GetUpvalSources()
 	return sources
 end
 
+local lastGcScan = 0
 local function CollectBooths()
 	local out, seen = {}, {}
 	local function add(t)
@@ -3869,7 +3875,9 @@ local function CollectBooths()
 			end
 		end)
 	end
-	if #out == 0 and type(getgc) == "function" then
+	-- Вызов getgc(true) сильно грузит память и может вызывать вылеты; делаем редкий резервный скан
+	if #out == 0 and type(getgc) == "function" and (os.clock() - lastGcScan) >= 25 then
+		lastGcScan = os.clock()
 		local okGc, gcList = pcall(getgc, true)
 		if okGc and type(gcList) == "table" then
 			for _, obj in ipairs(gcList) do
@@ -4008,9 +4016,6 @@ local function ProcessListing(ownerId, uid, v, key)
 	if bought then
 		DiamondCount = math.max(0, DiamondCount - ItemPrice * qty)
 		BumpItemBought(name, qty)
-		if MarketUI.FilterScroll and MarketUI.FilterScroll.Parent then
-			pcall(RebuildFilterList)
-		end
 		pcall(RefreshUI)
 	end
 end
