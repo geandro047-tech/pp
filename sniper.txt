@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v2.4 Lite (SHARED SAVES, SAFE LUAU / EXECUTORCOMPAT)
+-- PS99 SNIPER v2.5 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v2.4 Lite"
+local SCRIPT_VERSION = "v2.5 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -957,7 +957,7 @@ local function ArmNextServerLaunch()
 		return
 	end
 	if type(isfile) == "function" and type(readfile) == "function" then
-		for _, fname in ipairs({"sniper (20).txt", "sniper (19).txt", "sniper.txt"}) do
+		for _, fname in ipairs({"sniper (23).txt", "sniper (22).txt", "sniper (20).txt", "sniper.txt"}) do
 			local okEx, ex = pcall(isfile, fname)
 			if okEx and ex then
 				local okR, content = pcall(readfile, fname)
@@ -1120,27 +1120,6 @@ local function DoServerHop()
 	end)
 end
 
-if TeleportService and TeleportService.TeleportInitFailed then
-	Track(TeleportService.TeleportInitFailed:Connect(function(player, result)
-		local lp = LocalPlayer or Players.LocalPlayer
-		if lp and player == lp then
-			Teleporting = false
-			HopElapsed = 0
-			Hopper.failStreak = math.min((Hopper.failStreak or 0) + 1, 8)
-			if Hopper.lastJob then
-				env.SNIPER_VISITED_JOBS[Hopper.lastJob] = os.clock() + 1500
-				Hopper.lastJob = nil
-			end
-			SetStatus("Телепорт отклонён (" .. tostring(result) .. "), быстрый ретрай...")
-			local backoff = math.min(2.5 + Hopper.failStreak * 1.5, 12)
-			task.delay(backoff, function()
-				if Alive and State.autoHop and not Teleporting then
-					task.spawn(DoServerHop)
-				end
-			end)
-		end
-	end))
-end
 if TeleportService and TeleportService.TeleportInitFailed then
 	Track(TeleportService.TeleportInitFailed:Connect(function(player, result)
 		local lp = LocalPlayer or Players.LocalPlayer
