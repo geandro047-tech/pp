@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v2.3 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v2.4 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v2.3 Lite"
+local SCRIPT_VERSION = "v2.4 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -100,34 +100,68 @@ if type(env.SNIPER_LITE_STOP) == "function" then
 	pcall(env.SNIPER_LITE_STOP)
 end
 
+local SCRIPT_CANDIDATE_FILES = {
+	"sniper (20) auto-inject.txt",
+	"sniper (20) auto-inject.lua",
+	"sniper (20).txt",
+	"sniper (20).lua",
+	"sniper.txt",
+	"sniper.lua",
+}
+
+local function ReadExecutorFile(path)
+	if type(path) ~= "string" or path == "" then return nil end
+	local clean = path:gsub("^@", ""):gsub("^file:///", ""):gsub("^file://", "")
+	if type(isfile) == "function" and type(readfile) == "function" then
+		local okEx, ex = pcall(isfile, clean)
+		if okEx and ex then
+			local okR, txt = pcall(readfile, clean)
+			if okR and type(txt) == "string" and #txt > 100 then
+				return txt
+			end
+		end
+	end
+	return nil
+end
+
 local function CaptureCurrentSource()
 	if type(env.SNIPER_LITE_SOURCE) == "string" and #env.SNIPER_LITE_SOURCE > 100 then
 		return env.SNIPER_LITE_SOURCE
 	end
 	if debug and type(debug.info) == "function" then
-		local okS, src = pcall(debug.info, 1, "s")
-		if okS and type(src) == "string" and #src > 0 then
-			local cleanPath = src:gsub("^@", "")
-			if type(isfile) == "function" and type(readfile) == "function" then
-				local okEx, ex = pcall(isfile, cleanPath)
-				if okEx and ex then
-					local okR, txt = pcall(readfile, cleanPath)
-					if okR and type(txt) == "string" and #txt > 100 then
-						env.SNIPER_LITE_SOURCE = txt
-						return txt
-					end
+		for level = 1, 6 do
+			local okS, src = pcall(debug.info, level, "s")
+			if okS and type(src) == "string" and src ~= "" then
+				local fromFile = ReadExecutorFile(src)
+				if fromFile then
+					env.SNIPER_LITE_SOURCE = fromFile
+					return fromFile
+				end
+				if #src > 250 and (src:find("PLAZA_PLACE_ID") or src:find("DoServerHop") or src:find("ScanBooths")) then
+					env.SNIPER_LITE_SOURCE = src
+					return src
 				end
 			end
 		end
 	end
-	if type(isfile) == "function" and type(readfile) == "function" then
-		for _, fname in ipairs({"sniper (20) auto-inject.txt", "sniper (20).txt", "sniper.txt"}) do
-			local okEx, ex = pcall(isfile, fname)
-			if okEx and ex then
-				local okR, txt = pcall(readfile, fname)
-				if okR and type(txt) == "string" and #txt > 100 then
-					env.SNIPER_LITE_SOURCE = txt
-					return txt
+	for _, fname in ipairs(SCRIPT_CANDIDATE_FILES) do
+		local txt = ReadExecutorFile(fname)
+		if txt then
+			env.SNIPER_LITE_SOURCE = txt
+			return txt
+		end
+	end
+	if type(listfiles) == "function" and type(readfile) == "function" then
+		local okL, files = pcall(listfiles, "")
+		if okL and type(files) == "table" then
+			for _, fpath in ipairs(files) do
+				local low = tostring(fpath or ""):lower()
+				if low:find("sniper") and (low:sub(-4) == ".txt" or low:sub(-4) == ".lua") then
+					local txt = ReadExecutorFile(fpath)
+					if txt and (txt:find("PLAZA_PLACE_ID") or txt:find("ScanBooths")) then
+						env.SNIPER_LITE_SOURCE = txt
+						return txt
+					end
 				end
 			end
 		end
@@ -228,7 +262,7 @@ local AllPotionTiers = {
 	"Mastery XP Potion", "Titanic XP Potion", "Huge XP Potion", "Ultimate XP Potion", "Ultra Mastery XP Potion",
 	"Lucky Eggs Potion", "Lucky Eggs Potion II", "Lucky Eggs Potion III", "Lucky Eggs Potion IV", "Lucky Eggs Potion V", "Lucky Eggs Potion VI", "Lucky Eggs Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
 	"Lucky Eggs IX", "Lucky Eggs X", "Lucky Eggs XI",
-	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
+	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Eggs Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
 	"Coins Potion", "Coins Potion II", "Coins Potion III", "Coins Potion IV", "Coins Potion V", "Coins Potion VI", "Coins Potion VII", "Coins Potion VIII", "Coins Potion IX", "Coins Potion X", "Coins Potion XI",
 	"Coins IX", "Coins X", "Coins XI",
 	"Damage Potion", "Damage Potion II", "Damage Potion III", "Damage Potion IV", "Damage Potion V", "Damage Potion VI", "Damage Potion VII", "Damage Potion VIII", "Damage Potion IX", "Damage Potion X", "Damage Potion XI",
@@ -979,33 +1013,104 @@ local function AttachDrag(handle, targetWindow)
 end
 
 -- ============================================================================
--- СМЕНА СЕРВЕРА + АВТОИНЖЕКТ
+-- АВТОИНЖЕКТ (REAL / EXECUTOR QUEUE) + СМЕНА СЕРВЕРА
 -- ============================================================================
-local QueueTeleportFn = (type(queue_on_teleport) == "function" and queue_on_teleport)
-	or (type(queueonteleport) == "function" and queueonteleport)
-	or (syn and type(syn.queue_on_teleport) == "function" and syn.queue_on_teleport)
-	or nil
-
-local function ArmNextServerLaunch()
-	if type(QueueTeleportFn) ~= "function" then return end
-	local src = CaptureCurrentSource()
-	if type(src) == "string" and #src > 100 then
-		pcall(QueueTeleportFn, src)
-		return
-	end
-	if type(isfile) == "function" and type(readfile) == "function" then
-		for _, fname in ipairs({"sniper (20) auto-inject.txt", "sniper (20).txt", "sniper.txt"}) do
-			local okEx, ex = pcall(isfile, fname)
-			if okEx and ex then
-				local okR, content = pcall(readfile, fname)
-				if okR and type(content) == "string" and #content > 100 then
-					env.SNIPER_LITE_SOURCE = content
-					pcall(QueueTeleportFn, content)
-					return
-				end
-			end
+local function GetQueueFunctions()
+	local list = {}
+	local seen = {}
+	local function addFn(fn)
+		if type(fn) == "function" and not seen[fn] then
+			seen[fn] = true
+			list[#list + 1] = fn
 		end
 	end
+
+	addFn(queue_on_teleport)
+	addFn(queueonteleport)
+	addFn(env.queue_on_teleport)
+	addFn(env.queueonteleport)
+	if type(syn) == "table" then
+		addFn(syn.queue_on_teleport)
+		addFn(syn.queueonteleport)
+	end
+	if type(fluxus) == "table" then
+		addFn(fluxus.queue_on_teleport)
+	end
+	if type(krnl) == "table" then
+		addFn(krnl.queue_on_teleport)
+	end
+	if type(real) == "table" then
+		addFn(real.queue_on_teleport)
+		addFn(real.queueonteleport)
+	end
+	if type(env.real) == "table" then
+		addFn(env.real.queue_on_teleport)
+		addFn(env.real.queueonteleport)
+	end
+	return list
+end
+
+local function BuildAutoInjectPayload()
+	local src = CaptureCurrentSource()
+	if type(src) == "string" and #src > 100 then
+		return string.format([[
+local g = (type(getgenv) == "function" and getgenv()) or (type(shared) == "table" and shared) or _G
+local payload = %q
+g.SNIPER_LITE_SOURCE = payload
+local fn, err = loadstring(payload)
+if type(fn) == "function" then
+	fn()
+else
+	warn("[SNIPER AUTO-INJECT] loadstring error:", tostring(err))
+end
+]], src)
+	end
+
+	for _, fname in ipairs(SCRIPT_CANDIDATE_FILES) do
+		local txt = ReadExecutorFile(fname)
+		if txt then
+			env.SNIPER_LITE_SOURCE = txt
+			return string.format([[
+local g = (type(getgenv) == "function" and getgenv()) or (type(shared) == "table" and shared) or _G
+local payload = %q
+g.SNIPER_LITE_SOURCE = payload
+local fn, err = loadstring(payload)
+if type(fn) == "function" then
+	fn()
+else
+	warn("[SNIPER AUTO-INJECT] loadstring error:", tostring(err))
+end
+]], txt)
+		end
+	end
+
+	return [[
+local g = (type(getgenv) == "function" and getgenv()) or (type(shared) == "table" and shared) or _G
+if type(g.SNIPER_LITE_SOURCE) == "string" and #g.SNIPER_LITE_SOURCE > 100 then
+	local fn = loadstring(g.SNIPER_LITE_SOURCE)
+	if type(fn) == "function" then fn() end
+end
+]]
+end
+
+local function ArmNextServerLaunch()
+	local payload = BuildAutoInjectPayload()
+	if type(payload) ~= "string" or #payload < 30 then return end
+	local queues = GetQueueFunctions()
+	for _, qFn in ipairs(queues) do
+		pcall(qFn, payload)
+	end
+end
+
+-- Включаем автоинжект сразу и при каждом состоянии телепорта, чтобы Real не требовал ручного автоинжекта
+ArmNextServerLaunch()
+
+if LocalPlayer and LocalPlayer.OnTeleport then
+	Track(LocalPlayer.OnTeleport:Connect(function(tpState)
+		if tpState == Enum.TeleportState.Started or tpState == Enum.TeleportState.InProgress or tpState == Enum.TeleportState.WaitingForServer then
+			ArmNextServerLaunch()
+		end
+	end))
 end
 
 env.SNIPER_VISITED_JOBS = type(env.SNIPER_VISITED_JOBS) == "table" and env.SNIPER_VISITED_JOBS or {}
@@ -1146,6 +1251,7 @@ local function DoServerHop()
 	HopElapsed = 0
 	ClearTable(Attempted)
 	SaveNow()
+	ArmNextServerLaunch()
 	SetStatus("Смена сервера...")
 	slog("Хоп на PlaceId:", PLAZA_PLACE_ID)
 	ForceTeleportPlaza()
