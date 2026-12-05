@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v2.3 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v2.7 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v2.3 Lite"
+local SCRIPT_VERSION = "v2.7 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -149,6 +149,207 @@ local function swarn(...)
 end
 
 -- ============================================================================
+-- СМЕНА СЕРВЕРА + АВТОИНЖЕКТ ПОСЛЕ ХОПА
+-- ============================================================================
+local QueueTeleportFn = (type(queue_on_teleport) == "function" and queue_on_teleport)
+	or (type(queueonteleport) == "function" and queueonteleport)
+	or (syn and type(syn.queue_on_teleport) == "function" and syn.queue_on_teleport)
+	or nil
+
+local function ArmNextServerLaunch()
+	if type(QueueTeleportFn) ~= "function" then return end
+	local src = env.SNIPER_LITE_SOURCE
+	if type(src) == "string" and #src > 0 then
+		pcall(QueueTeleportFn, src)
+		return
+	end
+	if type(isfile) == "function" and type(readfile) == "function" then
+		for _, fname in ipairs({"sniper (26).txt", "sniper (25).txt", "sniper (24).txt", "sniper (23).txt", "sniper (22).txt", "sniper.txt"}) do
+			local okEx, ex = pcall(isfile, fname)
+			if okEx and ex then
+				local okR, content = pcall(readfile, fname)
+				if okR and type(content) == "string" and #content > 0 then
+					pcall(QueueTeleportFn, content)
+					return
+				end
+			end
+		end
+	end
+end
+
+env.SNIPER_VISITED_JOBS = type(env.SNIPER_VISITED_JOBS) == "table" and env.SNIPER_VISITED_JOBS or {}
+if type(game.JobId) == "string" and game.JobId ~= "" then
+	env.SNIPER_VISITED_JOBS[game.JobId] = os.clock()
+end
+
+local Hopper = { lastJob = nil, failStreak = 0 }
+
+function Hopper.Score(item)
+	return (item.playing or 0) * 1.6 + (item.free or 0)
+end
+
+function Hopper.FetchPage(sortOrder, cursor)
+	local url = string.format(
+		"https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=%s&limit=100%s",
+		PLAZA_PLACE_ID,
+		sortOrder,
+		(cursor and cursor ~= "") and ("&cursor=" .. HttpService:UrlEncode(cursor)) or ""
+	)
+	local req = (syn and syn.request) or http_request or request or (http and http.request)
+	local raw = nil
+	if type(req) == "function" then
+		local ok, resp = pcall(function()
+			return req({ Url = url, Method = "GET" })
+		end)
+		if ok and type(resp) == "table" and type(resp.Body) == "string" and #resp.Body > 0 then
+			raw = resp.Body
+		end
+	end
+	if not raw and type(game.HttpGet) == "function" then
+		local ok, body = pcall(function()
+			return game:HttpGet(url)
+		end)
+		if ok and type(body) == "string" and #body > 0 then
+			raw = body
+		end
+	end
+	if not raw then return nil end
+	local okDec, decoded = pcall(function()
+		return HttpService:JSONDecode(raw)
+	end)
+	return (okDec and type(decoded) == "table") and decoded or nil
+end
+
+function Hopper.PickJobId()
+	local visited = env.SNIPER_VISITED_JOBS
+	local now = os.clock()
+	for jid, ts in pairs(visited) do
+		if type(ts) == "number" and (now - ts) > 1500 then
+			visited[jid] = nil
+		end
+	end
+
+	local freshGood, freshAny, fallbackGood = {}, {}, {}
+	for _, order in ipairs({ "Desc", "Asc" }) do
+		local cursor = ""
+		for _ = 1, 3 do
+			local page = Hopper.FetchPage(order, cursor)
+			if not page or type(page.data) ~= "table" then break end
+
+			for _, srv in ipairs(page.data) do
+				local jid = type(srv) == "table" and srv.id or nil
+				if type(jid) == "string" and jid ~= "" and jid ~= game.JobId then
+					local playing = tonumber(srv.playing) or 0
+					local maxPlayers = tonumber(srv.maxPlayers) or 40
+					local free = maxPlayers - playing
+					if free > 0 then
+						local item = { id = jid, playing = playing, free = free }
+						if not visited[jid] then
+							table.insert(freshAny, item)
+							if free >= 2 and playing >= 4 then
+								table.insert(freshGood, item)
+							end
+						elseif free >= 2 and playing >= 4 then
+							table.insert(fallbackGood, item)
+						end
+					end
+				end
+			end
+
+			if #freshGood >= 12 then break end
+			if type(page.nextPageCursor) == "string" and page.nextPageCursor ~= "" then
+				cursor = page.nextPageCursor
+			else
+				break
+			end
+		end
+		if #freshGood >= 6 then break end
+	end
+
+	local function byScore(a, b) return Hopper.Score(a) > Hopper.Score(b) end
+	table.sort(freshGood, byScore)
+	table.sort(freshAny, byScore)
+	table.sort(fallbackGood, byScore)
+
+	local pool = (#freshGood > 0 and freshGood) or (#freshAny > 0 and freshAny) or nil
+	if not pool then
+		ClearTable(visited)
+		if type(game.JobId) == "string" and game.JobId ~= "" then
+			visited[game.JobId] = os.clock()
+		end
+		pool = (#fallbackGood > 0 and fallbackGood) or nil
+	end
+
+	if pool and #pool > 0 then
+		local picked = pool[math.random(math.min(#pool, 8))]
+		visited[picked.id] = os.clock()
+		Hopper.lastJob = picked.id
+		return picked.id
+	end
+	Hopper.lastJob = nil
+	return nil
+end
+
+local function ForceTeleportPlaza()
+	local lp = LocalPlayer or Players.LocalPlayer
+	if not lp then return end
+	ArmNextServerLaunch()
+	local targetJob = Hopper.PickJobId()
+	if targetJob then
+		slog("Хоп на JobId:", targetJob)
+		local ok = pcall(function()
+			TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, targetJob, lp)
+		end)
+		if ok then return end
+	end
+	pcall(function()
+		TeleportService:Teleport(PLAZA_PLACE_ID, lp)
+	end)
+end
+
+local function DoServerHop()
+	if not Alive or Teleporting then return end
+	Busy = false
+	BusySince = 0
+	Teleporting = true
+	HopElapsed = 0
+	ClearTable(Attempted)
+	SaveNow()
+	SetStatus("Смена сервера...")
+	slog("Хоп на PlaceId:", PLAZA_PLACE_ID)
+	ForceTeleportPlaza()
+	task.delay(6, function()
+		if Alive and Teleporting then
+			Teleporting = false
+			SetStatus("Ожидание смены сервера...")
+			pcall(RefreshUI)
+		end
+	end)
+end
+
+if TeleportService and TeleportService.TeleportInitFailed then
+	Track(TeleportService.TeleportInitFailed:Connect(function(player, result)
+		local lp = LocalPlayer or Players.LocalPlayer
+		if lp and player == lp then
+			Teleporting = false
+			HopElapsed = 0
+			Hopper.failStreak = math.min((Hopper.failStreak or 0) + 1, 8)
+			if Hopper.lastJob then
+				env.SNIPER_VISITED_JOBS[Hopper.lastJob] = os.clock() + 1500
+				Hopper.lastJob = nil
+			end
+			SetStatus("Телепорт отклонён (" .. tostring(result) .. "), быстрый ретрай...")
+			local backoff = math.min(2.5 + Hopper.failStreak * 1.5, 12)
+			task.delay(backoff, function()
+				if Alive and State.autoHop and not Teleporting then
+					task.spawn(DoServerHop)
+				end
+			end)
+		end
+	end))
+end
+
+-- ============================================================================
 -- НАСТРОЙКИ И ПРЕДМЕТЫ
 -- ============================================================================
 local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf"
@@ -191,7 +392,7 @@ local AllPotionTiers = {
 	"Mastery XP Potion", "Titanic XP Potion", "Huge XP Potion", "Ultimate XP Potion", "Ultra Mastery XP Potion",
 	"Lucky Eggs Potion", "Lucky Eggs Potion II", "Lucky Eggs Potion III", "Lucky Eggs Potion IV", "Lucky Eggs Potion V", "Lucky Eggs Potion VI", "Lucky Eggs Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
 	"Lucky Eggs IX", "Lucky Eggs X", "Lucky Eggs XI",
-	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
+	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Eggs Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
 	"Coins Potion", "Coins Potion II", "Coins Potion III", "Coins Potion IV", "Coins Potion V", "Coins Potion VI", "Coins Potion VII", "Coins Potion VIII", "Coins Potion IX", "Coins Potion X", "Coins Potion XI",
 	"Coins IX", "Coins X", "Coins XI",
 	"Damage Potion", "Damage Potion II", "Damage Potion III", "Damage Potion IV", "Damage Potion V", "Damage Potion VI", "Damage Potion VII", "Damage Potion VIII", "Damage Potion IX", "Damage Potion X", "Damage Potion XI",
@@ -646,6 +847,7 @@ end
 -- ФИЛЬТРЫ И СОСТОЯНИЕ РАБОТЫ
 -- ============================================================================
 local RT = {disabledCat = {}, onlyCustomCat = {}, disabledRule = {}, disabledItem = {}}
+local BuyPaused = false
 local RuleKeys, RuleDefaults = {}, {}
 local CategoryMaxPrice = {}
 local Seen = {}
@@ -901,245 +1103,6 @@ local function ApplyOptimization(enable)
 		Lighting.GlobalShadows = not enable
 	end)
 	pcall(RefreshUI)
-end
-
--- ============================================================================
--- БЕЗОПАСНОЕ ПЕРЕТАСКИВАНИЕ ОКОН
--- ============================================================================
-local function AttachDrag(handle, targetWindow)
-	local dragging = false
-	local dragStart = Vector2.zero
-	local startPos = targetWindow.Position
-
-	Track(handle.InputBegan:Connect(function(inp)
-		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-			dragging = true
-			dragStart = Vector2.new(inp.Position.X, inp.Position.Y)
-			local absPos = targetWindow.AbsolutePosition
-			local parent = targetWindow.Parent
-			if parent and parent:IsA("GuiObject") then
-				local pAbs = parent.AbsolutePosition
-				startPos = UDim2.fromOffset(absPos.X - pAbs.X, absPos.Y - pAbs.Y)
-			else
-				startPos = UDim2.fromOffset(absPos.X, absPos.Y)
-			end
-		end
-	end))
-
-	Track(UserInputService.InputChanged:Connect(function(inp)
-		if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
-			local cur = Vector2.new(inp.Position.X, inp.Position.Y)
-			local delta = cur - dragStart
-			targetWindow.Position = UDim2.fromOffset(startPos.X.Offset + delta.X, startPos.Y.Offset + delta.Y)
-		end
-	end))
-
-	Track(UserInputService.InputEnded:Connect(function(inp)
-		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-			dragging = false
-		end
-	end))
-end
-
--- ============================================================================
--- СМЕНА СЕРВЕРА + АВТОИНЖЕКТ
--- ============================================================================
-local QueueTeleportFn = (type(queue_on_teleport) == "function" and queue_on_teleport)
-	or (type(queueonteleport) == "function" and queueonteleport)
-	or (syn and type(syn.queue_on_teleport) == "function" and syn.queue_on_teleport)
-	or nil
-
-local function ArmNextServerLaunch()
-	if type(QueueTeleportFn) ~= "function" then return end
-	local src = env.SNIPER_LITE_SOURCE
-	if type(src) == "string" and #src > 0 then
-		pcall(QueueTeleportFn, src)
-		return
-	end
-	if type(isfile) == "function" and type(readfile) == "function" then
-		for _, fname in ipairs({"sniper (20).txt", "sniper (20) auto-inject.txt", "sniper.txt"}) do
-			local okEx, ex = pcall(isfile, fname)
-			if okEx and ex then
-				local okR, content = pcall(readfile, fname)
-				if okR and type(content) == "string" and #content > 0 then
-					pcall(QueueTeleportFn, content)
-					return
-				end
-			end
-		end
-	end
-end
-
-env.SNIPER_VISITED_JOBS = type(env.SNIPER_VISITED_JOBS) == "table" and env.SNIPER_VISITED_JOBS or {}
-if type(game.JobId) == "string" and game.JobId ~= "" then
-	env.SNIPER_VISITED_JOBS[game.JobId] = os.clock()
-end
-
-local Hopper = { lastJob = nil, failStreak = 0 }
-
-function Hopper.Score(item)
-	return (item.playing or 0) * 1.6 + (item.free or 0)
-end
-
-function Hopper.FetchPage(sortOrder, cursor)
-	local url = string.format(
-		"https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=%s&limit=100%s",
-		PLAZA_PLACE_ID,
-		sortOrder,
-		(cursor and cursor ~= "") and ("&cursor=" .. HttpService:UrlEncode(cursor)) or ""
-	)
-	local req = (syn and syn.request) or http_request or request or (http and http.request)
-	local raw = nil
-	if type(req) == "function" then
-		local ok, resp = pcall(function()
-			return req({ Url = url, Method = "GET" })
-		end)
-		if ok and type(resp) == "table" and type(resp.Body) == "string" and #resp.Body > 0 then
-			raw = resp.Body
-		end
-	end
-	if not raw and type(game.HttpGet) == "function" then
-		local ok, body = pcall(function()
-			return game:HttpGet(url)
-		end)
-		if ok and type(body) == "string" and #body > 0 then
-			raw = body
-		end
-	end
-	if not raw then return nil end
-	local okDec, decoded = pcall(function()
-		return HttpService:JSONDecode(raw)
-	end)
-	return (okDec and type(decoded) == "table") and decoded or nil
-end
-
-function Hopper.PickJobId()
-	local visited = env.SNIPER_VISITED_JOBS
-	local now = os.clock()
-	for jid, ts in pairs(visited) do
-		if type(ts) == "number" and (now - ts) > 1500 then
-			visited[jid] = nil
-		end
-	end
-
-	local freshGood, freshAny, fallbackGood = {}, {}, {}
-	for _, order in ipairs({ "Desc", "Asc" }) do
-		local cursor = ""
-		for _ = 1, 3 do
-			local page = Hopper.FetchPage(order, cursor)
-			if not page or type(page.data) ~= "table" then break end
-
-			for _, srv in ipairs(page.data) do
-				local jid = type(srv) == "table" and srv.id or nil
-				if type(jid) == "string" and jid ~= "" and jid ~= game.JobId then
-					local playing = tonumber(srv.playing) or 0
-					local maxPlayers = tonumber(srv.maxPlayers) or 40
-					local free = maxPlayers - playing
-					if free > 0 then
-						local item = { id = jid, playing = playing, free = free }
-						if not visited[jid] then
-							table.insert(freshAny, item)
-							if free >= 2 and playing >= 4 then
-								table.insert(freshGood, item)
-							end
-						elseif free >= 2 and playing >= 4 then
-							table.insert(fallbackGood, item)
-						end
-					end
-				end
-			end
-
-			if #freshGood >= 12 then break end
-			if type(page.nextPageCursor) == "string" and page.nextPageCursor ~= "" then
-				cursor = page.nextPageCursor
-			else
-				break
-			end
-		end
-		if #freshGood >= 6 then break end
-	end
-
-	local function byScore(a, b) return Hopper.Score(a) > Hopper.Score(b) end
-	table.sort(freshGood, byScore)
-	table.sort(freshAny, byScore)
-	table.sort(fallbackGood, byScore)
-
-	local pool = (#freshGood > 0 and freshGood) or (#freshAny > 0 and freshAny) or nil
-	if not pool then
-		ClearTable(visited)
-		if type(game.JobId) == "string" and game.JobId ~= "" then
-			visited[game.JobId] = os.clock()
-		end
-		pool = (#fallbackGood > 0 and fallbackGood) or nil
-	end
-
-	if pool and #pool > 0 then
-		local picked = pool[math.random(math.min(#pool, 8))]
-		visited[picked.id] = os.clock()
-		Hopper.lastJob = picked.id
-		return picked.id
-	end
-	Hopper.lastJob = nil
-	return nil
-end
-
-local function ForceTeleportPlaza()
-	local lp = LocalPlayer or Players.LocalPlayer
-	if not lp then return end
-	ArmNextServerLaunch()
-	local targetJob = Hopper.PickJobId()
-	if targetJob then
-		slog("Хоп на JobId:", targetJob)
-		local ok = pcall(function()
-			TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, targetJob, lp)
-		end)
-		if ok then return end
-	end
-	pcall(function()
-		TeleportService:Teleport(PLAZA_PLACE_ID, lp)
-	end)
-end
-
-local function DoServerHop()
-	if not Alive or Teleporting then return end
-	Busy = false
-	BusySince = 0
-	Teleporting = true
-	HopElapsed = 0
-	ClearTable(Attempted)
-	SaveNow()
-	SetStatus("Смена сервера...")
-	slog("Хоп на PlaceId:", PLAZA_PLACE_ID)
-	ForceTeleportPlaza()
-	task.delay(6, function()
-		if Alive and Teleporting then
-			Teleporting = false
-			SetStatus("Ожидание смены сервера...")
-			pcall(RefreshUI)
-		end
-	end)
-end
-
-if TeleportService and TeleportService.TeleportInitFailed then
-	Track(TeleportService.TeleportInitFailed:Connect(function(player, result)
-		local lp = LocalPlayer or Players.LocalPlayer
-		if lp and player == lp then
-			Teleporting = false
-			HopElapsed = 0
-			Hopper.failStreak = math.min((Hopper.failStreak or 0) + 1, 8)
-			if Hopper.lastJob then
-				env.SNIPER_VISITED_JOBS[Hopper.lastJob] = os.clock() + 1500
-				Hopper.lastJob = nil
-			end
-			SetStatus("Телепорт отклонён (" .. tostring(result) .. "), быстрый ретрай...")
-			local backoff = math.min(2.5 + Hopper.failStreak * 1.5, 12)
-			task.delay(backoff, function()
-				if Alive and State.autoHop and not Teleporting then
-					task.spawn(DoServerHop)
-				end
-			end)
-		end
-	end))
 end
 
 -- ============================================================================
@@ -1969,6 +1932,47 @@ local function Counter()
 	return function() n += 1 return n end
 end
 
+local function AttachDrag(handle, target)
+	if not handle or not target then return end
+	local dragging = false
+	local dragInput = nil
+	local dragStart = nil
+	local startPos = nil
+
+	Track(handle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = target.Position
+			dragInput = input
+
+			Track(input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end))
+		end
+	end))
+
+	Track(handle.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			dragInput = input
+		end
+	end))
+
+	Track(UserInputService.InputChanged:Connect(function(input)
+		if dragging and input == dragInput and dragStart and startPos then
+			local delta = input.Position - dragStart
+			target.Position = UDim2.new(
+				startPos.X.Scale,
+				startPos.X.Offset + delta.X,
+				startPos.Y.Scale,
+				startPos.Y.Offset + delta.Y
+			)
+		end
+	end))
+end
+
 local function Lbl(parent, text, size, props, locked)
 	local l = StyleText(Instance.new("TextLabel"), locked)
 	l.BackgroundTransparency = 1
@@ -2480,10 +2484,7 @@ local function BuildUI()
 		if type(RT) == "table" and RT.buyPaused ~= nil then
 			return not RT.buyPaused
 		end
-		if BuyPaused ~= nil then
-			return not BuyPaused
-		end
-		return true
+		return not BuyPaused
 	end
 
 	local function SetBuyActive(active)
