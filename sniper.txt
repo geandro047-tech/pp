@@ -1,5 +1,5 @@
 -- ============================================================================
--- PS99 SNIPER v2.8 Lite (SHARED SAVES, SAFE LUAU/EXECUTOR COMPAT)
+-- PS99 SNIPER v2.8 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
 local SCRIPT_VERSION = "v2.8 Lite"
 local PLAZA_PLACE_ID = 15502339080
