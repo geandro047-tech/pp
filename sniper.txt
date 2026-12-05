@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v2.7 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v2.8 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v2.7 Lite"
+local SCRIPT_VERSION = "v2.8 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -164,7 +164,7 @@ local function ArmNextServerLaunch()
 		return
 	end
 	if type(isfile) == "function" and type(readfile) == "function" then
-		for _, fname in ipairs({"sniper (25).txt", "sniper (24).txt", "sniper (23).txt", "sniper (22).txt", "sniper.txt"}) do
+		for _, fname in ipairs({"sniper (26).txt", "sniper (25).txt", "sniper (24).txt", "sniper (23).txt", "sniper (22).txt", "sniper.txt"}) do
 			local okEx, ex = pcall(isfile, fname)
 			if okEx and ex then
 				local okR, content = pcall(readfile, fname)
@@ -847,6 +847,7 @@ end
 -- ФИЛЬТРЫ И СОСТОЯНИЕ РАБОТЫ
 -- ============================================================================
 local RT = {disabledCat = {}, onlyCustomCat = {}, disabledRule = {}, disabledItem = {}}
+local BuyPaused = false
 local RuleKeys, RuleDefaults = {}, {}
 local CategoryMaxPrice = {}
 local Seen = {}
@@ -1931,6 +1932,47 @@ local function Counter()
 	return function() n += 1 return n end
 end
 
+local function AttachDrag(handle, target)
+	if not handle or not target then return end
+	local dragging = false
+	local dragInput = nil
+	local dragStart = nil
+	local startPos = nil
+
+	Track(handle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = target.Position
+			dragInput = input
+
+			Track(input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end))
+		end
+	end))
+
+	Track(handle.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			dragInput = input
+		end
+	end))
+
+	Track(UserInputService.InputChanged:Connect(function(input)
+		if dragging and input == dragInput and dragStart and startPos then
+			local delta = input.Position - dragStart
+			target.Position = UDim2.new(
+				startPos.X.Scale,
+				startPos.X.Offset + delta.X,
+				startPos.Y.Scale,
+				startPos.Y.Offset + delta.Y
+			)
+		end
+	end))
+end
+
 local function Lbl(parent, text, size, props, locked)
 	local l = StyleText(Instance.new("TextLabel"), locked)
 	l.BackgroundTransparency = 1
@@ -2442,10 +2484,7 @@ local function BuildUI()
 		if type(RT) == "table" and RT.buyPaused ~= nil then
 			return not RT.buyPaused
 		end
-		if BuyPaused ~= nil then
-			return not BuyPaused
-		end
-		return true
+		return not BuyPaused
 	end
 
 	local function SetBuyActive(active)
@@ -3864,7 +3903,6 @@ local function CollectBooths()
 			end
 		end)
 	end
-	-- Вызов getgc(true) сильно грузит память и может вызывать вылеты; делаем редкий резервный скан
 	if #out == 0 and type(getgc) == "function" and (os.clock() - lastGcScan) >= 25 then
 		lastGcScan = os.clock()
 		local okGc, gcList = pcall(getgc, true)
