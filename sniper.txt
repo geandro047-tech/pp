@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v2.3 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v2.4 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v2.3 Lite"
+local SCRIPT_VERSION = "v2.4 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -942,8 +942,34 @@ local function AttachDrag(handle, targetWindow)
 end
 
 -- ============================================================================
--- СМЕНА СЕРВЕРА
+-- СМЕНА СЕРВЕРА + АВТОПЕРЕЗАПУСК ПОСЛЕ ХОПА (БЕЗ АВТОИНЖЕКТА)
 -- ============================================================================
+local QueueTeleportFn = (type(queue_on_teleport) == "function" and queue_on_teleport)
+	or (type(queueonteleport) == "function" and queueonteleport)
+	or (syn and type(syn.queue_on_teleport) == "function" and syn.queue_on_teleport)
+	or nil
+
+local function ArmNextServerLaunch()
+	if type(QueueTeleportFn) ~= "function" then return end
+	local src = env.SNIPER_LITE_SOURCE
+	if type(src) == "string" and #src > 0 then
+		pcall(QueueTeleportFn, src)
+		return
+	end
+	if type(isfile) == "function" and type(readfile) == "function" then
+		for _, fname in ipairs({"sniper (20).txt", "sniper (19).txt", "sniper.txt"}) do
+			local okEx, ex = pcall(isfile, fname)
+			if okEx and ex then
+				local okR, content = pcall(readfile, fname)
+				if okR and type(content) == "string" and #content > 0 then
+					pcall(QueueTeleportFn, content)
+					return
+				end
+			end
+		end
+	end
+end
+
 env.SNIPER_VISITED_JOBS = type(env.SNIPER_VISITED_JOBS) == "table" and env.SNIPER_VISITED_JOBS or {}
 if type(game.JobId) == "string" and game.JobId ~= "" then
 	env.SNIPER_VISITED_JOBS[game.JobId] = os.clock()
@@ -1060,6 +1086,7 @@ end
 local function ForceTeleportPlaza()
 	local lp = LocalPlayer or Players.LocalPlayer
 	if not lp then return end
+	ArmNextServerLaunch()
 	local targetJob = Hopper.PickJobId()
 	if targetJob then
 		slog("Хоп на JobId:", targetJob)
@@ -1093,6 +1120,27 @@ local function DoServerHop()
 	end)
 end
 
+if TeleportService and TeleportService.TeleportInitFailed then
+	Track(TeleportService.TeleportInitFailed:Connect(function(player, result)
+		local lp = LocalPlayer or Players.LocalPlayer
+		if lp and player == lp then
+			Teleporting = false
+			HopElapsed = 0
+			Hopper.failStreak = math.min((Hopper.failStreak or 0) + 1, 8)
+			if Hopper.lastJob then
+				env.SNIPER_VISITED_JOBS[Hopper.lastJob] = os.clock() + 1500
+				Hopper.lastJob = nil
+			end
+			SetStatus("Телепорт отклонён (" .. tostring(result) .. "), быстрый ретрай...")
+			local backoff = math.min(2.5 + Hopper.failStreak * 1.5, 12)
+			task.delay(backoff, function()
+				if Alive and State.autoHop and not Teleporting then
+					task.spawn(DoServerHop)
+				end
+			end)
+		end
+	end))
+end
 if TeleportService and TeleportService.TeleportInitFailed then
 	Track(TeleportService.TeleportInitFailed:Connect(function(player, result)
 		local lp = LocalPlayer or Players.LocalPlayer
