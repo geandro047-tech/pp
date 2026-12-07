@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v2.8 Bridge Fix (SHARED SAVES + SALLER BRIDGE + SAFE LUAU)
+-- PS99 SNIPER v3 Bridge Fix (SHARED SAVES + SALLER BRIDGE + SAFE LUAU)
 -- ============================================================================
-local SCRIPT_VERSION = "v2.8 Account Bound"
+local SCRIPT_VERSION = "v3 Account Bound"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -312,7 +312,7 @@ end
 -- ============================================================================
 -- НАСТРОЙКИ И ПРЕДМЕТЫ
 -- ============================================================================
-local Webhook = "" -- Вставь новый Discord webhook локально; прежний URL был в загруженном исходнике.
+local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf" -- Вставь новый Discord webhook локально; прежний URL был в загруженном исходнике.
 
 local Blacklist = {}
 
