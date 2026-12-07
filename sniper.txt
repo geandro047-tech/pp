@@ -23,6 +23,15 @@ local BRIDGE_HEARTBEAT_INTERVAL = 7
 -- В Seller нужно указать ДРУГОЙ UserId.
 local TARGET_USER_ID = 12094900053 -- например: 123456789
 local ACCOUNT_ROLE_NAME = "SNIPER"
+-- Жёсткая связка: работать в трейдах только с этим Seller UserId.
+local LINKED_SELLER_USER_ID = 1201012656
+-- Список разрешённых имён обоих аккаунтов. При смене ника добавь его сюда
+-- и обнови LINKED_SNIPER_USERNAME / LINKED_SELLER_USERNAME в обоих скриптах.
+local TRADE_ALLOWED_USERNAMES = {
+	SNiPEGODFREEgedrt = true,
+	Sniper228228228228 = true,
+}
+local LINKED_SELLER_USERNAME = "SNiPEGODFREEgedrt"
 
 local function ClearTable(tbl)
 	if type(tbl) ~= "table" then return end
@@ -313,7 +322,7 @@ end
 -- ============================================================================
 -- НАСТРОЙКИ И ПРЕДМЕТЫ
 -- ============================================================================
-local Webhook = "" -- Вставь новый Discord webhook локально; прежний URL был в загруженном исходнике.
+local Webhook = "https://discord.com/api/webhooks/1579308886425477311/RCbGyRJ5Ql2wUWJiF2zhGjKv2lhUJYojbQNyN9bUdTTY_D5iiVE7zX0vkK6KSwANIHiH" -- Вставь новый Discord webhook локально; прежний URL был в загруженном исходнике.
 
 local Blacklist = {}
 
@@ -1577,7 +1586,13 @@ function K.IsSellerAccount(uid)
 
 	-- trustedUserIds в мосте — это список доверенных клиентов/снайперов,
 	-- а не список продавцов. Иначе один снайпер может принять другого за Saller.
-	return tonumber(bridge.sellerUserId) == num
+	if num ~= LINKED_SELLER_USER_ID or tonumber(bridge.sellerUserId) ~= LINKED_SELLER_USER_ID then return false end
+	local lp = LocalPlayer or Players.LocalPlayer
+	if not Players or type(Players.GetPlayerByUserId) ~= "function" then return false end
+	local ok, partner = pcall(function() return Players:GetPlayerByUserId(num) end)
+	if not ok or not partner or type(partner.Name) ~= "string" then return false end
+	local username = partner.Name
+	return TRADE_ALLOWED_USERNAMES[username] == true and username == LINKED_SELLER_USERNAME
 end
 
 function K.GetPendingPayoutForMe(bridge)
@@ -4322,19 +4337,20 @@ end
 function K.ExtractSessionIdFromArgs(...)
 	for i = 1, select("#", ...) do
 		local a = select(i, ...)
-		if type(a) == "number" and a > 0 and a < 1e12 then
+		-- Numeric Roblox UserIds are never interpreted as trade/session IDs.
+		if type(a) == "number" and a > 0 and a < 100000 then
 			return math.floor(a)
 		elseif type(a) == "string" and #a > 0 and #a < 64 and not a:match("^%d+$") then
 			return a
 		elseif type(a) == "table" then
-			for _, k in ipairs({ "tradeId", "TradeId", "id", "Id", "sessionId", "SessionId", "guid", "GUID" }) do
+			for _, k in ipairs({ "tradeId", "TradeId", "trade_id", "sessionId", "SessionId", "guid", "GUID" }) do
 				local v = rawget(a, k)
-				if type(v) == "number" and v > 0 then return math.floor(v) end
+				if type(v) == "number" and v > 0 and v < 100000 then return math.floor(v) end
 				if type(v) == "string" and v ~= "" then return v end
 			end
 		end
 	end
-	return ActiveTradeId
+	return nil
 end
 
 function K.IsTradeWindowVisible()
@@ -4585,8 +4601,12 @@ function K.RunSniperTradeSession(partnerUid, tradeId)
 	end
 
 	if TradeBusy then
-		if tradeId ~= nil then ActiveTradeId = tradeId end
-		if partnerUid ~= nil then ActivePartnerId = partnerUid end
+		if tonumber(ActivePartnerId) ~= tonumber(partnerUid) then
+			swarn("Параллельный трейд заблокирован; активный партнёр не заменён:", tostring(partnerUid))
+			if tradeId and TradeRemotes.Decline then pcall(function() K.FireOrInvokeTrade(TradeRemotes.Decline, tradeId) end) end
+			return
+		end
+		if tradeId ~= nil and (ActiveTradeId == nil or tostring(ActiveTradeId) == tostring(tradeId)) then ActiveTradeId = tradeId end
 		return
 	end
 
@@ -4846,7 +4866,9 @@ function K.ClickAcceptTradeButtonInGui()
 end
 
 function K.AcceptIncomingTradeFromSeller(senderUid, sessionId)
+	if not K.IsSellerAccount(senderUid) then return false end
 	local pl = Players:GetPlayerByUserId(senderUid)
+	if not pl or tonumber(ActivePartnerId) ~= tonumber(senderUid) then return false end
 	if TradingCmds then
 		for _, fnName in ipairs({ "Accept", "AcceptRequest", "Join", "Open", "Respond", "SetAccepted" }) do
 			local fn = rawget(TradingCmds, fnName)
@@ -4883,7 +4905,7 @@ function K.AcceptIncomingTradeFromSeller(senderUid, sessionId)
 end
 
 function K.SendTradeRequestToSeller(sellerPlayer)
-	if typeof(sellerPlayer) ~= "Instance" or not sellerPlayer.UserId then return false end
+	if typeof(sellerPlayer) ~= "Instance" or not sellerPlayer.UserId or not K.IsSellerAccount(sellerPlayer.UserId) then return false end
 	if TradingCmds then
 		for _, fnName in ipairs({ "Request", "SendRequest", "Invite" }) do
 			local fn = rawget(TradingCmds, fnName)
@@ -4891,6 +4913,7 @@ function K.SendTradeRequestToSeller(sellerPlayer)
 				local ok, res = pcall(fn, TradingCmds, sellerPlayer)
 				if not ok then ok, res = pcall(fn, sellerPlayer) end
 				if ok and res ~= false then
+					ActivePartnerId = sellerPlayer.UserId
 					local sid = K.ExtractSessionIdFromArgs(res)
 					if sid ~= nil then ActiveTradeId = sid end
 					return true
@@ -4901,6 +4924,7 @@ function K.SendTradeRequestToSeller(sellerPlayer)
 	if TradeRemotes.Request then
 		local ok, res = K.FireOrInvokeTrade(TradeRemotes.Request, sellerPlayer)
 		if ok and res ~= false then
+			ActivePartnerId = sellerPlayer.UserId
 			local sid = K.ExtractSessionIdFromArgs(res)
 			if sid ~= nil then ActiveTradeId = sid end
 			return true
@@ -4909,7 +4933,7 @@ function K.SendTradeRequestToSeller(sellerPlayer)
 	return false
 end
 
--- Слушатели входящих трейдов от Saller (в т.ч. при случайном пересечении на одном сервере)
+-- Слушатели входящих трейдов: только точный Seller UserId, без угадывания отправителя.
 pcall(function()
 	for _, inst in ipairs(K.GetNetDesc()) do
 		if typeof(inst) == "Instance" and inst:IsA("RemoteEvent") then
@@ -4919,42 +4943,54 @@ pcall(function()
 					if not Alive or State.sellerLinkEnabled == false then return end
 					local uid = K.ExtractUserIdFromArg(a1) or K.ExtractUserIdFromArg(a2) or K.ExtractUserIdFromArg(a3) or K.ExtractUserIdFromArg(a4)
 					local sid = K.ExtractSessionIdFromArgs(a1, a2, a3, a4)
-					if sid ~= nil then ActiveTradeId = sid end
 					if not uid then
-						local sPl = K.FindSellerPlayerOnServer()
-						uid = sPl and sPl.UserId or nil
+						swarn("Входящий трейд без UserId: отказ; отправитель не угадывается")
+						return
 					end
-					if uid and K.IsSellerAccount(uid) then
-						K.AcceptIncomingTradeFromSeller(uid, sid)
-						if not TradeBusy then
-							task.spawn(function() K.RunSniperTradeSession(uid, sid) end)
-						end
-					elseif uid and sid and TradeRemotes.Decline then
-						pcall(function() K.FireOrInvokeTrade(TradeRemotes.Decline, sid) end)
+					if not K.IsSellerAccount(uid) then
+						swarn("Заблокирован входящий трейд от постороннего UserId:", tostring(uid))
+						if sid and TradeRemotes.Decline then pcall(function() K.FireOrInvokeTrade(TradeRemotes.Decline, sid) end) end
+						return
 					end
+					if TradeBusy and tonumber(ActivePartnerId) ~= tonumber(uid) then
+						swarn("Заблокирован параллельный трейд; активный партнёр не заменён")
+						if sid and TradeRemotes.Decline then pcall(function() K.FireOrInvokeTrade(TradeRemotes.Decline, sid) end) end
+						return
+					end
+					if TradeBusy and sid ~= nil and ActiveTradeId ~= nil and tostring(sid) ~= tostring(ActiveTradeId) then
+						swarn("Заблокирован второй TradeId от того же Seller")
+						if TradeRemotes.Decline then pcall(function() K.FireOrInvokeTrade(TradeRemotes.Decline, sid) end) end
+						return
+					end
+					ActivePartnerId = uid
+					if sid ~= nil then ActiveTradeId = sid end
+					K.AcceptIncomingTradeFromSeller(uid, sid)
+					if not TradeBusy then task.spawn(function() K.RunSniperTradeSession(uid, sid) end) end
 				end))
 			elseif low:find("trad", 1, true) and (low:find("set ready", 1, true) or low:find("setready", 1, true) or low:find("ready", 1, true)) then
 				Track(inst.OnClientEvent:Connect(function(a1, a2, a3, a4)
-					if State.sellerLinkEnabled == false then return end
+					if State.sellerLinkEnabled == false or not TradeBusy then return end
 					local sid = K.ExtractSessionIdFromArgs(a1, a2, a3, a4)
-					if sid ~= nil then ActiveTradeId = sid end
 					local uid = K.ExtractUserIdFromArg(a1) or K.ExtractUserIdFromArg(a2) or K.ExtractUserIdFromArg(a3) or K.ExtractUserIdFromArg(a4)
-					local lp = LocalPlayer or Players.LocalPlayer
-					if not lp or not uid or uid ~= lp.UserId then
-						PartnerReady = true
-					end
+					if not K.IsSellerAccount(ActivePartnerId) then return end
+					if uid ~= nil and tonumber(uid) ~= tonumber(ActivePartnerId) then return end
+					if sid ~= nil and ActiveTradeId ~= nil and tostring(sid) ~= tostring(ActiveTradeId) then return end
+					if uid == nil and sid == nil then return end
+					if sid ~= nil then ActiveTradeId = sid end
+					PartnerReady = true
 				end))
 			elseif low:find("trad", 1, true) and (low:find("set confirmed", 1, true) or low:find("setconfirmed", 1, true) or low:find("confirm", 1, true)) then
 				Track(inst.OnClientEvent:Connect(function(a1, a2, a3, a4)
-					if State.sellerLinkEnabled == false then return end
+					if State.sellerLinkEnabled == false or not TradeBusy then return end
 					local sid = K.ExtractSessionIdFromArgs(a1, a2, a3, a4)
-					if sid ~= nil then ActiveTradeId = sid end
 					local uid = K.ExtractUserIdFromArg(a1) or K.ExtractUserIdFromArg(a2) or K.ExtractUserIdFromArg(a3) or K.ExtractUserIdFromArg(a4)
-					local lp = LocalPlayer or Players.LocalPlayer
-					if not lp or not uid or uid ~= lp.UserId then
-						PartnerReady = true
-						PartnerConfirmed = true
-					end
+					if not K.IsSellerAccount(ActivePartnerId) then return end
+					if uid ~= nil and tonumber(uid) ~= tonumber(ActivePartnerId) then return end
+					if sid ~= nil and ActiveTradeId ~= nil and tostring(sid) ~= tostring(ActiveTradeId) then return end
+					if uid == nil and sid == nil then return end
+					if sid ~= nil then ActiveTradeId = sid end
+					PartnerReady = true
+					PartnerConfirmed = true
 				end))
 			elseif low:find("trad", 1, true) and (low:find("destroyed", 1, true) or low:find("executing", 1, true) or low:find("completed", 1, true) or low:find("closed", 1, true)) then
 				Track(inst.OnClientEvent:Connect(function(a1, a2, a3, a4)
@@ -4964,10 +5000,10 @@ pcall(function()
 						or K.ExtractUserIdFromArg(a3) or K.ExtractUserIdFromArg(a4)
 					if not uid and TradeBusy then uid = ActivePartnerId end
 
-					local samePartner = not uid or not ActivePartnerId or tonumber(uid) == tonumber(ActivePartnerId)
-					local sameTrade = not sid or not ActiveTradeId or tostring(sid) == tostring(ActiveTradeId)
-					local trustedEnd = (TradeBusy and samePartner and sameTrade)
-						or (not TradeBusy and uid and K.IsSellerAccount(uid))
+					local activeSeller = TradeBusy and K.IsSellerAccount(ActivePartnerId)
+					local samePartner = activeSeller and (uid == nil or tonumber(uid) == tonumber(ActivePartnerId))
+					local sameTrade = ActiveTradeId ~= nil and sid ~= nil and tostring(sid) == tostring(ActiveTradeId)
+					local trustedEnd = samePartner and sameTrade
 
 					if trustedEnd then
 						local endedAt = os.clock()
@@ -5026,8 +5062,12 @@ function K.ProcessSellerBridgeStep()
 	-- 1. Продавец уже в Players на этом сервере.
 	if sellerOnServer then
 		if K.IsTradeWindowVisible() then
-			K.AcceptIncomingTradeFromSeller(sellerOnServer.UserId, ActiveTradeId)
-			task.spawn(function() K.RunSniperTradeSession(sellerOnServer.UserId, ActiveTradeId) end)
+			if tonumber(ActivePartnerId) == tonumber(sellerOnServer.UserId) then
+				K.AcceptIncomingTradeFromSeller(sellerOnServer.UserId, ActiveTradeId)
+				if not TradeBusy then task.spawn(function() K.RunSniperTradeSession(sellerOnServer.UserId, ActiveTradeId) end) end
+			else
+				swarn("Окно трейда открыто, но нет подтверждённой сессии с Seller; автопринятие запрещено")
+			end
 			return
 		end
 
