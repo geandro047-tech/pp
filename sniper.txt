@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v2.5 Bridge (SHARED SAVES + SALLER BRIDGE + SAFE LUAU)
+-- PS99 SNIPER v2.6 Bridge Fix (SHARED SAVES + SALLER BRIDGE + SAFE LUAU)
 -- ============================================================================
-local SCRIPT_VERSION = "v2.5 Bridge"
+local SCRIPT_VERSION = "v2.6 Bridge Fix"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -108,6 +108,8 @@ if type(env.SNIPER_LITE_STOP) == "function" then
 end
 
 local SCRIPT_CANDIDATE_FILES = {
+	"PS99_Sniper_v2.6_Bridge_Fix.lua",
+	"sniper (30).txt",
 	"sniper (20) auto-inject.txt",
 	"sniper (20) auto-inject.lua",
 	"sniper (29).txt",
@@ -134,7 +136,9 @@ local function ReadExecutorFile(path)
 end
 
 local function CaptureCurrentSource()
-	if type(env.SNIPER_LITE_SOURCE) == "string" and #env.SNIPER_LITE_SOURCE > 100 then
+	local sourceMarker = 'SCRIPT_VERSION = "v2.6 Bridge Fix"'
+	if type(env.SNIPER_LITE_SOURCE) == "string" and #env.SNIPER_LITE_SOURCE > 100
+		and env.SNIPER_LITE_SOURCE:find(sourceMarker, 1, true) then
 		return env.SNIPER_LITE_SOURCE
 	end
 	if debug and type(debug.info) == "function" then
@@ -235,7 +239,7 @@ end
 -- ============================================================================
 -- НАСТРОЙКИ И ПРЕДМЕТЫ
 -- ============================================================================
-local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf"
+local Webhook = "" -- Вставь новый Discord webhook локально; прежний URL был в загруженном исходнике.
 
 local Blacklist = {}
 
@@ -1314,23 +1318,120 @@ end
 -- ============================================================================
 -- МОСТ С SALLER (ps99_trade_bridge_v1.json)
 -- ============================================================================
+-- Bridge может существовать одновременно в файле и getgenv/shared.
+-- Читаем обе копии и выбираем свежие поля по sellerUpdatedAt/sniperUpdatedAt,
+-- а не безусловно доверяем файлу, который иногда отстаёт.
+local SELLER_BRIDGE_FIELDS = {
+	"sellerUserId", "sellerName", "sellerJobId", "sellerUpdatedAt",
+	"minFreeSlots", "minOnlinePlayers", "slotCheckInterval",
+	"fullServerRetryInterval", "nextSlotRetryAt", "batchBuys",
+	"profitThreshold", "sniperCount", "gemPayoutThreshold",
+	"accumulatedGemsProfit", "pendingPayouts", "trustedUserIds",
+	"acceptFriends", "tradeBusy",
+}
+
+local SNIPER_BRIDGE_FIELDS = {
+	"sniperUserId", "sniperName", "sniperJobId", "sniperDiamonds",
+	"sniperHistoryCount", "sniperUpdatedAt", "sniperTradeBusy",
+	"sniperFullAt", "activeSnipers",
+}
+
+local function CloneBridgeTable(source)
+	if type(source) ~= "table" then return {} end
+	local ok, clone = pcall(function()
+		return HttpService:JSONDecode(HttpService:JSONEncode(source))
+	end)
+	if ok and type(clone) == "table" then return clone end
+
+	local fallback = {}
+	for k, v in pairs(source) do fallback[k] = v end
+	return fallback
+end
+
+local function BridgeStamp(bridge)
+	if type(bridge) ~= "table" then return 0 end
+	return math.max(
+		tonumber(bridge.updatedAt) or 0,
+		tonumber(bridge.sellerUpdatedAt) or 0,
+		tonumber(bridge.sniperUpdatedAt) or 0
+	)
+end
+
+local function CopyBridgeFields(target, source, fields)
+	if type(target) ~= "table" or type(source) ~= "table" then return end
+	for _, key in ipairs(fields) do
+		if source[key] ~= nil then
+			target[key] = source[key]
+		end
+	end
+end
+
+local function ReadBridgeSourcesFreshest()
+	local fileBridge = ReadJsonFile(BRIDGE_PATH)
+	local envBridge = type(env.PS99_TRADE_BRIDGE) == "table" and env.PS99_TRADE_BRIDGE or nil
+
+	if type(fileBridge) ~= "table" and type(envBridge) ~= "table" then return nil end
+	if type(fileBridge) ~= "table" then return CloneBridgeTable(envBridge) end
+	if type(envBridge) ~= "table" then return CloneBridgeTable(fileBridge) end
+
+	local fileStamp = BridgeStamp(fileBridge)
+	local envStamp = BridgeStamp(envBridge)
+	local base, other = fileBridge, envBridge
+	if envStamp > fileStamp then
+		base, other = envBridge, fileBridge
+	end
+
+	local merged = CloneBridgeTable(base)
+
+	-- Заполняем отсутствующие общие поля из второй копии.
+	for key, value in pairs(other) do
+		if merged[key] == nil then merged[key] = value end
+	end
+
+	-- Продавец и снайпер обновляют разные части одной структуры.
+	-- Поэтому выбираем их поля независимо по собственным heartbeat timestamp.
+	local fileSellerStamp = tonumber(fileBridge.sellerUpdatedAt) or 0
+	local envSellerStamp = tonumber(envBridge.sellerUpdatedAt) or 0
+	local sellerSource = envSellerStamp > fileSellerStamp and envBridge or fileBridge
+	CopyBridgeFields(merged, sellerSource, SELLER_BRIDGE_FIELDS)
+
+	local fileSniperStamp = tonumber(fileBridge.sniperUpdatedAt) or 0
+	local envSniperStamp = tonumber(envBridge.sniperUpdatedAt) or 0
+	local sniperSource = envSniperStamp > fileSniperStamp and envBridge or fileBridge
+	CopyBridgeFields(merged, sniperSource, SNIPER_BRIDGE_FIELDS)
+
+	merged.updatedAt = math.max(
+		tonumber(fileBridge.updatedAt) or 0,
+		tonumber(envBridge.updatedAt) or 0,
+		fileStamp,
+		envStamp
+	)
+	return merged
+end
+
 local function ReadBridge()
 	if State.sellerLinkEnabled == false then return nil end
-	local raw = ReadJsonFile(BRIDGE_PATH)
-	if type(raw) ~= "table" and type(env.PS99_TRADE_BRIDGE) == "table" then
-		raw = env.PS99_TRADE_BRIDGE
-	end
+	local raw = ReadBridgeSourcesFreshest()
 	return type(raw) == "table" and raw or nil
 end
 
 local function WriteBridge(patchFn)
-	if State.sellerLinkEnabled == false then return end
-	local bridge = ReadJsonFile(BRIDGE_PATH) or env.PS99_TRADE_BRIDGE or {}
+	if State.sellerLinkEnabled == false then return false end
+
+	local bridge = ReadBridgeSourcesFreshest() or {}
 	if type(patchFn) == "function" then
-		pcall(patchFn, bridge)
+		local ok, err = pcall(patchFn, bridge)
+		if not ok then
+			swarn("Bridge patch error:", tostring(err))
+			return false
+		end
 	end
-	env.PS99_TRADE_BRIDGE = bridge
+
+	bridge.updatedAt = os.time()
+	-- ENV обновляется всегда, даже если writefile недоступен.
+	env.PS99_TRADE_BRIDGE = CloneBridgeTable(bridge)
 	WriteJsonFile(BRIDGE_PATH, bridge)
+	return true
 end
 
 local function GetHistoryItemCount()
@@ -1399,17 +1500,10 @@ local function IsSellerAccount(uid)
 	if not num or num <= 0 then return false end
 	local bridge = ReadBridge()
 	if not bridge then return false end
-	if tonumber(bridge.sellerUserId) == num then
-		return true
-	end
-	if type(bridge.trustedUserIds) == "table" then
-		for _, tUid in ipairs(bridge.trustedUserIds) do
-			if tonumber(tUid) == num then
-				return true
-			end
-		end
-	end
-	return false
+
+	-- trustedUserIds в мосте — это список доверенных клиентов/снайперов,
+	-- а не список продавцов. Иначе один снайпер может принять другого за Saller.
+	return tonumber(bridge.sellerUserId) == num
 end
 
 local function GetPendingPayoutForMe(bridge)
@@ -1482,6 +1576,8 @@ local function TeleportToSellerServer(sellerJobId, reason)
 	Teleporting = true
 	TeleportingToSeller = true
 	TargetSellerJobId = sellerJobId
+	LastTradeRequestSentAt = 0
+	LastTradeRequestAttemptAt = 0
 	HopElapsed = 0
 	ClearTable(Attempted)
 	SaveNow()
@@ -2770,6 +2866,8 @@ local function BuildUI()
 		State.sellerLinkEnabled = v
 		TeleportingToSeller = false
 		TargetSellerJobId = nil
+		LastTradeRequestSentAt = 0
+		LastTradeRequestAttemptAt = 0
 		SaveNow()
 		if v then
 			SyncSniperHeartbeat(false)
@@ -4105,7 +4203,17 @@ local PartnerConfirmed = false
 local SelfReadySent = false
 local SelfConfirmedSent = false
 local LastTradeRequestSentAt = 0
+local LastTradeRequestAttemptAt = 0
+local LastObservedJobId = tostring(game.JobId or "")
+local LastSellerWaitStatusAt = 0
 local TradeCompletedCooldownUntil = 0
+
+-- Событие завершения отдельно от ActiveTradeId и флагов подтверждения:
+-- игра может прислать Destroyed/Completed и закрыть окно раньше следующего цикла.
+local TradeCompletionSeen = false
+local TradeCompletionKind = nil
+local TradeCompletionAt = 0
+local RecentTradeEndSignal = nil
 
 local function ExtractUserIdFromArg(val)
 	if type(val) == "number" then
@@ -4256,6 +4364,8 @@ local function BuildTradeOfferPlanFromHistory()
 					rawCategory = info.rawCategory,
 					normCategory = info.normCategory,
 					name = info.fullName,
+					baseId = info.baseId,
+					historyKey = matchedKey,
 					amount = takeAmt,
 				}
 			end
@@ -4337,18 +4447,57 @@ local function SendSniperTradeConfirm(tradeId)
 	return sent
 end
 
--- Очистка истории покупок ТОЛЬКО после подтверждённого завершения трейда
-local function ClearPurchaseHistoryAfterTrade()
-	State.history = {}
-	State.stats.bought = 0
-	State.stats.spent = 0
-	State.stats.rap = 0
-	State.sellerBatchTarget = math.random(BATCH_MIN_ITEMS, BATCH_MAX_ITEMS)
+-- Удаляем из истории только то количество, которое реально ушло в трейде.
+-- Сводные stats.bought/spent/rap остаются накопительными и не обнуляются после батча.
+local function ConsumeTransferredHistory(consumedByKey)
+	if type(consumedByKey) ~= "table" then return 0 end
+
+	local remainingToConsume = {}
+	for key, value in pairs(consumedByKey) do
+		remainingToConsume[tostring(key)] = math.max(0, math.floor(tonumber(value) or 0))
+	end
+
+	local rebuilt = {}
+	local totalConsumed = 0
+	for _, rec in ipairs(State.history or {}) do
+		if type(rec) == "table" then
+			local key = MarketSync:NormalizeName(rec.n)
+			local quantity = math.max(1, math.floor(tonumber(rec.q) or 1))
+			local available = remainingToConsume[key] or 0
+			local take = math.min(quantity, available)
+
+			if take > 0 then
+				remainingToConsume[key] = available - take
+				totalConsumed += take
+			end
+
+			if quantity > take then
+				local copy = {}
+				for k, v in pairs(rec) do copy[k] = v end
+				copy.q = quantity - take
+				rebuilt[#rebuilt + 1] = copy
+			end
+		end
+	end
+
+	if totalConsumed <= 0 then return 0 end
+
+	State.history = rebuilt
+	if GetHistoryItemCount() == 0 then
+		State.sellerBatchTarget = math.random(BATCH_MIN_ITEMS, BATCH_MAX_ITEMS)
+	end
+
 	ClearHistoryRows()
+	for _, rec in ipairs(State.history) do
+		AddHistoryRow(rec)
+	end
 	SaveNow()
 	SyncSniperHeartbeat(false)
 	pcall(RefreshUI)
-	slog("История покупок полностью очищена после успешного трейда с Saller. Новый таргет батча:", State.sellerBatchTarget)
+	slog("Переданные позиции удалены из истории:", totalConsumed,
+		"| Осталось:", GetHistoryItemCount(),
+		"| Новый таргет:", State.sellerBatchTarget)
+	return totalConsumed
 end
 
 local function RunSniperTradeSession(partnerUid, tradeId)
@@ -4374,14 +4523,38 @@ local function RunSniperTradeSession(partnerUid, tradeId)
 	PartnerConfirmed = false
 	SelfReadySent = false
 	SelfConfirmedSent = false
+
+	-- Подхватываем только недавнее событие завершения, относящееся к этому партнёру/ID.
+	TradeCompletionSeen = false
+	TradeCompletionKind = nil
+	TradeCompletionAt = 0
+	if type(RecentTradeEndSignal) == "table" then
+		local age = os.clock() - (tonumber(RecentTradeEndSignal.at) or 0)
+		local sameTrade = tradeId ~= nil and RecentTradeEndSignal.tradeId ~= nil
+			and tostring(tradeId) == tostring(RecentTradeEndSignal.tradeId)
+		local samePartnerWithoutId = tradeId == nil and RecentTradeEndSignal.tradeId == nil
+			and tonumber(RecentTradeEndSignal.uid) == tonumber(partnerUid) and age <= 1.5
+		if age >= 0 and age <= 5 and (sameTrade or samePartnerWithoutId) then
+			TradeCompletionSeen = true
+			TradeCompletionKind = RecentTradeEndSignal.kind
+			TradeCompletionAt = tonumber(RecentTradeEndSignal.at) or os.clock()
+		end
+	end
+
 	SyncSniperHeartbeat(false)
 	pcall(RefreshUI)
 
 	local beforeSnap = CaptureInventorySnapshot()
-	local beforeGems = DiamondCount
+	local beforeGems = tonumber(DiamondCount) or 0
+	local startBridge = ReadBridge()
+	local pendingPayout = GetPendingPayoutForMe(startBridge)
+	local expectedPayoutAmount = pendingPayout and math.max(0, math.floor(tonumber(pendingPayout.amount) or 0)) or 0
+
 	local offerPlan = BuildTradeOfferPlanFromHistory()
 	local offeredUids = {}
 	local itemsPlaced = false
+	local tradeWindowWasVisible = IsTradeWindowVisible()
+	local windowClosedAt = nil
 	local startClock = os.clock()
 	local lastOfferAttempt = 0
 	local lastReadyAttempt = 0
@@ -4389,19 +4562,28 @@ local function RunSniperTradeSession(partnerUid, tradeId)
 	local lastAliveAttempt = 0
 
 	SetStatus(string.format("Трейд с Saller (%d): выставляю %d поз. из истории...", partnerUid, #offerPlan))
-	slog("Начат трейд с Saller:", partnerUid, "| Позиций к сдаче:", #offerPlan)
+	slog("Начат трейд с Saller:", partnerUid, "| Позиций к сдаче:", #offerPlan,
+		"| Ожидаемая выплата:", Suffix(expectedPayoutAmount))
 
 	pcall(function()
 		while Alive and State.sellerLinkEnabled ~= false and (os.clock() - startClock) < 140 do
 			local guiOpen = IsTradeWindowVisible()
+			if guiOpen then
+				tradeWindowWasVisible = true
+				windowClosedAt = nil
+			elseif tradeWindowWasVisible and not windowClosedAt then
+				windowClosedAt = os.clock()
+			end
 
-			if ActiveTradeId and TradeRemotes.Alive and (os.clock() - lastAliveAttempt) >= 1.0 then
+			if ActiveTradeId and TradeRemotes.Alive and not TradeCompletionSeen
+				and (os.clock() - lastAliveAttempt) >= 1.0 then
 				lastAliveAttempt = os.clock()
 				FireOrInvokeTrade(TradeRemotes.Alive, ActiveTradeId, os.clock())
 			end
 
-			-- Выставляем все предметы из истории покупок с защитой от дублей
-			if (guiOpen or ActiveTradeId ~= nil) and not itemsPlaced and (os.clock() - lastOfferAttempt) >= 1.2 then
+			-- Выставляем только позиции из истории покупок; повторный вызов не дублирует UID.
+			if (guiOpen or ActiveTradeId ~= nil) and not itemsPlaced
+				and (os.clock() - lastOfferAttempt) >= 1.2 then
 				lastOfferAttempt = os.clock()
 				if #offerPlan == 0 then
 					itemsPlaced = true
@@ -4425,7 +4607,7 @@ local function RunSniperTradeSession(partnerUid, tradeId)
 				end
 			end
 
-			-- Шаг Ready
+			-- Шаг Ready.
 			if itemsPlaced and (guiOpen or ActiveTradeId ~= nil) and (os.clock() - lastReadyAttempt) >= 1.2 then
 				lastReadyAttempt = os.clock()
 				if SendSniperTradeReady(ActiveTradeId) then
@@ -4433,17 +4615,27 @@ local function RunSniperTradeSession(partnerUid, tradeId)
 				end
 			end
 
-			-- Шаг Confirm
-			if SelfReadySent and (guiOpen or ActiveTradeId ~= nil or PartnerConfirmed) and (os.clock() - lastConfirmAttempt) >= 1.2 then
+			-- Шаг Confirm. Не сбрасываем флаги при событии Destroyed/Completed:
+			-- часть клиентов получает событие закрытия раньше следующего кадра UI.
+			if SelfReadySent and (guiOpen or ActiveTradeId ~= nil or PartnerConfirmed)
+				and (os.clock() - lastConfirmAttempt) >= 1.2 then
 				lastConfirmAttempt = os.clock()
 				if SendSniperTradeConfirm(ActiveTradeId) then
 					SelfConfirmedSent = true
 				end
 			end
 
-			if not guiOpen and SelfReadySent and SelfConfirmedSent and (os.clock() - startClock) > 2.5 then
+			local closeAt = TradeCompletionSeen and TradeCompletionAt or windowClosedAt
+			if closeAt and SelfReadySent and SelfConfirmedSent then
+				if (os.clock() - closeAt) >= 0.75 then
+					break
+				end
+			elseif closeAt and (os.clock() - closeAt) >= 8 then
+				-- Не зависаем на 140 сек, если сервер закрыл/отменил окно,
+				-- но подтверждение с нашей стороны так и не прошло.
 				break
 			end
+
 			if not guiOpen and ActiveTradeId == nil and (os.clock() - startClock) > 12 then
 				break
 			end
@@ -4451,29 +4643,79 @@ local function RunSniperTradeSession(partnerUid, tradeId)
 		end
 	end)
 
-	task.wait(1.0)
+	-- Даём клиентскому Save обновить инвентарь/валюту после закрытия trade session.
+	task.wait(0.9)
 	local afterSnap = CaptureInventorySnapshot()
 	local newBal = ReadDiamondBalance()
 	if type(newBal) == "number" then DiamondCount = newBal end
 
-	-- Проверяем реальное списание предметов из инвентаря или получение выплаты гемов
-	local itemsActuallyTransferred = false
+	-- Если баланс обновляется с задержкой, опрашиваем его ещё несколько секунд.
+	local balanceDeadline = os.clock() + 4
+	while expectedPayoutAmount > 0 and os.clock() < balanceDeadline do
+		local delta = (tonumber(DiamondCount) or 0) - beforeGems
+		if delta > 0 then break end
+		if not TradeCompletionSeen and not (tradeWindowWasVisible and not IsTradeWindowVisible()) then break end
+		task.wait(0.5)
+		local retryBalance = ReadDiamondBalance()
+		if type(retryBalance) == "number" then DiamondCount = retryBalance end
+	end
+
+	-- Считаем реальное уменьшение количества на каждом UID из offerPlan.
+	local consumedByHistoryKey = {}
+	local transferredQuantity = 0
+	local plannedQuantity = 0
 	for _, entry in ipairs(offerPlan) do
-		local b = beforeSnap[entry.uid]
-		local a = afterSnap[entry.uid]
-		if b and (not a or a.amount < b.amount) then
-			itemsActuallyTransferred = true
-			break
+		plannedQuantity += math.max(0, math.floor(tonumber(entry.amount) or 0))
+		local beforeItem = beforeSnap[entry.uid]
+		local afterItem = afterSnap[entry.uid]
+		if beforeItem then
+			local beforeAmount = math.max(0, math.floor(tonumber(beforeItem.amount) or 0))
+			local afterAmount = afterItem and math.max(0, math.floor(tonumber(afterItem.amount) or 0)) or 0
+			local moved = math.min(
+				math.max(0, math.floor(tonumber(entry.amount) or 0)),
+				math.max(0, beforeAmount - afterAmount)
+			)
+			if moved > 0 then
+				local key = tostring(entry.historyKey or MarketSync:NormalizeName(entry.name))
+				consumedByHistoryKey[key] = (consumedByHistoryKey[key] or 0) + moved
+				transferredQuantity += moved
+			end
 		end
 	end
-	local gemsReceived = (DiamondCount > beforeGems + 1000)
 
-	if (#offerPlan > 0 and itemsActuallyTransferred) or (#offerPlan == 0 and SelfConfirmedSent and gemsReceived) then
-		ClearPurchaseHistoryAfterTrade()
-		SetStatus("Трейд с Saller завершён! История очищена, возврат к поиску...")
+	local gemsDelta = (tonumber(DiamondCount) or 0) - beforeGems
+	local gemsReceived = gemsDelta > 0
+	local inventoryTransferProven = transferredQuantity > 0
+	local completionSignal = TradeCompletionSeen or (tradeWindowWasVisible and not IsTradeWindowVisible())
+	local selfConfirmed = SelfReadySent and SelfConfirmedSent
+
+	-- При pendingPayouts подтверждённое закрытие трейда + наши Ready/Confirm
+	-- достаточно для завершения сессии даже при запаздывающем балансе.
+	local payoutTransferProven = expectedPayoutAmount > 0
+		and (gemsReceived or (completionSignal and selfConfirmed))
+
+	local sessionCompleted = State.sellerLinkEnabled ~= false
+		and completionSignal and selfConfirmed
+		and (inventoryTransferProven or payoutTransferProven)
+
+	if sessionCompleted then
+		local consumed = ConsumeTransferredHistory(consumedByHistoryKey)
+		if consumed > 0 then
+			SetStatus(string.format("Трейд завершён: передано %d/%d шт.; остаток истории %d шт.",
+				transferredQuantity, plannedQuantity, GetHistoryItemCount()))
+		elseif payoutTransferProven then
+			PushLog("PAYOUT", string.format("Выплата Saller подтверждена закрытием трейда; ожидалось %s, прирост баланса сейчас %s",
+				Suffix(expectedPayoutAmount), Suffix(math.max(0, gemsDelta))))
+			SetStatus("Выплата от Saller подтверждена; баланс обновлён/ожидает синхронизации")
+		else
+			SetStatus("Трейд закрыт, но передача предметов не подтверждена")
+		end
 	else
-		swarn("Трейд прерван/отменён до подтверждения — история покупок сохранена!")
-		SetStatus("Трейд не завершён — история покупок сохранена")
+		swarn("Трейд не прошёл проверку завершения. Close=", tostring(completionSignal),
+			"Ready=", tostring(SelfReadySent), "Confirm=", tostring(SelfConfirmedSent),
+			"Items=", tostring(transferredQuantity), "GemsDelta=", tostring(gemsDelta),
+			"ExpectedPayout=", tostring(expectedPayoutAmount))
+		SetStatus("Трейд не подтверждён — непереданные покупки оставлены в истории")
 	end
 
 	ActiveTradeId = nil
@@ -4482,12 +4724,15 @@ local function RunSniperTradeSession(partnerUid, tradeId)
 	PartnerConfirmed = false
 	SelfReadySent = false
 	SelfConfirmedSent = false
+	TradeCompletionSeen = false
+	TradeCompletionKind = nil
+	TradeCompletionAt = 0
 	TradeBusy = false
 	TradeCompletedCooldownUntil = os.clock() + 10
 	SyncSniperHeartbeat(false)
 	pcall(RefreshUI)
 
-	-- Сразу уходим искать выгодные лоты, если saller на том же сервере и всё сдано
+	-- После полного опустошения истории возвращаемся к поиску новых лотов.
 	if GetHistoryItemCount() == 0 and State.autoHop and not Teleporting then
 		task.delay(1.5, function()
 			if Alive and not TradeBusy and not Teleporting and GetHistoryItemCount() == 0 then
@@ -4571,7 +4816,7 @@ local function SendTradeRequestToSeller(sellerPlayer)
 			if type(fn) == "function" then
 				local ok, res = pcall(fn, TradingCmds, sellerPlayer)
 				if not ok then ok, res = pcall(fn, sellerPlayer) end
-				if ok then
+				if ok and res ~= false then
 					local sid = ExtractSessionIdFromArgs(res)
 					if sid ~= nil then ActiveTradeId = sid end
 					return true
@@ -4581,7 +4826,7 @@ local function SendTradeRequestToSeller(sellerPlayer)
 	end
 	if TradeRemotes.Request then
 		local ok, res = FireOrInvokeTrade(TradeRemotes.Request, sellerPlayer)
-		if ok then
+		if ok and res ~= false then
 			local sid = ExtractSessionIdFromArgs(res)
 			if sid ~= nil then ActiveTradeId = sid end
 			return true
@@ -4638,26 +4883,73 @@ pcall(function()
 					end
 				end))
 			elseif low:find("trad", 1, true) and (low:find("destroyed", 1, true) or low:find("executing", 1, true) or low:find("completed", 1, true) or low:find("closed", 1, true)) then
-				Track(inst.OnClientEvent:Connect(function()
-					ActiveTradeId = nil
-					PartnerReady = false
-					PartnerConfirmed = false
-					SelfReadySent = false
-					SelfConfirmedSent = false
+				Track(inst.OnClientEvent:Connect(function(a1, a2, a3, a4)
+					if State.sellerLinkEnabled == false then return end
+					local sid = ExtractSessionIdFromArgs(a1, a2, a3, a4)
+					local uid = ExtractUserIdFromArg(a1) or ExtractUserIdFromArg(a2)
+						or ExtractUserIdFromArg(a3) or ExtractUserIdFromArg(a4)
+					if not uid and TradeBusy then uid = ActivePartnerId end
+
+					local samePartner = not uid or not ActivePartnerId or tonumber(uid) == tonumber(ActivePartnerId)
+					local sameTrade = not sid or not ActiveTradeId or tostring(sid) == tostring(ActiveTradeId)
+					local trustedEnd = (TradeBusy and samePartner and sameTrade)
+						or (not TradeBusy and uid and IsSellerAccount(uid))
+
+					if trustedEnd then
+						local endedAt = os.clock()
+						RecentTradeEndSignal = {
+							at = endedAt,
+							uid = tonumber(uid) or tonumber(ActivePartnerId),
+						tradeId = sid or ActiveTradeId,
+						kind = low,
+					}
+						if TradeBusy then
+							TradeCompletionSeen = true
+							TradeCompletionKind = low
+							TradeCompletionAt = endedAt
+						end
+					end
 				end))
 			end
 		end
 	end
 end)
 
+local function ResetSellerRequestStateOnJobChange()
+	local currentJob = tostring(game.JobId or "")
+	if currentJob ~= LastObservedJobId then
+		LastObservedJobId = currentJob
+		LastTradeRequestSentAt = 0
+		LastTradeRequestAttemptAt = 0
+		LastSellerWaitStatusAt = 0
+		slog("Новый JobId; cooldown запроса трейда к Saller сброшен:", currentJob)
+	end
+end
+
 local function ProcessSellerBridgeStep()
 	if not Alive or Teleporting or State.sellerLinkEnabled == false then return end
 	if TradeBusy then return end
 
-	local bridge = ReadBridge()
-	local sellerOnServer = FindSellerPlayerOnServer()
+	ResetSellerRequestStateOnJobChange()
 
-	-- 1. Если Saller на этом же сервере (прилетели к нему или случайно пересеклись)
+	local bridge = ReadBridge()
+	if not bridge then return end
+
+	local lp = LocalPlayer or Players.LocalPlayer
+	local sellerUid = tonumber(bridge.sellerUserId)
+	local sellerJobId = tostring(bridge.sellerJobId or "")
+	local sellerUpdatedAt = tonumber(bridge.sellerUpdatedAt) or 0
+	local sellerBridgeFresh = sellerUid and sellerJobId ~= ""
+		and sellerUpdatedAt > 0 and (os.time() - sellerUpdatedAt) <= 120
+
+	local sellerOnServer = sellerUid and Players:GetPlayerByUserId(sellerUid) or nil
+	if sellerOnServer == lp then sellerOnServer = nil end
+	if sellerOnServer and not IsSellerAccount(sellerOnServer.UserId) then
+		sellerOnServer = nil
+	end
+	if not sellerOnServer then sellerOnServer = FindSellerPlayerOnServer() end
+
+	-- 1. Продавец уже в Players на этом сервере.
 	if sellerOnServer then
 		if IsTradeWindowVisible() then
 			AcceptIncomingTradeFromSeller(sellerOnServer.UserId, ActiveTradeId)
@@ -4668,9 +4960,12 @@ local function ProcessSellerBridgeStep()
 		local hasItemsToGive = GetHistoryItemCount() > 0
 		local hasPayoutWaiting = GetPendingPayoutForMe(bridge) ~= nil
 		if (hasItemsToGive or hasPayoutWaiting) and os.clock() >= TradeCompletedCooldownUntil then
-			if (os.clock() - LastTradeRequestSentAt) >= 7 then
-				LastTradeRequestSentAt = os.clock()
+			local nowClock = os.clock()
+			if (nowClock - LastTradeRequestSentAt) >= 7
+				and (nowClock - LastTradeRequestAttemptAt) >= 2 then
+				LastTradeRequestAttemptAt = nowClock
 				if SendTradeRequestToSeller(sellerOnServer) then
+					LastTradeRequestSentAt = nowClock
 					SetStatus("Отправлен трейд Saller'у (" .. sellerOnServer.Name .. ")...")
 					task.spawn(function() RunSniperTradeSession(sellerOnServer.UserId, ActiveTradeId) end)
 				end
@@ -4679,11 +4974,24 @@ local function ProcessSellerBridgeStep()
 		return
 	end
 
-	-- 2. Если Saller на другом сервере Plaza — проверяем порог 20m / батч 5–10 / выплату
+	-- 2. Уже на sellerJobId, но Player ещё не появился/не реплицировался.
+	-- Не запускаем повторный хоп и не тратим 7-секундный cooldown: проверяем снова
+	-- следующим реактивным циклом (~1.2 сек).
+	if game.PlaceId == PLAZA_PLACE_ID and sellerBridgeFresh and sellerJobId == tostring(game.JobId)
+		and lp and sellerUid ~= lp.UserId then
+		if os.clock() - LastSellerWaitStatusAt >= 6 then
+			LastSellerWaitStatusAt = os.clock()
+			SetStatus("На сервере Saller; жду загрузки его аккаунта в Players...")
+			slog("Ожидание Saller UserId=", sellerUid, "на текущем JobId")
+		end
+		return
+	end
+
+	-- 3. Продавец на другом сервере Plaza — порог <20m / батч 5–10 / ожидающая выплата.
 	if os.clock() >= TradeCompletedCooldownUntil then
-		local shouldGo, sellerJobId, reason = ShouldGoToSellerNow()
-		if shouldGo and sellerJobId and sellerJobId ~= game.JobId then
-			TeleportToSellerServer(sellerJobId, reason)
+		local shouldGo, targetJobId, reason = ShouldGoToSellerNow()
+		if shouldGo and targetJobId and targetJobId ~= tostring(game.JobId) then
+			TeleportToSellerServer(targetJobId, reason)
 		end
 	end
 end
