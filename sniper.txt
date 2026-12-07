@@ -1,8 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v2.7 Bridge Fix (SHARED SAVES + SALLER BRIDGE + SAFE LUAU)
+-- PS99 SNIPER v2.4 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v2.7 Account Bound"
-local K = {} -- таблица для функций (обход лимита 200 локальных переменных Luau)
+local SCRIPT_VERSION = "v2.4 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -10,28 +9,6 @@ local SCAN_INTERVAL = 1.0
 local MAX_HISTORY = 300
 local HISTORY_ROWS = 120
 local ATTEMPT_RETRY_COOLDOWN = 4
-
--- Настройки связки с Saller
-local BRIDGE_PATH = "ps99_trade_bridge_v1.json"
-local LOW_BALANCE_THRESHOLD = 20000000 -- 20m: ниже этого порога не ждём пачку
-local BATCH_MIN_ITEMS = 5
-local BATCH_MAX_ITEMS = 10
-local BRIDGE_HEARTBEAT_INTERVAL = 7
-
--- ACCOUNT BINDING: укажи UserId аккаунта, на котором должен работать Sniper.
--- 0 = безопасно отключить скрипт, пока UserId не задан.
--- В Seller нужно указать ДРУГОЙ UserId.
-local TARGET_USER_ID = 12094900053 -- например: 123456789
-local ACCOUNT_ROLE_NAME = "SNIPER"
--- Жёсткая связка: работать в трейдах только с этим Seller UserId.
-local LINKED_SELLER_USER_ID = 1201012656
--- Список разрешённых имён обоих аккаунтов. При смене ника добавь его сюда
--- и обнови LINKED_SNIPER_USERNAME / LINKED_SELLER_USERNAME в обоих скриптах.
-local TRADE_ALLOWED_USERNAMES = {
-	SNiPEGODFREEgedrt = true,
-	Sniper228228228228 = true,
-}
-local LINKED_SELLER_USERNAME = "SNiPEGODFREEgedrt"
 
 local function ClearTable(tbl)
 	if type(tbl) ~= "table" then return end
@@ -100,59 +77,6 @@ if not game:IsLoaded() then
 	end)
 end
 
-local env = SafeGetEnv()
-
--- UserId-bound role guard. Lock keys are per UserId, so separate clients/accounts
--- do not block each other even when the executor shares one environment table.
-local ROLE_LOCKS_KEY = "PS99_ACCOUNT_ROLE_LOCKS_V1"
-local function ClaimAccountRole()
-	local expectedUserId = tonumber(TARGET_USER_ID) or 0
-	local actualUserId = LocalPlayer and tonumber(LocalPlayer.UserId) or nil
-
-	if not actualUserId then
-		pcall(warn, "[SNIPER] LocalPlayer is unavailable; script disabled.")
-		return nil
-	end
-	if expectedUserId <= 0 then
-		pcall(warn, "[SNIPER] Set TARGET_USER_ID at the top of the file. Script is disabled by default.")
-		return nil
-	end
-	if actualUserId ~= expectedUserId then
-		pcall(print, string.format("[SNIPER] Skip account %s; configured UserId is %s.", tostring(actualUserId), tostring(expectedUserId)))
-		return nil
-	end
-
-	-- Restart only the old Sniper instance; never stop Seller from here.
-	if type(env.SNIPER_LITE_STOP) == "function" then
-		pcall(env.SNIPER_LITE_STOP)
-	end
-
-	local locks = env[ROLE_LOCKS_KEY]
-	if type(locks) ~= "table" then locks = {} end
-	local key = tostring(actualUserId)
-	local previous = locks[key]
-
-	if type(previous) == "table" and previous.role ~= ACCOUNT_ROLE_NAME then
-		pcall(warn, string.format("[ACCOUNT ROLE] UserId %s is already owned by %s; Sniper will not start.", key, tostring(previous.role)))
-		return nil
-	end
-	if type(previous) == "table" and type(previous.stop) == "function" then
-		pcall(previous.stop)
-		locks = env[ROLE_LOCKS_KEY]
-		if type(locks) ~= "table" then locks = {} end
-	end
-
-	local token = string.format("%s:%s:%.6f:%d", ACCOUNT_ROLE_NAME, key, os.clock(), math.random(100000, 999999))
-	local record = { role = ACCOUNT_ROLE_NAME, token = token, startedAt = os.time() }
-	locks[key] = record
-	env[ROLE_LOCKS_KEY] = locks
-	return locks, key, token, record
-end
-
-local RoleLocks, RoleLockKey, RoleLockToken, RoleLockRecord = ClaimAccountRole()
-if not RoleLocks then return end
-
--- Only the bound Sniper account reaches UI/loading setup.
 pcall(function()
 	if ReplicatedFirst and type(ReplicatedFirst.RemoveDefaultLoadingScreen) == "function" then
 		ReplicatedFirst:RemoveDefaultLoadingScreen()
@@ -171,13 +95,14 @@ pcall(function()
 	end
 end)
 
+local env = SafeGetEnv()
+if type(env.SNIPER_LITE_STOP) == "function" then
+	pcall(env.SNIPER_LITE_STOP)
+end
+
 local SCRIPT_CANDIDATE_FILES = {
-	"PS99_Sniper_v2.7_Account_Bound.lua",
-	"PS99_Sniper_v2.6_Bridge_Fix.lua",
-	"sniper (30).txt",
 	"sniper (20) auto-inject.txt",
 	"sniper (20) auto-inject.lua",
-	"sniper (29).txt",
 	"sniper (27).txt",
 	"sniper (20).txt",
 	"sniper (20).lua",
@@ -201,41 +126,32 @@ local function ReadExecutorFile(path)
 end
 
 local function CaptureCurrentSource()
-	-- Не допускаем автозагрузку старой копии без проверки аккаунта.
-	local sourceMarker = 'SCRIPT_VERSION = "v2.7 Account Bound"'
-	local function IsCurrentSource(txt)
-		return type(txt) == "string" and #txt > 100 and txt:find(sourceMarker, 1, true) ~= nil
-	end
-
-	if IsCurrentSource(env.SNIPER_LITE_SOURCE) then
+	if type(env.SNIPER_LITE_SOURCE) == "string" and #env.SNIPER_LITE_SOURCE > 100 then
 		return env.SNIPER_LITE_SOURCE
 	end
-
 	if debug and type(debug.info) == "function" then
 		for level = 1, 8 do
 			local okS, src = pcall(debug.info, level, "s")
 			if okS and type(src) == "string" and src ~= "" then
 				local fromFile = ReadExecutorFile(src)
-				if IsCurrentSource(fromFile) then
+				if fromFile then
 					env.SNIPER_LITE_SOURCE = fromFile
 					return fromFile
 				end
-				if IsCurrentSource(src) then
+				if #src > 250 and (src:find("PLAZA_PLACE_ID") or src:find("DoServerHop") or src:find("ScanBooths")) then
 					env.SNIPER_LITE_SOURCE = src
 					return src
 				end
 			end
 		end
 	end
-
 	for _, fname in ipairs(SCRIPT_CANDIDATE_FILES) do
 		local txt = ReadExecutorFile(fname)
-		if IsCurrentSource(txt) then
+		if txt then
 			env.SNIPER_LITE_SOURCE = txt
 			return txt
 		end
 	end
-
 	if type(listfiles) == "function" and type(readfile) == "function" then
 		local okL, files = pcall(listfiles, "")
 		if okL and type(files) == "table" then
@@ -243,7 +159,7 @@ local function CaptureCurrentSource()
 				local low = tostring(fpath or ""):lower()
 				if low:find("sniper") and (low:sub(-4) == ".txt" or low:sub(-4) == ".lua") then
 					local txt = ReadExecutorFile(fpath)
-					if IsCurrentSource(txt) then
+					if txt and (txt:find("PLAZA_PLACE_ID") or txt:find("ScanBooths")) then
 						env.SNIPER_LITE_SOURCE = txt
 						return txt
 					end
@@ -261,12 +177,9 @@ local Connections = {}
 local GuiRoot = nil
 local MarketGuiRoot = nil
 local Teleporting = false
-local TeleportingToSeller = false
-local TargetSellerJobId = nil
 local HopElapsed = 0
 local BusySince = 0
 local BuyPaused = false
-local TradeBusy = false
 
 local function Track(conn)
 	if conn and type(conn.Disconnect) == "function" then
@@ -289,19 +202,8 @@ local function StopScript()
 		pcall(function() MarketGuiRoot:Destroy() end)
 		MarketGuiRoot = nil
 	end
-
-	local locks = env[ROLE_LOCKS_KEY]
-	if type(locks) == "table" then
-		local current = locks[RoleLockKey]
-		if type(current) == "table" and current.token == RoleLockToken then
-			locks[RoleLockKey] = nil
-		end
-	end
 end
 env.SNIPER_LITE_STOP = StopScript
-if type(RoleLockRecord) == "table" then
-	RoleLockRecord.stop = StopScript
-end
 
 local function slog(...)
 	local parts = {}
@@ -322,7 +224,7 @@ end
 -- ============================================================================
 -- НАСТРОЙКИ И ПРЕДМЕТЫ
 -- ============================================================================
-local Webhook = "https://discord.com/api/webhooks/1579308886425477311/RCbGyRJ5Ql2wUWJiF2zhGjKv2lhUJYojbQNyN9bUdTTY_D5iiVE7zX0vkK6KSwANIHiH" -- Вставь новый Discord webhook локально; прежний URL был в загруженном исходнике.
+local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf"
 
 local Blacklist = {}
 
@@ -594,8 +496,6 @@ local function DefaultState()
 		autoHop = DEFAULT_AUTO_HOP,
 		hopInterval = DEFAULT_HOP_SECONDS,
 		quarantineSeconds = 259200,
-		sellerLinkEnabled = true,
-		sellerBatchTarget = math.random(BATCH_MIN_ITEMS, BATCH_MAX_ITEMS),
 		textColor = {244, 248, 255},
 		updatedAt = 0,
 	}
@@ -659,12 +559,6 @@ local function LoadState()
 	end
 	if type(rawData.autoHop) == "boolean" then
 		d.autoHop = rawData.autoHop
-	end
-	if type(rawData.sellerLinkEnabled) == "boolean" then
-		d.sellerLinkEnabled = rawData.sellerLinkEnabled
-	end
-	if type(rawData.sellerBatchTarget) == "number" and rawData.sellerBatchTarget >= BATCH_MIN_ITEMS and rawData.sellerBatchTarget <= BATCH_MAX_ITEMS then
-		d.sellerBatchTarget = math.floor(rawData.sellerBatchTarget)
 	end
 	if type(rawData.hopInterval) == "number" and rawData.hopInterval >= 10 and rawData.hopInterval <= 3600 then
 		d.hopInterval = math.floor(rawData.hopInterval)
@@ -1376,12 +1270,10 @@ local function ForceTeleportPlaza()
 end
 
 local function DoServerHop()
-	if not Alive or Teleporting or TradeBusy then return end
+	if not Alive or Teleporting then return end
 	Busy = false
 	BusySince = 0
 	Teleporting = true
-	TeleportingToSeller = false
-	TargetSellerJobId = nil
 	HopElapsed = 0
 	ClearTable(Attempted)
 	SaveNow()
@@ -1398,311 +1290,11 @@ local function DoServerHop()
 	end)
 end
 
--- ============================================================================
--- МОСТ С SALLER (ps99_trade_bridge_v1.json)
--- ============================================================================
--- Bridge может существовать одновременно в файле и getgenv/shared.
--- Читаем обе копии и выбираем свежие поля по sellerUpdatedAt/sniperUpdatedAt,
--- а не безусловно доверяем файлу, который иногда отстаёт.
-local SELLER_BRIDGE_FIELDS = {
-	"sellerUserId", "sellerName", "sellerJobId", "sellerUpdatedAt",
-	"minFreeSlots", "minOnlinePlayers", "slotCheckInterval",
-	"fullServerRetryInterval", "nextSlotRetryAt", "batchBuys",
-	"profitThreshold", "sniperCount", "gemPayoutThreshold",
-	"accumulatedGemsProfit", "pendingPayouts", "trustedUserIds",
-	"acceptFriends", "tradeBusy",
-}
-
-local SNIPER_BRIDGE_FIELDS = {
-	"sniperUserId", "sniperName", "sniperJobId", "sniperDiamonds",
-	"sniperHistoryCount", "sniperUpdatedAt", "sniperTradeBusy",
-	"sniperFullAt", "activeSnipers",
-}
-
-function K.CloneBridgeTable(source)
-	if type(source) ~= "table" then return {} end
-	local ok, clone = pcall(function()
-		return HttpService:JSONDecode(HttpService:JSONEncode(source))
-	end)
-	if ok and type(clone) == "table" then return clone end
-
-	local fallback = {}
-	for k, v in pairs(source) do fallback[k] = v end
-	return fallback
-end
-
-function K.BridgeStamp(bridge)
-	if type(bridge) ~= "table" then return 0 end
-	return math.max(
-		tonumber(bridge.updatedAt) or 0,
-		tonumber(bridge.sellerUpdatedAt) or 0,
-		tonumber(bridge.sniperUpdatedAt) or 0
-	)
-end
-
-function K.CopyBridgeFields(target, source, fields)
-	if type(target) ~= "table" or type(source) ~= "table" then return end
-	for _, key in ipairs(fields) do
-		if source[key] ~= nil then
-			target[key] = source[key]
-		end
-	end
-end
-
-function K.ReadBridgeSourcesFreshest()
-	local fileBridge = ReadJsonFile(BRIDGE_PATH)
-	local envBridge = type(env.PS99_TRADE_BRIDGE) == "table" and env.PS99_TRADE_BRIDGE or nil
-
-	if type(fileBridge) ~= "table" and type(envBridge) ~= "table" then return nil end
-	if type(fileBridge) ~= "table" then return K.CloneBridgeTable(envBridge) end
-	if type(envBridge) ~= "table" then return K.CloneBridgeTable(fileBridge) end
-
-	local fileStamp = K.BridgeStamp(fileBridge)
-	local envStamp = K.BridgeStamp(envBridge)
-	local base, other = fileBridge, envBridge
-	if envStamp > fileStamp then
-		base, other = envBridge, fileBridge
-	end
-
-	local merged = K.CloneBridgeTable(base)
-
-	-- Заполняем отсутствующие общие поля из второй копии.
-	for key, value in pairs(other) do
-		if merged[key] == nil then merged[key] = value end
-	end
-
-	-- Продавец и снайпер обновляют разные части одной структуры.
-	-- Поэтому выбираем их поля независимо по собственным heartbeat timestamp.
-	local fileSellerStamp = tonumber(fileBridge.sellerUpdatedAt) or 0
-	local envSellerStamp = tonumber(envBridge.sellerUpdatedAt) or 0
-	local sellerSource = envSellerStamp > fileSellerStamp and envBridge or fileBridge
-	K.CopyBridgeFields(merged, sellerSource, SELLER_BRIDGE_FIELDS)
-
-	local fileSniperStamp = tonumber(fileBridge.sniperUpdatedAt) or 0
-	local envSniperStamp = tonumber(envBridge.sniperUpdatedAt) or 0
-	local sniperSource = envSniperStamp > fileSniperStamp and envBridge or fileBridge
-	K.CopyBridgeFields(merged, sniperSource, SNIPER_BRIDGE_FIELDS)
-
-	merged.updatedAt = math.max(
-		tonumber(fileBridge.updatedAt) or 0,
-		tonumber(envBridge.updatedAt) or 0,
-		fileStamp,
-		envStamp
-	)
-	return merged
-end
-
-function K.ReadBridge()
-	if State.sellerLinkEnabled == false then return nil end
-	local raw = K.ReadBridgeSourcesFreshest()
-	return type(raw) == "table" and raw or nil
-end
-
-function K.WriteBridge(patchFn)
-	if State.sellerLinkEnabled == false then return false end
-
-	local bridge = K.ReadBridgeSourcesFreshest() or {}
-	if type(patchFn) == "function" then
-		local ok, err = pcall(patchFn, bridge)
-		if not ok then
-			swarn("Bridge patch error:", tostring(err))
-			return false
-		end
-	end
-
-	bridge.updatedAt = os.time()
-	-- ENV обновляется всегда, даже если writefile недоступен.
-	env.PS99_TRADE_BRIDGE = K.CloneBridgeTable(bridge)
-	WriteJsonFile(BRIDGE_PATH, bridge)
-	return true
-end
-
-function K.GetHistoryItemCount()
-	local total = 0
-	for _, item in ipairs(State.history or {}) do
-		if type(item) == "table" then
-			total += math.max(1, math.floor(tonumber(item.q) or 1))
-		end
-	end
-	return total
-end
-
-function K.SyncSniperHeartbeat(markFullServer)
-	if State.sellerLinkEnabled == false then return end
-	local lp = LocalPlayer or Players.LocalPlayer
-	if not lp then return end
-	local now = os.time()
-	local myUid = lp.UserId
-	local myName = lp.Name
-	local myJob = (game.PlaceId == PLAZA_PLACE_ID and type(game.JobId) == "string") and game.JobId or ""
-	local histCnt = K.GetHistoryItemCount()
-
-	K.WriteBridge(function(b)
-		b.sniperUserId = myUid
-		b.sniperName = myName
-		b.sniperJobId = myJob
-		b.sniperDiamonds = math.floor(tonumber(DiamondCount) or 0)
-		b.sniperHistoryCount = histCnt
-		b.sniperUpdatedAt = now
-		b.sniperTradeBusy = TradeBusy == true
-		if markFullServer then
-			b.sniperFullAt = now
-		end
-
-		b.activeSnipers = type(b.activeSnipers) == "table" and b.activeSnipers or {}
-		local foundIdx = nil
-		for i = #b.activeSnipers, 1, -1 do
-			local entry = b.activeSnipers[i]
-			local eUid = type(entry) == "table" and tonumber(entry.userId or entry.UserId) or tonumber(entry)
-			local eUpd = type(entry) == "table" and (tonumber(entry.updatedAt) or 0) or 0
-			if not eUid or (eUid ~= myUid and (now - eUpd) > 240) then
-				table.remove(b.activeSnipers, i)
-			elseif eUid == myUid then
-				foundIdx = i
-			end
-		end
-		local rec = {
-			userId = myUid,
-			name = myName,
-			jobId = myJob,
-			diamonds = math.floor(tonumber(DiamondCount) or 0),
-			historyCount = histCnt,
-			updatedAt = now,
-		}
-		if foundIdx then
-			b.activeSnipers[foundIdx] = rec
-		else
-			b.activeSnipers[#b.activeSnipers + 1] = rec
-		end
-	end)
-end
-
-function K.IsSellerAccount(uid)
-	if State.sellerLinkEnabled == false then return false end
-	local num = tonumber(uid)
-	if not num or num <= 0 then return false end
-	local bridge = K.ReadBridge()
-	if not bridge then return false end
-
-	-- trustedUserIds в мосте — это список доверенных клиентов/снайперов,
-	-- а не список продавцов. Иначе один снайпер может принять другого за Saller.
-	if num ~= LINKED_SELLER_USER_ID or tonumber(bridge.sellerUserId) ~= LINKED_SELLER_USER_ID then return false end
-	local lp = LocalPlayer or Players.LocalPlayer
-	if not Players or type(Players.GetPlayerByUserId) ~= "function" then return false end
-	local ok, partner = pcall(function() return Players:GetPlayerByUserId(num) end)
-	if not ok or not partner or type(partner.Name) ~= "string" then return false end
-	local username = partner.Name
-	return TRADE_ALLOWED_USERNAMES[username] == true and username == LINKED_SELLER_USERNAME
-end
-
-function K.GetPendingPayoutForMe(bridge)
-	if State.sellerLinkEnabled == false or type(bridge) ~= "table" then return nil end
-	local lp = LocalPlayer or Players.LocalPlayer
-	if not lp or type(bridge.pendingPayouts) ~= "table" then return nil end
-	for _, p in ipairs(bridge.pendingPayouts) do
-		if type(p) == "table" and tonumber(p.targetUid) == lp.UserId and (tonumber(p.amount) or 0) > 0 then
-			return p
-		end
-	end
-	return nil
-end
-
-function K.FindSellerPlayerOnServer()
-	if State.sellerLinkEnabled == false then return nil end
-	local lp = LocalPlayer or Players.LocalPlayer
-	for _, pl in ipairs(Players:GetPlayers()) do
-		if pl ~= lp and K.IsSellerAccount(pl.UserId) then
-			return pl
-		end
-	end
-	return nil
-end
-
-function K.ShouldGoToSellerNow()
-	if State.sellerLinkEnabled == false then return false, nil, nil end
-	local bridge = K.ReadBridge()
-	if not bridge then return false, nil, nil end
-
-	local sellerUid = tonumber(bridge.sellerUserId)
-	local sellerJob = tostring(bridge.sellerJobId or "")
-	local sellerUpd = tonumber(bridge.sellerUpdatedAt) or 0
-	if not sellerUid or sellerJob == "" or (os.time() - sellerUpd) > 120 then
-		return false, nil, nil
-	end
-
-	local lp = LocalPlayer or Players.LocalPlayer
-	if lp and sellerUid == lp.UserId then
-		return false, nil, nil
-	end
-
-	local histCount = K.GetHistoryItemCount()
-	local myPayout = K.GetPendingPayoutForMe(bridge)
-	local batchTarget = math.clamp(tonumber(State.sellerBatchTarget) or 7, BATCH_MIN_ITEMS, BATCH_MAX_ITEMS)
-
-	local reason = nil
-	if myPayout then
-		reason = "выплата гемов от Saller (" .. Suffix(myPayout.amount) .. ")"
-	elseif histCount > 0 and DiamondCount < LOW_BALANCE_THRESHOLD then
-		reason = string.format("баланс < 20m (%s), сдаю %d шт", Suffix(DiamondCount), histCount)
-	elseif histCount >= batchTarget then
-		reason = string.format("накоплено %d/%d покупок, сдаю Saller", histCount, batchTarget)
-	end
-
-	if not reason then
-		return false, nil, nil
-	end
-	return true, sellerJob, reason
-end
-
-function K.TeleportToSellerServer(sellerJobId, reason)
-	if not Alive or Teleporting or TradeBusy or State.sellerLinkEnabled == false then return end
-	local lp = LocalPlayer or Players.LocalPlayer
-	if not lp or type(sellerJobId) ~= "string" or sellerJobId == "" then return end
-	if game.PlaceId == PLAZA_PLACE_ID and game.JobId == sellerJobId then return end
-
-	Busy = false
-	BusySince = 0
-	Teleporting = true
-	TeleportingToSeller = true
-	TargetSellerJobId = sellerJobId
-	LastTradeRequestSentAt = 0
-	LastTradeRequestAttemptAt = 0
-	HopElapsed = 0
-	ClearTable(Attempted)
-	SaveNow()
-	K.SyncSniperHeartbeat(false)
-	ArmNextServerLaunch(true)
-	SetStatus("Лечу к Saller: " .. tostring(reason))
-	slog("Телепорт к Saller на JobId:", sellerJobId, "| Причина:", tostring(reason))
-
-	local ok = pcall(function()
-		TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, sellerJobId, lp)
-	end)
-	if not ok then
-		Teleporting = false
-		TeleportingToSeller = false
-		TargetSellerJobId = nil
-		K.SyncSniperHeartbeat(true)
-	end
-
-	task.delay(7, function()
-		if Alive and Teleporting then
-			Teleporting = false
-			TeleportingToSeller = false
-			TargetSellerJobId = nil
-			pcall(RefreshUI)
-		end
-	end)
-end
-
 if TeleportService and TeleportService.TeleportInitFailed then
 	Track(TeleportService.TeleportInitFailed:Connect(function(player, result)
 		local lp = LocalPlayer or Players.LocalPlayer
 		if lp and player == lp then
-			local wasSellerTp = TeleportingToSeller
 			Teleporting = false
-			TeleportingToSeller = false
-			TargetSellerJobId = nil
 			HopElapsed = 0
 			Hopper.failStreak = math.min((Hopper.failStreak or 0) + 1, 8)
 			if Hopper.lastJob then
@@ -1710,18 +1302,10 @@ if TeleportService and TeleportService.TeleportInitFailed then
 				Hopper.lastJob = nil
 			end
 			ArmNextServerLaunch(true)
-
-			if wasSellerTp then
-				K.SyncSniperHeartbeat(true)
-				SetStatus("Сервер Saller полон (" .. tostring(result) .. "), жду свободный слот...")
-				swarn("Не удалось зайти на сервер Saller (sniperFullAt обновлён):", tostring(result))
-				return
-			end
-
 			SetStatus("Телепорт отклонён (" .. tostring(result) .. "), быстрый ретрай...")
 			local backoff = math.min(2.5 + Hopper.failStreak * 1.5, 12)
 			task.delay(backoff, function()
-				if Alive and State.autoHop and not Teleporting and not TradeBusy then
+				if Alive and State.autoHop and not Teleporting then
 					task.spawn(DoServerHop)
 				end
 			end)
@@ -1825,7 +1409,7 @@ function MarketSync:NormalizeCategory(raw)
 	return NormalizeClass(raw) or "Misc"
 end
 
-function K.DetectListingCategory(rawClass, name, itemId, data, itemObj)
+local function DetectListingCategory(rawClass, name, itemId, data, itemObj)
 	local norm = NormalizeClass(rawClass)
 	local idStr = type(data) == "table" and (rawget(data, "id") or rawget(data, "Name") or "") or ""
 	local checkStr = (tostring(name or "") .. " " .. tostring(itemId or "") .. " " .. tostring(idStr)):lower()
@@ -2359,7 +1943,6 @@ function Presets:Load()
 			itemLimits = self:Clone(State.itemLimits),
 			autoHop = State.autoHop, hopInterval = State.hopInterval,
 			optimized = State.optimized, blockDuration = Quarantine.Duration,
-			sellerLinkEnabled = State.sellerLinkEnabled ~= false,
 			textColor = self:Clone(State.textColor)
 		}
 		createdDefault = true
@@ -2384,7 +1967,6 @@ function Presets:Snapshot()
 		hopInterval = State.hopInterval,
 		optimized = State.optimized,
 		blockDuration = Quarantine.Duration,
-		sellerLinkEnabled = State.sellerLinkEnabled ~= false,
 		textColor = self:Clone(State.textColor)
 	}
 end
@@ -2425,9 +2007,6 @@ function Presets:Apply(name, silentSave)
 	State.autoHop = preset.autoHop ~= false
 	State.hopInterval = math.clamp(tonumber(preset.hopInterval) or DEFAULT_HOP_SECONDS, 10, 3600)
 	State.optimized = preset.optimized == true
-	if type(preset.sellerLinkEnabled) == "boolean" then
-		State.sellerLinkEnabled = preset.sellerLinkEnabled
-	end
 	Quarantine.Duration = math.clamp(tonumber(preset.blockDuration) or 259200, 172800, 259200)
 	State.quarantineSeconds = Quarantine.Duration
 	if type(preset.textColor) == "table" and #preset.textColor >= 3 then
@@ -2493,7 +2072,6 @@ function Presets:ResetDefault()
 		itemLimits = {},
 		autoHop = DEFAULT_AUTO_HOP, hopInterval = DEFAULT_HOP_SECONDS,
 		optimized = false, blockDuration = 259200,
-		sellerLinkEnabled = true,
 		textColor = {244, 248, 255}
 	}
 	self:Save()
@@ -2515,7 +2093,7 @@ end)
 -- ============================================================================
 -- КРУПНЫЙ UI — ОДНО ОКНО, 5 ВКЛАДОК (ГЛАВНАЯ / ФИЛЬТРЫ / МАРКЕТ / ИСТОРИЯ / ПРЕСЕТЫ)
 -- ============================================================================
-function K.GetSafeGuiParent()
+local function GetSafeGuiParent()
 	if type(gethui) == "function" then
 		local okH, h = pcall(gethui)
 		if okH and h then return h end
@@ -2537,41 +2115,40 @@ local Theme = {
 	off = Color3.fromRGB(48, 54, 63),
 	red = Color3.fromRGB(224, 84, 94),
 	blue = Color3.fromRGB(86, 140, 214),
-	orange = Color3.fromRGB(230, 145, 56),
 	muted = Color3.fromRGB(130, 140, 154),
 }
 
-function K.New(class, props, parent)
+local function New(class, props, parent)
 	local o = Instance.new(class)
 	for k, v in pairs(props) do o[k] = v end
 	if parent then o.Parent = parent end
 	return o
 end
 
-function K.Round(o, r)
-	return K.New("UICorner", {CornerRadius = UDim.new(0, r or 8)}, o)
+local function Round(o, r)
+	return New("UICorner", {CornerRadius = UDim.new(0, r or 8)}, o)
 end
 
-function K.Stroke(o, color, thick, transp)
-	return K.New("UIStroke", {
+local function Stroke(o, color, thick, transp)
+	return New("UIStroke", {
 		Color = color or Theme.stroke, Thickness = thick or 1,
 		Transparency = transp or 0, ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	}, o)
 end
 
-function K.Pad(o, l, t, r, b)
-	return K.New("UIPadding", {
+local function Pad(o, l, t, r, b)
+	return New("UIPadding", {
 		PaddingLeft = UDim.new(0, l), PaddingTop = UDim.new(0, t),
 		PaddingRight = UDim.new(0, r or l), PaddingBottom = UDim.new(0, b or t)
 	}, o)
 end
 
-function K.Counter()
+local function Counter()
 	local n = 0
 	return function() n += 1 return n end
 end
 
-function K.Lbl(parent, text, size, props, locked)
+local function Lbl(parent, text, size, props, locked)
 	local l = StyleText(Instance.new("TextLabel"), locked)
 	l.BackgroundTransparency = 1
 	l.Text = text
@@ -2585,7 +2162,7 @@ function K.Lbl(parent, text, size, props, locked)
 	return l
 end
 
-function K.Box(parent, text, props)
+local function Box(parent, text, props)
 	local b = StyleText(Instance.new("TextBox"))
 	b.BackgroundColor3 = Theme.bg
 	b.BorderSizePixel = 0
@@ -2594,13 +2171,13 @@ function K.Box(parent, text, props)
 	b.ClearTextOnFocus = false
 	b.Size = UDim2.fromOffset(60, 24)
 	b.Parent = parent
-	K.Round(b, 6)
-	K.Stroke(b, Theme.stroke, 1)
+	Round(b, 6)
+	Stroke(b, Theme.stroke, 1)
 	if props then for k, v in pairs(props) do b[k] = v end end
 	return b
 end
 
-function K.Btn(parent, text, props, onClick)
+local function Btn(parent, text, props, onClick)
 	local b = StyleText(Instance.new("TextButton"))
 	b.AutoButtonColor = false
 	b.BackgroundColor3 = Theme.card2
@@ -2609,23 +2186,23 @@ function K.Btn(parent, text, props, onClick)
 	b.TextSize = 13
 	b.Size = UDim2.fromOffset(90, 28)
 	b.Parent = parent
-	K.Round(b, 7)
+	Round(b, 7)
 	if props then for k, v in pairs(props) do b[k] = v end end
 	if onClick then Track(b.MouseButton1Click:Connect(onClick)) end
 	return b
 end
 
-function K.MakeToggle(parent, getVal, setVal, registryList)
-	local host = K.New("TextButton", {
+local function MakeToggle(parent, getVal, setVal, registryList)
+	local host = New("TextButton", {
 		Text = "", AutoButtonColor = false, Size = UDim2.fromOffset(36, 20),
 		BackgroundColor3 = Theme.off, BorderSizePixel = 0
 	}, parent)
-	K.Round(host, 10)
-	local knob = K.New("Frame", {
+	Round(host, 10)
+	local knob = New("Frame", {
 		Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(2, 2),
 		BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0
 	}, host)
-	K.Round(knob, 8)
+	Round(knob, 8)
 	local function Paint()
 		local ok, on = pcall(getVal)
 		on = ok and on
@@ -2642,33 +2219,33 @@ function K.MakeToggle(parent, getVal, setVal, registryList)
 	return host, Paint
 end
 
-function K.Card(parent, title, order)
-	local card = K.New("Frame", {
+local function Card(parent, title, order)
+	local card = New("Frame", {
 		Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
 		BackgroundColor3 = Theme.card, BorderSizePixel = 0, LayoutOrder = order or 0
 	}, parent)
-	K.Round(card, 10)
-	K.Stroke(card, Theme.stroke, 1)
-	K.Pad(card, 12, 10, 12, 10)
-	K.New("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 6)}, card)
-	local nextOrder = K.Counter()
+	Round(card, 10)
+	Stroke(card, Theme.stroke, 1)
+	Pad(card, 12, 10, 12, 10)
+	New("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 6)}, card)
+	local nextOrder = Counter()
 	if title and title ~= "" then
-		local head = K.New("Frame", {
+		local head = New("Frame", {
 			Size = UDim2.new(1, 0, 0, 18), BackgroundTransparency = 1, LayoutOrder = nextOrder()
 		}, card)
-		local bar = K.New("Frame", {
+		local bar = New("Frame", {
 			Size = UDim2.fromOffset(3, 13), Position = UDim2.fromOffset(0, 2),
 			BackgroundColor3 = Theme.accent, BorderSizePixel = 0
 		}, head)
-		K.Round(bar, 2)
-		K.Lbl(head, title, 13, {Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -10, 1, 0)})
+		Round(bar, 2)
+		Lbl(head, title, 13, {Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -10, 1, 0)})
 	end
 	return card, nextOrder
 end
 
-function K.InfoRow(card, caption, order, lockValueColor)
-	local row = K.New("Frame", {Size = UDim2.new(1, 0, 0, 20), BackgroundTransparency = 1, LayoutOrder = order}, card)
-	K.Lbl(row, caption, 12, {Size = UDim2.new(0.52, 0, 1, 0)}, true)
+local function InfoRow(card, caption, order, lockValueColor)
+	local row = New("Frame", {Size = UDim2.new(1, 0, 0, 20), BackgroundTransparency = 1, LayoutOrder = order}, card)
+	Lbl(row, caption, 12, {Size = UDim2.new(0.52, 0, 1, 0)}, true)
 	local val = StyleText(Instance.new("TextLabel"), lockValueColor)
 	val.BackgroundTransparency = 1
 	val.Text = "-"
@@ -2682,82 +2259,83 @@ function K.InfoRow(card, caption, order, lockValueColor)
 	return val
 end
 
-function K.ToggleRow(card, caption, order, getVal, setVal)
-	local row = K.New("Frame", {Size = UDim2.new(1, 0, 0, 24), BackgroundTransparency = 1, LayoutOrder = order}, card)
-	K.Lbl(row, caption, 13, {Size = UDim2.new(1, -50, 1, 0)})
-	local tg = K.MakeToggle(row, getVal, setVal)
+local function ToggleRow(card, caption, order, getVal, setVal)
+	local row = New("Frame", {Size = UDim2.new(1, 0, 0, 24), BackgroundTransparency = 1, LayoutOrder = order}, card)
+	Lbl(row, caption, 13, {Size = UDim2.new(1, -50, 1, 0)})
+	local tg = MakeToggle(row, getVal, setVal)
 	tg.AnchorPoint = Vector2.new(1, 0.5)
 	tg.Position = UDim2.new(1, 0, 0.5, 0)
 	return tg
 end
 
-function K.ControlStrip(parent, width, height)
-	local strip = K.New("Frame", {
+local function ControlStrip(parent, width, height)
+	local strip = New("Frame", {
 		Size = UDim2.fromOffset(width, height or 24), AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, -6, 0.5, 0), BackgroundTransparency = 1
 	}, parent)
-	K.New("UIListLayout", {
+	New("UIListLayout", {
 		FillDirection = Enum.FillDirection.Horizontal, SortOrder = Enum.SortOrder.LayoutOrder,
 		Padding = UDim.new(0, 4), VerticalAlignment = Enum.VerticalAlignment.Center
 	}, strip)
 	return strip
 end
 
-function K.IconHome(p)
-	local ring = K.New("Frame", {Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(9, 4), BackgroundTransparency = 1}, p)
-	K.Round(ring, 8)
-	local st = K.Stroke(ring, Theme.muted, 2)
-	local dot = K.New("Frame", {Size = UDim2.fromOffset(4, 4), Position = UDim2.fromOffset(15, 10), BackgroundColor3 = Theme.muted, BorderSizePixel = 0}, p)
-	K.Round(dot, 2)
+local function IconHome(p)
+	local ring = New("Frame", {Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(9, 4), BackgroundTransparency = 1}, p)
+	Round(ring, 8)
+	local st = Stroke(ring, Theme.muted, 2)
+	local dot = New("Frame", {Size = UDim2.fromOffset(4, 4), Position = UDim2.fromOffset(15, 10), BackgroundColor3 = Theme.muted, BorderSizePixel = 0}, p)
+	Round(dot, 2)
 	return function(c) st.Color = c; dot.BackgroundColor3 = c end
 end
 
-function K.IconSliders(p)
+local function IconSliders(p)
 	local parts = {}
 	local ys, kx = {6, 13, 20}, {20, 10, 16}
 	for i = 1, 3 do
-		local line = K.New("Frame", {Size = UDim2.fromOffset(18, 2), Position = UDim2.fromOffset(6, ys[i]), BackgroundColor3 = Theme.muted, BorderSizePixel = 0}, p)
-		local knob = K.New("Frame", {Size = UDim2.fromOffset(5, 5), Position = UDim2.fromOffset(kx[i], ys[i] - 1.5), BackgroundColor3 = Theme.muted, BorderSizePixel = 0}, p)
-		K.Round(knob, 3)
+		local line = New("Frame", {Size = UDim2.fromOffset(18, 2), Position = UDim2.fromOffset(6, ys[i]), BackgroundColor3 = Theme.muted, BorderSizePixel = 0}, p)
+		local knob = New("Frame", {Size = UDim2.fromOffset(5, 5), Position = UDim2.fromOffset(kx[i], ys[i] - 1.5), BackgroundColor3 = Theme.muted, BorderSizePixel = 0}, p)
+		Round(knob, 3)
 		parts[#parts + 1] = line
 		parts[#parts + 1] = knob
 	end
 	return function(c) for _, o in ipairs(parts) do o.BackgroundColor3 = c end end
 end
 
-function K.IconEye(p)
-	local shape = K.New("Frame", {Size = UDim2.fromOffset(20, 11), Position = UDim2.fromOffset(5, 9), BackgroundTransparency = 1}, p)
-	K.Round(shape, 6)
-	local st = K.Stroke(shape, Theme.muted, 2)
-	local pupil = K.New("Frame", {Size = UDim2.fromOffset(6, 6), Position = UDim2.fromOffset(12, 11.5), BackgroundColor3 = Theme.muted, BorderSizePixel = 0}, p)
-	K.Round(pupil, 3)
+local function IconEye(p)
+	local shape = New("Frame", {Size = UDim2.fromOffset(20, 11), Position = UDim2.fromOffset(5, 9), BackgroundTransparency = 1}, p)
+	Round(shape, 6)
+	local st = Stroke(shape, Theme.muted, 2)
+	local pupil = New("Frame", {Size = UDim2.fromOffset(6, 6), Position = UDim2.fromOffset(12, 11.5), BackgroundColor3 = Theme.muted, BorderSizePixel = 0}, p)
+	Round(pupil, 3)
 	return function(c) st.Color = c; pupil.BackgroundColor3 = c end
 end
 
-function K.IconList(p)
+local function IconList(p)
 	local parts = {}
 	local ys = {7, 13, 19}
 	for i = 1, 3 do
-		local d = K.New("Frame", {Size = UDim2.fromOffset(3, 3), Position = UDim2.fromOffset(6, ys[i]), BackgroundColor3 = Theme.muted, BorderSizePixel = 0}, p)
-		local line = K.New("Frame", {Size = UDim2.fromOffset(16, 2), Position = UDim2.fromOffset(12, ys[i] + 0.5), BackgroundColor3 = Theme.muted, BorderSizePixel = 0}, p)
+		local d = New("Frame", {Size = UDim2.fromOffset(3, 3), Position = UDim2.fromOffset(6, ys[i]), BackgroundColor3 = Theme.muted, BorderSizePixel = 0}, p)
+		local line = New("Frame", {Size = UDim2.fromOffset(16, 2), Position = UDim2.fromOffset(12, ys[i] + 0.5), BackgroundColor3 = Theme.muted, BorderSizePixel = 0}, p)
 		parts[#parts + 1] = d
 		parts[#parts + 1] = line
 	end
 	return function(c) for _, o in ipairs(parts) do o.BackgroundColor3 = c end end
 end
 
-function K.IconLayers(p)
+local function IconLayers(p)
 	local parts = {}
 	local ys, ws, xs = {6, 13, 20}, {20, 16, 12}, {5, 7, 9}
 	for i = 1, 3 do
-		local bar = K.New("Frame", {Size = UDim2.fromOffset(ws[i], 3), Position = UDim2.fromOffset(xs[i], ys[i]), BackgroundColor3 = Theme.muted, BorderSizePixel = 0}, p)
-		K.Round(bar, 2)
+		local bar = New("Frame", {Size = UDim2.fromOffset(ws[i], 3), Position = UDim2.fromOffset(xs[i], ys[i]), BackgroundColor3 = Theme.muted, BorderSizePixel = 0}, p)
+		Round(bar, 2)
 		parts[#parts + 1] = bar
 	end
 	return function(c) for _, o in ipairs(parts) do o.BackgroundColor3 = c end end
 end
 
-function K.BuildPetVariants(baseName)
+-- Генерация базового имени и всех вариаций для петов (Golden, Rainbow, Shiny)
+local function BuildPetVariants(baseName)
 	local clean = tostring(baseName or ""):gsub("^%s+", ""):gsub("%s+$", "")
 	if clean == "" then return {} end
 
@@ -2781,8 +2359,8 @@ function K.BuildPetVariants(baseName)
 	return list
 end
 
-function K.BuildUI()
-	local parentGui = K.GetSafeGuiParent()
+local function BuildUI()
+	local parentGui = GetSafeGuiParent()
 	if not parentGui or not Alive then return end
 
 	for _, oldName in ipairs({"Ps99SniperHUD", "Ps99SniperLiteUI", "PS99MarketPresetUI"}) do
@@ -2809,17 +2387,17 @@ function K.BuildUI()
 	local WIN_W, WIN_H = 760, 560
 	local HEADER_H, FOOTER_H, SIDE_W = 60, 26, 60
 
-	local win = K.New("Frame", {
+	local win = New("Frame", {
 		Size = UDim2.fromOffset(WIN_W, WIN_H), Position = UDim2.fromOffset(40, 60),
 		BackgroundColor3 = Theme.bg, BorderSizePixel = 0, Active = true, ClipsDescendants = true
 	}, gui)
-	K.Round(win, 14)
-	K.Stroke(win, Color3.fromRGB(70, 92, 120), 1, 0.4)
+	Round(win, 14)
+	Stroke(win, Color3.fromRGB(70, 92, 120), 1, 0.4)
 
-	local top = K.New("Frame", {Size = UDim2.new(1, 0, 0, HEADER_H), BackgroundColor3 = Theme.bg, BorderSizePixel = 0, Active = true}, win)
+	local top = New("Frame", {Size = UDim2.new(1, 0, 0, HEADER_H), BackgroundColor3 = Theme.bg, BorderSizePixel = 0, Active = true}, win)
 
-	local logo = K.New("Frame", {Size = UDim2.fromOffset(36, 36), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.accent, BorderSizePixel = 0}, top)
-	K.Round(logo, 9)
+	local logo = New("Frame", {Size = UDim2.fromOffset(36, 36), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.accent, BorderSizePixel = 0}, top)
+	Round(logo, 9)
 	local logoTxt = StyleText(Instance.new("TextLabel"), true)
 	logoTxt.BackgroundTransparency = 1
 	logoTxt.Text = "S"
@@ -2829,14 +2407,14 @@ function K.BuildUI()
 	logoTxt.TextXAlignment = Enum.TextXAlignment.Center
 	logoTxt.Parent = logo
 
-	K.Lbl(top, "PS99 SNIPER", 15, {Position = UDim2.fromOffset(58, 8), Size = UDim2.fromOffset(260, 18)})
-	K.Lbl(top, "Booth Sniper  " .. SCRIPT_VERSION, 11, {Position = UDim2.fromOffset(58, 28), Size = UDim2.fromOffset(260, 14)}, true)
+	Lbl(top, "PS99 SNIPER", 15, {Position = UDim2.fromOffset(58, 8), Size = UDim2.fromOffset(260, 18)})
+	Lbl(top, "Booth Sniper  " .. SCRIPT_VERSION, 11, {Position = UDim2.fromOffset(58, 28), Size = UDim2.fromOffset(260, 14)}, true)
 
-	local badgeDot = K.New("Frame", {
+	local badgeDot = New("Frame", {
 		Size = UDim2.fromOffset(7, 7), AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, -104, 0.5, 0), BackgroundColor3 = Theme.accent, BorderSizePixel = 0
 	}, top)
-	K.Round(badgeDot, 4)
+	Round(badgeDot, 4)
 	local badgeTxt = StyleText(Instance.new("TextLabel"), true)
 	badgeTxt.BackgroundTransparency = 1
 	badgeTxt.Text = "ACTIVE"
@@ -2850,33 +2428,33 @@ function K.BuildUI()
 
 	local minimized = false
 	local body
-	K.Btn(top, "-", {
+	Btn(top, "-", {
 		Size = UDim2.fromOffset(26, 24), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -140, 0.5, 0), TextSize = 16
 	}, function()
 		minimized = not minimized
 		body.Visible = not minimized
 		win.Size = minimized and UDim2.fromOffset(WIN_W, HEADER_H) or UDim2.fromOffset(WIN_W, WIN_H)
 	end)
-	K.Btn(top, "X", {
+	Btn(top, "X", {
 		Size = UDim2.fromOffset(26, 24), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -108, 0.5, 0),
 		TextSize = 16, BackgroundColor3 = Color3.fromRGB(120, 40, 46)
 	}, function() StopScript() end)
 
 	AttachDrag(top, win)
 
-	body = K.New("Frame", {Position = UDim2.fromOffset(0, HEADER_H), Size = UDim2.new(1, 0, 1, -(HEADER_H + FOOTER_H)), BackgroundTransparency = 1}, win)
+	body = New("Frame", {Position = UDim2.fromOffset(0, HEADER_H), Size = UDim2.new(1, 0, 1, -(HEADER_H + FOOTER_H)), BackgroundTransparency = 1}, win)
 
-	local side = K.New("Frame", {Size = UDim2.new(0, SIDE_W, 1, 0), BackgroundTransparency = 1}, body)
-	local _sideLine = K.New("Frame", {Size = UDim2.new(0, 1, 1, -10), Position = UDim2.fromOffset(SIDE_W, 5), BackgroundColor3 = Theme.stroke, BorderSizePixel = 0}, body)
+	local side = New("Frame", {Size = UDim2.new(0, SIDE_W, 1, 0), BackgroundTransparency = 1}, body)
+	local _sideLine = New("Frame", {Size = UDim2.new(0, 1, 1, -10), Position = UDim2.fromOffset(SIDE_W, 5), BackgroundColor3 = Theme.stroke, BorderSizePixel = 0}, body)
 
-	local pagesHolder = K.New("Frame", {
+	local pagesHolder = New("Frame", {
 		Position = UDim2.fromOffset(SIDE_W + 1, 0), Size = UDim2.new(1, -(SIDE_W + 1), 1, 0),
 		BackgroundTransparency = 1, ClipsDescendants = true
 	}, body)
 
 	local Pages, TabButtons = {}, {}
 	local function MakePage(name)
-		local page = K.New("Frame", {
+		local page = New("Frame", {
 			Position = UDim2.fromOffset(10, 8), Size = UDim2.new(1, -20, 1, -16),
 			BackgroundTransparency = 1, Visible = false
 		}, pagesHolder)
@@ -2895,22 +2473,22 @@ function K.BuildUI()
 	end
 
 	local function MakeTabIcon(iconFn, y, name)
-		local btn = K.New("TextButton", {
+		local btn = New("TextButton", {
 			Text = "", AutoButtonColor = false, Size = UDim2.fromOffset(40, 40),
 			Position = UDim2.fromOffset(10, y), BackgroundTransparency = 1, BorderSizePixel = 0
 		}, side)
-		K.Round(btn, 11)
+		Round(btn, 11)
 		local paint = iconFn(btn)
 		TabButtons[name] = {btn = btn, paint = paint}
 		Track(btn.MouseButton1Click:Connect(function() SelectTab(name) end))
 		return btn
 	end
 
-	MakeTabIcon(K.IconHome, 10, "Home")
-	MakeTabIcon(K.IconSliders, 58, "Filters")
-	MakeTabIcon(K.IconEye, 106, "Market")
-	MakeTabIcon(K.IconList, 154, "History")
-	MakeTabIcon(K.IconLayers, 212, "Presets")
+	MakeTabIcon(IconHome, 10, "Home")
+	MakeTabIcon(IconSliders, 58, "Filters")
+	MakeTabIcon(IconEye, 106, "Market")
+	MakeTabIcon(IconList, 154, "History")
+	MakeTabIcon(IconLayers, 212, "Presets")
 
 	local homePage = MakePage("Home")
 	local filtersPage = MakePage("Filters")
@@ -2918,14 +2496,14 @@ function K.BuildUI()
 	local historyPage = MakePage("History")
 	local presetsPage = MakePage("Presets")
 
-	local footer = K.New("Frame", {
+	local footer = New("Frame", {
 		Position = UDim2.new(0, 0, 1, -FOOTER_H), Size = UDim2.new(1, 0, 0, FOOTER_H - 1), BackgroundTransparency = 1
 	}, win)
-	local _footLine = K.New("Frame", {Size = UDim2.new(1, -28, 0, 1), Position = UDim2.fromOffset(14, 0), BackgroundColor3 = Theme.stroke, BorderSizePixel = 0}, footer)
-	local footDot = K.New("Frame", {Size = UDim2.fromOffset(6, 6), Position = UDim2.fromOffset(16, 11), BackgroundColor3 = Theme.accent, BorderSizePixel = 0}, footer)
-	K.Round(footDot, 3)
-	K.Lbl(footer, tostring(LocalPlayer and LocalPlayer.Name or "Player"), 11, {Position = UDim2.fromOffset(28, 4), Size = UDim2.new(0.6, 0, 1, 0)}, true)
-	K.Lbl(footer, "Insert — скрыть", 11, {
+	local _footLine = New("Frame", {Size = UDim2.new(1, -28, 0, 1), Position = UDim2.fromOffset(14, 0), BackgroundColor3 = Theme.stroke, BorderSizePixel = 0}, footer)
+	local footDot = New("Frame", {Size = UDim2.fromOffset(6, 6), Position = UDim2.fromOffset(16, 11), BackgroundColor3 = Theme.accent, BorderSizePixel = 0}, footer)
+	Round(footDot, 3)
+	Lbl(footer, tostring(LocalPlayer and LocalPlayer.Name or "Player"), 11, {Position = UDim2.fromOffset(28, 4), Size = UDim2.new(0.6, 0, 1, 0)}, true)
+	Lbl(footer, "Insert — скрыть", 11, {
 		AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -16, 0, 4), Size = UDim2.fromOffset(140, FOOTER_H - 4),
 		TextXAlignment = Enum.TextXAlignment.Right
 	}, true)
@@ -2937,43 +2515,25 @@ function K.BuildUI()
 	end))
 
 	-- ГЛАВНАЯ
-	local colL = K.New("Frame", {Size = UDim2.new(0.5, -5, 1, 0), BackgroundTransparency = 1}, homePage)
-	K.New("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 8)}, colL)
-	local colR = K.New("Frame", {Position = UDim2.new(0.5, 5, 0, 0), Size = UDim2.new(0.5, -5, 1, 0), BackgroundTransparency = 1}, homePage)
-	K.New("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 8)}, colR)
+	local colL = New("Frame", {Size = UDim2.new(0.5, -5, 1, 0), BackgroundTransparency = 1}, homePage)
+	New("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 8)}, colL)
+	local colR = New("Frame", {Position = UDim2.new(0.5, 5, 0, 0), Size = UDim2.new(0.5, -5, 1, 0), BackgroundTransparency = 1}, homePage)
+	New("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 8)}, colR)
 
-	local ctl, ctlOrd = K.Card(colL, "УПРАВЛЕНИЕ", 1)
-	K.ToggleRow(ctl, "Автохоп", ctlOrd(), function() return State.autoHop end, function(v)
+	local ctl, ctlOrd = Card(colL, "УПРАВЛЕНИЕ", 1)
+	ToggleRow(ctl, "Автохоп", ctlOrd(), function() return State.autoHop end, function(v)
 		State.autoHop = v
 		HopElapsed = 0
 		SaveNow()
 		if PresetsReady then pcall(function() Presets:SaveActive() end) end
 	end)
 
-	-- Кнопка/тумблер отключения связки с Saller
-	K.ToggleRow(ctl, "Связка с Saller (мост)", ctlOrd(), function() return State.sellerLinkEnabled ~= false end, function(v)
-		State.sellerLinkEnabled = v
-		TeleportingToSeller = false
-		TargetSellerJobId = nil
-		LastTradeRequestSentAt = 0
-		LastTradeRequestAttemptAt = 0
-		SaveNow()
-		if v then
-			K.SyncSniperHeartbeat(false)
-			SetStatus("Связка с Saller включена")
-		else
-			SetStatus("Связка с Saller отключена (автономный режим)")
-		end
-		if PresetsReady then pcall(function() Presets:SaveActive() end) end
-		pcall(RefreshUI)
-	end)
-
-	local hopRow = K.New("Frame", {Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, LayoutOrder = ctlOrd()}, ctl)
-	K.Lbl(hopRow, "Интервал хопа, сек", 12, {Size = UDim2.new(1, -140, 1, 0)}, true)
-	local intervalBox = K.Box(hopRow, tostring(State.hopInterval or DEFAULT_HOP_SECONDS), {
+	local hopRow = New("Frame", {Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, LayoutOrder = ctlOrd()}, ctl)
+	Lbl(hopRow, "Интервал хопа, сек", 12, {Size = UDim2.new(1, -140, 1, 0)}, true)
+	local intervalBox = Box(hopRow, tostring(State.hopInterval or DEFAULT_HOP_SECONDS), {
 		Size = UDim2.fromOffset(56, 24), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -62, 0.5, 0)
 	})
-	K.Btn(hopRow, "Хоп", {
+	Btn(hopRow, "Хоп", {
 		Size = UDim2.fromOffset(54, 24), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0),
 		BackgroundColor3 = Theme.blue
 	}, function() task.spawn(DoServerHop) end)
@@ -2988,14 +2548,14 @@ function K.BuildUI()
 		intervalBox.Text = tostring(State.hopInterval or DEFAULT_HOP_SECONDS)
 	end))
 
-	K.ToggleRow(ctl, "Оптимизация (без 3D)", ctlOrd(), function() return State.optimized end, function(v)
+	ToggleRow(ctl, "Оптимизация (без 3D)", ctlOrd(), function() return State.optimized end, function(v)
 		ApplyOptimization(v)
 		if PresetsReady then pcall(function() Presets:SaveActive() end) end
 	end)
 
 	local resetArmedAt = -100
 	local resetBtn
-	resetBtn = K.Btn(ctl, "Сбросить статистику", {
+	resetBtn = Btn(ctl, "Сбросить статистику", {
 		Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = Color3.fromRGB(120, 40, 46), LayoutOrder = ctlOrd()
 	}, function()
 		if os.clock() - resetArmedAt < 3 then
@@ -3007,7 +2567,6 @@ function K.BuildUI()
 			end
 			ClearHistoryRows()
 			SaveNow()
-			K.SyncSniperHeartbeat(false)
 			pcall(RebuildFilterList)
 		else
 			resetArmedAt = os.clock()
@@ -3015,7 +2574,7 @@ function K.BuildUI()
 		pcall(RefreshUI)
 	end)
 
-	local statusCard, statusOrd = K.Card(colL, "СТАТУС", 2)
+	local statusCard, statusOrd = Card(colL, "СТАТУС", 2)
 	local statusLbl = StyleText(Instance.new("TextLabel"))
 	statusLbl.BackgroundTransparency = 1
 	statusLbl.TextSize = 13
@@ -3024,20 +2583,19 @@ function K.BuildUI()
 	statusLbl.Size = UDim2.new(1, 0, 0, 34)
 	statusLbl.LayoutOrder = statusOrd()
 	statusLbl.Parent = statusCard
-	local balanceVal = K.InfoRow(statusCard, "Баланс", statusOrd())
-	local sellerLinkVal = K.InfoRow(statusCard, "Saller / Батч", statusOrd())
-	local hopVal = K.InfoRow(statusCard, "До хопа", statusOrd())
-	local serversVal = K.InfoRow(statusCard, "Время сессии", statusOrd())
+	local balanceVal = InfoRow(statusCard, "Баланс", statusOrd())
+	local hopVal = InfoRow(statusCard, "До хопа", statusOrd())
+	local serversVal = InfoRow(statusCard, "Время сессии", statusOrd())
 
-	local profitCard, profitOrd = K.Card(colR, "ПРОФИТ-ФИЛЬТР", 1)
-	K.Lbl(profitCard, "Мин. профит с лота (глобально, в гемах)", 11, {LayoutOrder = profitOrd()}, true)
-	local minProfitRow = K.New("Frame", {Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, LayoutOrder = profitOrd()}, profitCard)
-	local minProfitBox = K.Box(minProfitRow, tostring(State.filters.minProfitGlobal or ""), {
+	local profitCard, profitOrd = Card(colR, "ПРОФИТ-ФИЛЬТР", 1)
+	Lbl(profitCard, "Мин. профит с лота (глобально, в гемах)", 11, {LayoutOrder = profitOrd()}, true)
+	local minProfitRow = New("Frame", {Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, LayoutOrder = profitOrd()}, profitCard)
+	local minProfitBox = Box(minProfitRow, tostring(State.filters.minProfitGlobal or ""), {
 		Size = UDim2.new(1, -96, 1, 0), PlaceholderText = "выкл (пусто) / 500k / 2m",
 		PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Left
 	})
-	K.Pad(minProfitBox, 8, 0)
-	local applyMinProfitBtn = K.Btn(minProfitRow, "OK", {
+	Pad(minProfitBox, 8, 0)
+	local applyMinProfitBtn = Btn(minProfitRow, "OK", {
 		Size = UDim2.fromOffset(88, 26), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0),
 		BackgroundColor3 = Theme.accent
 	})
@@ -3054,13 +2612,13 @@ function K.BuildUI()
 	Track(applyMinProfitBtn.MouseButton1Click:Connect(CommitGlobalMinProfit))
 	Track(minProfitBox.FocusLost:Connect(CommitGlobalMinProfit))
 
-	local presetQuickLbl = K.Lbl(profitCard, "Активный пресет: " .. tostring(Presets.Data.active or "Default"), 12, {LayoutOrder = profitOrd()})
+	local presetQuickLbl = Lbl(profitCard, "Активный пресет: " .. tostring(Presets.Data.active or "Default"), 12, {LayoutOrder = profitOrd()})
 	MarketUI.PresetQuickLbl = presetQuickLbl
-	local quickRow = K.New("Frame", {Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, LayoutOrder = profitOrd()}, profitCard)
-	K.Btn(quickRow, "Сохранить", {Size = UDim2.new(0.5, -3, 1, 0)}, function()
+	local quickRow = New("Frame", {Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, LayoutOrder = profitOrd()}, profitCard)
+	Btn(quickRow, "Сохранить", {Size = UDim2.new(0.5, -3, 1, 0)}, function()
 		if PresetsReady then Presets:SaveActive() end
 	end)
-	K.Btn(quickRow, "Сброс Default", {
+	Btn(quickRow, "Сброс Default", {
 		Size = UDim2.new(0.5, -3, 1, 0), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0),
 		BackgroundColor3 = Color3.fromRGB(120, 40, 46)
 	}, function()
@@ -3070,52 +2628,52 @@ function K.BuildUI()
 		end
 	end)
 
-	local sumCard, sumOrd = K.Card(colR, "СВОДКА ЗА СЕССИЮ", 2)
-	local boughtVal = K.InfoRow(sumCard, "Куплено", sumOrd())
-	local spentVal = K.InfoRow(sumCard, "Потрачено", sumOrd())
-	local rapVal = K.InfoRow(sumCard, "RAP покупок", sumOrd())
-	local profitVal = K.InfoRow(sumCard, "Профит", sumOrd(), true)
+	local sumCard, sumOrd = Card(colR, "СВОДКА ЗА СЕССИЮ", 2)
+	local boughtVal = InfoRow(sumCard, "Куплено", sumOrd())
+	local spentVal = InfoRow(sumCard, "Потрачено", sumOrd())
+	local rapVal = InfoRow(sumCard, "RAP покупок", sumOrd())
+	local profitVal = InfoRow(sumCard, "Профит", sumOrd(), true)
 
 	-- ФИЛЬТРЫ
-	local searchRow = K.New("Frame", {Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1}, filtersPage)
-	local searchBox = K.Box(searchRow, "", {
+	local searchRow = New("Frame", {Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1}, filtersPage)
+	local searchBox = Box(searchRow, "", {
 		Size = UDim2.new(1, 0, 1, 0), PlaceholderText = "Поиск по правилам и предметам...",
 		PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Left
 	})
-	K.Pad(searchBox, 10, 0)
+	Pad(searchBox, 10, 0)
 
-	local colHeader = K.New("Frame", {Size = UDim2.new(1, -4, 0, 16), Position = UDim2.fromOffset(0, 34), BackgroundTransparency = 1}, filtersPage)
-	K.Lbl(colHeader, "ПРАВИЛО", 9, {Position = UDim2.fromOffset(44, 0), Size = UDim2.new(1, -250, 1, 0)}, true)
-	local capStrip = K.ControlStrip(colHeader, 194, 16)
-	K.Lbl(capStrip, "МАКС", 9, {Size = UDim2.fromOffset(56, 16), TextXAlignment = Enum.TextXAlignment.Center, LayoutOrder = 1}, true)
-	K.Lbl(capStrip, "%RAP", 9, {Size = UDim2.fromOffset(48, 16), TextXAlignment = Enum.TextXAlignment.Center, LayoutOrder = 2}, true)
-	K.Lbl(capStrip, "ПРОФИТ≥", 9, {Size = UDim2.fromOffset(58, 16), TextXAlignment = Enum.TextXAlignment.Center, LayoutOrder = 3}, true)
-	K.Lbl(capStrip, "", 9, {Size = UDim2.fromOffset(20, 16), LayoutOrder = 4}, true)
+	local colHeader = New("Frame", {Size = UDim2.new(1, -4, 0, 16), Position = UDim2.fromOffset(0, 34), BackgroundTransparency = 1}, filtersPage)
+	Lbl(colHeader, "ПРАВИЛО", 9, {Position = UDim2.fromOffset(44, 0), Size = UDim2.new(1, -250, 1, 0)}, true)
+	local capStrip = ControlStrip(colHeader, 194, 16)
+	Lbl(capStrip, "МАКС", 9, {Size = UDim2.fromOffset(56, 16), TextXAlignment = Enum.TextXAlignment.Center, LayoutOrder = 1}, true)
+	Lbl(capStrip, "%RAP", 9, {Size = UDim2.fromOffset(48, 16), TextXAlignment = Enum.TextXAlignment.Center, LayoutOrder = 2}, true)
+	Lbl(capStrip, "ПРОФИТ≥", 9, {Size = UDim2.fromOffset(58, 16), TextXAlignment = Enum.TextXAlignment.Center, LayoutOrder = 3}, true)
+	Lbl(capStrip, "", 9, {Size = UDim2.fromOffset(20, 16), LayoutOrder = 4}, true)
 
-	local fScroll = K.New("ScrollingFrame", {
+	local fScroll = New("ScrollingFrame", {
 		Position = UDim2.fromOffset(0, 54), Size = UDim2.new(1, 0, 1, -86), BackgroundTransparency = 1,
 		BorderSizePixel = 0, ScrollBarThickness = 5, ScrollBarImageColor3 = Theme.accent,
 		CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y
 	}, filtersPage)
-	K.New("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 6)}, fScroll)
+	New("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 6)}, fScroll)
 	MarketUI.FilterScroll = fScroll
 
-	local buyBar = K.New("Frame", {
+	local buyBar = New("Frame", {
 		Size = UDim2.new(1, -4, 0, 26),
 		Position = UDim2.new(0, 0, 1, -26),
 		BackgroundColor3 = Theme.card2,
 		BorderSizePixel = 0
 	}, filtersPage)
-	K.Round(buyBar, 7)
+	Round(buyBar, 7)
 
-	local buyStatusLbl = K.Lbl(buyBar, "", 12, {
+	local buyStatusLbl = Lbl(buyBar, "", 12, {
 		Position = UDim2.fromOffset(10, 0),
 		Size = UDim2.new(1, -84, 1, 0),
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextTruncate = Enum.TextTruncate.AtEnd
 	}, true)
 
-	local buyToggleBtn = K.Btn(buyBar, "", {
+	local buyToggleBtn = Btn(buyBar, "", {
 		Size = UDim2.fromOffset(66, 20),
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, -4, 0.5, 0),
@@ -3201,35 +2759,35 @@ function K.BuildUI()
 		MarketUI.FilterRulePainters = {}
 		MarketUI.FilterIndex = {}
 
-		local nextOrd = K.Counter()
+		local nextOrd = Counter()
 
 		for _, cat in ipairs(CategoryList()) do
 			local catRules = Config[cat] or {}
-			local catBlock = K.New("Frame", {
+			local catBlock = New("Frame", {
 				Size = UDim2.new(1, -4, 0, 32), BackgroundColor3 = Theme.card2, BorderSizePixel = 0, LayoutOrder = nextOrd()
 			}, scroll)
-			K.Round(catBlock, 8)
-			K.Lbl(catBlock, cat .. "  ·  " .. #catRules .. " правил", 13, {
+			Round(catBlock, 8)
+			Lbl(catBlock, cat .. "  ·  " .. #catRules .. " правил", 13, {
 				Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -326, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd
 			})
 
-			local bulkPctBox = K.Box(catBlock, "", {
+			local bulkPctBox = Box(catBlock, "", {
 				Size = UDim2.fromOffset(44, 22), AnchorPoint = Vector2.new(1, 0.5),
 				Position = UDim2.new(1, -246, 0.5, 0), TextSize = 11,
 				PlaceholderText = "%RAP", PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Center
 			})
-			local bulkMaxBox = K.Box(catBlock, "", {
+			local bulkMaxBox = Box(catBlock, "", {
 				Size = UDim2.fromOffset(52, 22), AnchorPoint = Vector2.new(1, 0.5),
 				Position = UDim2.new(1, -190, 0.5, 0), TextSize = 11,
 				PlaceholderText = "МАКС", PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Center
 			})
 
-			local foldBtn = K.Btn(catBlock, "v", {
+			local foldBtn = Btn(catBlock, "v", {
 				Size = UDim2.fromOffset(22, 22), AnchorPoint = Vector2.new(1, 0.5),
 				Position = UDim2.new(1, -162, 0.5, 0), TextSize = 12, BackgroundColor3 = Theme.card
 			}, nil)
 
-			local onlyBtn = K.Btn(catBlock, RT.onlyCustomCat[cat] and "Только свои" or "Все в кат.", {
+			local onlyBtn = Btn(catBlock, RT.onlyCustomCat[cat] and "Только свои" or "Все в кат.", {
 				Size = UDim2.fromOffset(92, 22), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -66, 0.5, 0),
 				TextSize = 10, BackgroundColor3 = RT.onlyCustomCat[cat] and Theme.blue or Theme.card
 			}, nil)
@@ -3240,7 +2798,7 @@ function K.BuildUI()
 				CommitFilters(false)
 			end)
 
-			local catToggle = K.MakeToggle(catBlock,
+			local catToggle = MakeToggle(catBlock,
 				function() return not RT.disabledCat[cat] end,
 				function(v)
 					RT.disabledCat[cat] = (not v) or nil
@@ -3328,10 +2886,10 @@ function K.BuildUI()
 				local rKey = cat .. "#" .. tostring(rule[1])
 				MarketUI.RenderedRules[rKey] = true
 
-				local rRow = K.New("Frame", {Size = UDim2.new(1, -4, 0, 30), BackgroundColor3 = Theme.card, BorderSizePixel = 0, LayoutOrder = nextOrd()}, scroll)
-				K.Round(rRow, 7)
+				local rRow = New("Frame", {Size = UDim2.new(1, -4, 0, 30), BackgroundColor3 = Theme.card, BorderSizePixel = 0, LayoutOrder = nextOrd()}, scroll)
+				Round(rRow, 7)
 
-				local rToggle = K.MakeToggle(rRow,
+				local rToggle = MakeToggle(rRow,
 					function() return not RT.disabledRule[rule] end,
 					function(v)
 						RT.disabledRule[rule] = (not v) or nil
@@ -3341,10 +2899,10 @@ function K.BuildUI()
 
 				local rPrefix = rule.ManualCustom and "[СВОЁ] " or ""
 				local rName = rPrefix .. tostring(rule[1]) .. (#rule > 1 and (" +" .. (#rule - 1)) or "")
-				K.Lbl(rRow, rName, 13, {Position = UDim2.fromOffset(46, 0), Size = UDim2.new(1, -256, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd})
+				Lbl(rRow, rName, 13, {Position = UDim2.fromOffset(46, 0), Size = UDim2.new(1, -256, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd})
 
-				local strip = K.ControlStrip(rRow, 194, 24)
-				local mpBox = K.Box(strip, tostring(rule.MaxPrice or ""), {Size = UDim2.fromOffset(56, 24), LayoutOrder = 1, TextXAlignment = Enum.TextXAlignment.Center})
+				local strip = ControlStrip(rRow, 194, 24)
+				local mpBox = Box(strip, tostring(rule.MaxPrice or ""), {Size = UDim2.fromOffset(56, 24), LayoutOrder = 1, TextXAlignment = Enum.TextXAlignment.Center})
 				Track(mpBox.FocusLost:Connect(function()
 					local rawMp = tostring(mpBox.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
 					if rawMp == "" then
@@ -3363,7 +2921,7 @@ function K.BuildUI()
 					end
 				end))
 
-				local pctBox = K.Box(strip, tostring(rule.PercentOffRap or ""), {Size = UDim2.fromOffset(48, 24), LayoutOrder = 2, TextXAlignment = Enum.TextXAlignment.Center})
+				local pctBox = Box(strip, tostring(rule.PercentOffRap or ""), {Size = UDim2.fromOffset(48, 24), LayoutOrder = 2, TextXAlignment = Enum.TextXAlignment.Center})
 				Track(pctBox.FocusLost:Connect(function()
 					local n, ok = ParsePct(pctBox.Text)
 					if ok then
@@ -3375,7 +2933,7 @@ function K.BuildUI()
 					end
 				end))
 
-				local mprofBox = K.Box(strip, tostring(rule.MinProfit or ""), {
+				local mprofBox = Box(strip, tostring(rule.MinProfit or ""), {
 					Size = UDim2.fromOffset(58, 24), LayoutOrder = 3, TextXAlignment = Enum.TextXAlignment.Center,
 					PlaceholderText = "выкл", PlaceholderColor3 = Theme.muted
 				})
@@ -3392,11 +2950,11 @@ function K.BuildUI()
 
 				MarketUI.RuleRows[rule] = {maxBox = mpBox, pctBox = pctBox, minProfitBox = mprofBox}
 
-				local itemsHolder = K.New("Frame", {
+				local itemsHolder = New("Frame", {
 					Size = UDim2.new(1, -16, 0, #rule * 28), Position = UDim2.fromOffset(16, 0),
 					BackgroundTransparency = 1, Visible = false, LayoutOrder = nextOrd()
 				}, scroll)
-				K.New("UIListLayout", {Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder}, itemsHolder)
+				New("UIListLayout", {Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder}, itemsHolder)
 
 				local isOpen = false
 				local expBtn
@@ -3415,17 +2973,17 @@ function K.BuildUI()
 				local itemNames = {}
 				for _, itemName in ipairs(rule) do
 					itemNames[#itemNames + 1] = tostring(itemName)
-					local iRow = K.New("Frame", {Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = Theme.card2, BorderSizePixel = 0}, itemsHolder)
-					K.Round(iRow, 6)
+					local iRow = New("Frame", {Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = Theme.card2, BorderSizePixel = 0}, itemsHolder)
+					Round(iRow, 6)
 					local _, curBought = GetItemLimit(itemName)
-					local iLbl = K.Lbl(iRow, tostring(itemName) .. "  [куп. " .. curBought .. "]", 12, {Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -224, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd})
+					local iLbl = Lbl(iRow, tostring(itemName) .. "  [куп. " .. curBought .. "]", 12, {Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -224, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd})
 
-					local iStrip = K.ControlStrip(iRow, 206, 20)
-					local limBox = K.Box(iStrip, (function() local m = GetItemLimit(itemName); return m and tostring(m) or "0" end)(), {
+					local iStrip = ControlStrip(iRow, 206, 20)
+					local limBox = Box(iStrip, (function() local m = GetItemLimit(itemName); return m and tostring(m) or "0" end)(), {
 						Size = UDim2.fromOffset(40, 20), TextSize = 11, TextXAlignment = Enum.TextXAlignment.Center,
 						PlaceholderText = "0=∞", LayoutOrder = 1
 					})
-					local okLimBtn = K.Btn(iStrip, "✓", {Size = UDim2.fromOffset(24, 20), TextSize = 11, LayoutOrder = 2, BackgroundColor3 = Theme.accent}, nil)
+					local okLimBtn = Btn(iStrip, "✓", {Size = UDim2.fromOffset(24, 20), TextSize = 11, LayoutOrder = 2, BackgroundColor3 = Theme.accent}, nil)
 					BindSafeClick(okLimBtn, function()
 						local n = tonumber((limBox.Text:gsub("%D", ""))) or 0
 						SetItemLimit(itemName, n)
@@ -3433,7 +2991,7 @@ function K.BuildUI()
 						ClearTable(Attempted)
 						Dirty, DirtyAt = true, os.clock()
 					end)
-					local rstLimBtn = K.Btn(iStrip, "⟲", {Size = UDim2.fromOffset(24, 20), TextSize = 11, LayoutOrder = 3, BackgroundColor3 = Theme.blue}, nil)
+					local rstLimBtn = Btn(iStrip, "⟲", {Size = UDim2.fromOffset(24, 20), TextSize = 11, LayoutOrder = 3, BackgroundColor3 = Theme.blue}, nil)
 					BindSafeClick(rstLimBtn, function()
 						ResetItemLimit(itemName)
 						local _, b2 = GetItemLimit(itemName)
@@ -3441,11 +2999,11 @@ function K.BuildUI()
 						ClearTable(Attempted)
 						Dirty, DirtyAt = true, os.clock()
 					end)
-					local remBtn = K.Btn(iStrip, "Убрать", {Size = UDim2.fromOffset(56, 20), TextSize = 11, BackgroundColor3 = Color3.fromRGB(110, 38, 44), LayoutOrder = 4}, nil)
+					local remBtn = Btn(iStrip, "Убрать", {Size = UDim2.fromOffset(56, 20), TextSize = 11, BackgroundColor3 = Color3.fromRGB(110, 38, 44), LayoutOrder = 4}, nil)
 					BindSafeClick(remBtn, function()
 						RemoveTargetItem(itemName, cat, CollapseRuleItems)
 					end)
-					K.MakeToggle(iStrip,
+					MakeToggle(iStrip,
 						function()
 							local d = RT.disabledItem[rule]
 							return not (d and d[itemName])
@@ -3464,7 +3022,7 @@ function K.BuildUI()
 						end, MarketUI.FilterRulePainters).LayoutOrder = 5
 				end
 
-				expBtn = K.Btn(rRow, ">", {
+				expBtn = Btn(rRow, ">", {
 					Size = UDim2.fromOffset(18, 20), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -4, 0.5, 0), TextSize = 13
 				}, nil)
 				BindSafeClick(expBtn, function()
@@ -3486,18 +3044,18 @@ function K.BuildUI()
 	RebuildFilterList = function() PopulateFilters(MarketUI.FilterScroll) end
 
 	-- МАРКЕТ
-	local marketTop = K.New("Frame", {Size = UDim2.new(1, 0, 0.56, -4), BackgroundTransparency = 1}, marketPage)
-	local marketBottom = K.New("Frame", {Size = UDim2.new(1, 0, 0.44, -4), Position = UDim2.new(0, 0, 0.56, 4), BackgroundTransparency = 1}, marketPage)
+	local marketTop = New("Frame", {Size = UDim2.new(1, 0, 0.56, -4), BackgroundTransparency = 1}, marketPage)
+	local marketBottom = New("Frame", {Size = UDim2.new(1, 0, 0.44, -4), Position = UDim2.new(0, 0, 0.56, 4), BackgroundTransparency = 1}, marketPage)
 
-	local mSearchBox = K.Box(marketTop, "", {
+	local mSearchBox = Box(marketTop, "", {
 		Size = UDim2.new(0.54, -4, 0, 30), PlaceholderText = "Поиск предмета (зелья, Chest Breaker, буты, борды, петы, карты)...",
 		PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Left
 	})
-	K.Pad(mSearchBox, 10, 0)
+	Pad(mSearchBox, 10, 0)
 
 	local catChoices = {"Auto", "Pet", "Enchant", "Egg", "Lootbox", "Cards", "Ultimate", "Booth", "Hoverboard", "Misc", "Potion"}
 	local catIdx = 1
-	local catCycleBtn = K.Btn(marketTop, "Кат: Auto", {
+	local catCycleBtn = Btn(marketTop, "Кат: Auto", {
 		Size = UDim2.new(0.16, -4, 0, 30), Position = UDim2.new(0.54, 4, 0, 0), TextSize = 11
 	}, nil)
 	Track(catCycleBtn.MouseButton1Click:Connect(function()
@@ -3506,13 +3064,13 @@ function K.BuildUI()
 		catCycleBtn.Text = "Кат: " .. MarketUI.SelectedCat
 	end))
 
-	local customPriceBox = K.Box(marketTop, "", {
+	local customPriceBox = Box(marketTop, "", {
 		Size = UDim2.new(0.11, -4, 0, 30), Position = UDim2.new(0.70, 4, 0, 0),
 		PlaceholderText = "Макс", PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Center
 	})
 	Track(customPriceBox:GetPropertyChangedSignal("Text"):Connect(function() MarketUI.CustomMaxPrice = customPriceBox.Text end))
 
-	local customPctBox = K.Box(marketTop, MarketUI.CustomPercent or "0%", {
+	local customPctBox = Box(marketTop, MarketUI.CustomPercent or "0%", {
 		Size = UDim2.new(0.09, -4, 0, 30), Position = UDim2.new(0.81, 4, 0, 0),
 		PlaceholderText = "%RAP", PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Center
 	})
@@ -3527,7 +3085,7 @@ function K.BuildUI()
 	end))
 
 	local refreshBtn
-	refreshBtn = K.Btn(marketTop, "Обновить", {
+	refreshBtn = Btn(marketTop, "Обновить", {
 		Size = UDim2.new(0.1, -2, 0, 30), Position = UDim2.new(0.9, 2, 0, 0), BackgroundColor3 = Theme.blue, TextSize = 11
 	}, function()
 		task.spawn(function()
@@ -3550,14 +3108,14 @@ function K.BuildUI()
 		end)
 	end)
 
-	local addBar = K.New("Frame", {Size = UDim2.new(1, 0, 0, 30), Position = UDim2.fromOffset(0, 34), BackgroundTransparency = 1}, marketTop)
-	local manualNameBox = K.Box(addBar, "", {
+	local addBar = New("Frame", {Size = UDim2.new(1, 0, 0, 30), Position = UDim2.fromOffset(0, 34), BackgroundTransparency = 1}, marketTop)
+	local manualNameBox = Box(addBar, "", {
 		Size = UDim2.new(0.48, -4, 1, 0), PlaceholderText = "Петы через запятую: Пет 1, Пет 2, Пет 3...",
 		PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Left
 	})
-	K.Pad(manualNameBox, 8, 0)
+	Pad(manualNameBox, 8, 0)
 
-	local varToggleBtn = K.Btn(addBar, "Вариации: ВКЛ", {
+	local varToggleBtn = Btn(addBar, "Вариации: ВКЛ", {
 		Size = UDim2.new(0.16, -4, 1, 0), Position = UDim2.new(0.48, 2, 0, 0),
 		BackgroundColor3 = Theme.blue, TextSize = 11
 	}, nil)
@@ -3567,7 +3125,7 @@ function K.BuildUI()
 		varToggleBtn.BackgroundColor3 = MarketUI.IncludeVariants and Theme.blue or Theme.card2
 	end))
 
-	local manualBuyBtn = K.Btn(addBar, "+ В закуп", {
+	local manualBuyBtn = Btn(addBar, "+ В закуп", {
 		Size = UDim2.new(0.16, -4, 1, 0), Position = UDim2.new(0.64, 2, 0, 0), BackgroundColor3 = Theme.accent, TextSize = 12
 	})
 	Track(manualBuyBtn.MouseButton1Click:Connect(function()
@@ -3582,7 +3140,7 @@ function K.BuildUI()
 		task.delay(1.0, function() if manualBuyBtn.Parent then manualBuyBtn.Text = "+ В закуп" end end)
 	end))
 
-	local manualBlockBtn = K.Btn(addBar, "+ В блок", {
+	local manualBlockBtn = Btn(addBar, "+ В блок", {
 		Size = UDim2.new(0.20, -4, 1, 0), Position = UDim2.new(0.80, 2, 0, 0), BackgroundColor3 = Color3.fromRGB(160, 48, 56), TextSize = 12
 	})
 	Track(manualBlockBtn.MouseButton1Click:Connect(function()
@@ -3598,7 +3156,7 @@ function K.BuildUI()
 		local realName = (known and known.name) or chosenName
 		local cat = (MarketUI.SelectedCat ~= "Auto" and MarketUI.SelectedCat)
 			or (known and known.category)
-			or K.DetectListingCategory(nil, realName, known and known.id, nil, nil)
+			or DetectListingCategory(nil, realName, known and known.id, nil, nil)
 		local itemId = known and known.id or nil
 		local ok = Quarantine:Block(realName, os.time(), known and known.icon or "", "Ручной блок", itemId, cat, true)
 		manualBlockBtn.Text = ok and "В блоке" or "Ошибка"
@@ -3611,23 +3169,23 @@ function K.BuildUI()
 		task.delay(0.9, function() if manualBlockBtn.Parent then manualBlockBtn.Text = "+ В блок" end end)
 	end))
 
-	local resultList = K.New("ScrollingFrame", {
+	local resultList = New("ScrollingFrame", {
 		Name = "Results", Position = UDim2.fromOffset(0, 68), Size = UDim2.new(1, 0, 1, -68),
 		BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 5, ScrollBarImageColor3 = Theme.accent,
 		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y
 	}, marketTop)
-	K.New("UIListLayout", {Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder}, resultList)
+	New("UIListLayout", {Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder}, resultList)
 
 	Track(mSearchBox:GetPropertyChangedSignal("Text"):Connect(function()
 		MarketUI.SearchQuery = mSearchBox.Text
 		MarketUI:RefreshSearch()
 	end))
 
-	K.Lbl(marketBottom, "НОВЫЕ ПРЕДМЕТЫ ПОД КАРАНТИНОМ (48–72ч)", 11, {Size = UDim2.new(1, -140, 0, 18)}, true)
-	local durationBox = K.Box(marketBottom, tostring(math.floor(Quarantine.Duration / 3600)), {
+	Lbl(marketBottom, "НОВЫЕ ПРЕДМЕТЫ ПОД КАРАНТИНОМ (48–72ч)", 11, {Size = UDim2.new(1, -140, 0, 18)}, true)
+	local durationBox = Box(marketBottom, tostring(math.floor(Quarantine.Duration / 3600)), {
 		Size = UDim2.fromOffset(56, 24), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -72, 0, 0), TextXAlignment = Enum.TextXAlignment.Center
 	})
-	K.Btn(marketBottom, "ч", {Size = UDim2.fromOffset(64, 24), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0), BackgroundColor3 = Theme.accent}, function()
+	Btn(marketBottom, "ч", {Size = UDim2.fromOffset(64, 24), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0), BackgroundColor3 = Theme.accent}, function()
 		local hours = tonumber(durationBox.Text)
 		if hours then
 			Quarantine.Duration = math.clamp(math.floor(hours * 3600), 172800, 259200)
@@ -3640,24 +3198,24 @@ function K.BuildUI()
 		end
 	end)
 
-	local blockedList = K.New("ScrollingFrame", {
+	local blockedList = New("ScrollingFrame", {
 		Name = "BlockedList", Position = UDim2.fromOffset(0, 26), Size = UDim2.new(1, 0, 1, -26),
 		BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 5, ScrollBarImageColor3 = Theme.accent,
 		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y
 	}, marketBottom)
-	K.New("UIListLayout", {Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder}, blockedList)
+	New("UIListLayout", {Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder}, blockedList)
 
 	MarketUI.Pages.Search = marketTop
 	MarketUI.Pages.Quarantine = marketBottom
 
 	-- ИСТОРИЯ
-	local histHeader = K.Lbl(historyPage, "", 11, {Size = UDim2.new(1, 0, 0, 18)}, true)
-	local hScroll = K.New("ScrollingFrame", {
+	local histHeader = Lbl(historyPage, "", 11, {Size = UDim2.new(1, 0, 0, 18)}, true)
+	local hScroll = New("ScrollingFrame", {
 		Position = UDim2.fromOffset(0, 22), Size = UDim2.new(1, 0, 1, -22), BackgroundTransparency = 1,
 		BorderSizePixel = 0, ScrollBarThickness = 5, ScrollBarImageColor3 = Theme.accent,
 		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y
 	}, historyPage)
-	K.New("UIListLayout", {Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder}, hScroll)
+	New("UIListLayout", {Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder}, hScroll)
 
 	local histRows, histSeq = {}, 0
 	ClearHistoryRows = function()
@@ -3677,10 +3235,10 @@ function K.BuildUI()
 			local profit = (rap - p) * q
 			local pct = (p * q) > 0 and (profit / (p * q) * 100) or 0
 
-			local row = K.New("Frame", {Size = UDim2.new(1, -4, 0, 38), BackgroundColor3 = Theme.card, BorderSizePixel = 0, LayoutOrder = -histSeq}, hScroll)
-			K.Round(row, 7)
+			local row = New("Frame", {Size = UDim2.new(1, -4, 0, 38), BackgroundColor3 = Theme.card, BorderSizePixel = 0, LayoutOrder = -histSeq}, hScroll)
+			Round(row, 7)
 			local timeTxt = tonumber(e.t) and os.date("%H:%M:%S", e.t) or "--:--:--"
-			K.Lbl(row, string.format("[%s] %s x%d", timeTxt, tostring(e.n), q), 12, {
+			Lbl(row, string.format("[%s] %s x%d", timeTxt, tostring(e.n), q), 12, {
 				Position = UDim2.fromOffset(10, 3), Size = UDim2.new(1, -16, 0, 16), TextTruncate = Enum.TextTruncate.AtEnd
 			})
 			local detail = StyleText(Instance.new("TextLabel"), true)
@@ -3706,14 +3264,14 @@ function K.BuildUI()
 	end
 
 	-- ПРЕСЕТЫ
-	local presetNameBox = K.Box(presetsPage, MarketUI.SelectedPreset or Presets.Data.active or "Default", {
+	local presetNameBox = Box(presetsPage, MarketUI.SelectedPreset or Presets.Data.active or "Default", {
 		Size = UDim2.new(1, 0, 0, 32), PlaceholderText = "Имя пресета"
 	})
 	MarketUI.PresetNameBox = presetNameBox
 
-	local presetBtnRow = K.New("Frame", {Size = UDim2.new(1, 0, 0, 30), Position = UDim2.fromOffset(0, 40), BackgroundTransparency = 1}, presetsPage)
+	local presetBtnRow = New("Frame", {Size = UDim2.new(1, 0, 0, 30), Position = UDim2.fromOffset(0, 40), BackgroundTransparency = 1}, presetsPage)
 	local function PresetBtn(label, x, w, color, onClick)
-		return K.Btn(presetBtnRow, label, {Size = UDim2.new(w, -3, 1, 0), Position = UDim2.new(x, 0, 0, 0), BackgroundColor3 = color, TextSize = 12}, onClick)
+		return Btn(presetBtnRow, label, {Size = UDim2.new(w, -3, 1, 0), Position = UDim2.new(x, 0, 0, 0), BackgroundColor3 = color, TextSize = 12}, onClick)
 	end
 	PresetBtn("Создать", 0, 0.2, Theme.card2, function()
 		local ok, msg = Presets:Create(presetNameBox.Text)
@@ -3743,16 +3301,16 @@ function K.BuildUI()
 		end
 	end)
 
-	local colorCard, colorOrd = K.Card(presetsPage, "ЦВЕТ ТЕКСТА", nil)
+	local colorCard, colorOrd = Card(presetsPage, "ЦВЕТ ТЕКСТА", nil)
 	colorCard.Position = UDim2.fromOffset(0, 78)
 	colorCard.Size = UDim2.new(1, 0, 0, 0)
 	local curRgb = State.textColor or {244, 248, 255}
-	local colorRow = K.New("Frame", {Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, LayoutOrder = colorOrd()}, colorCard)
-	local function RgbBox(xScale) return K.Box(colorRow, "0", {Size = UDim2.fromOffset(44, 26), Position = UDim2.new(xScale, 0, 0, 0), TextXAlignment = Enum.TextXAlignment.Center}) end
+	local colorRow = New("Frame", {Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, LayoutOrder = colorOrd()}, colorCard)
+	local function RgbBox(xScale) return Box(colorRow, "0", {Size = UDim2.fromOffset(44, 26), Position = UDim2.new(xScale, 0, 0, 0), TextXAlignment = Enum.TextXAlignment.Center}) end
 	local rBox = RgbBox(0); rBox.Text = tostring(curRgb[1])
 	local gBox = RgbBox(0.16); gBox.Text = tostring(curRgb[2])
 	local bBox = RgbBox(0.32); bBox.Text = tostring(curRgb[3])
-	local applyColBtn = K.Btn(colorRow, "Применить", {Size = UDim2.new(0.22, 0, 1, 0), Position = UDim2.new(0.5, 0, 0, 0), BackgroundColor3 = Theme.accent, TextSize = 12})
+	local applyColBtn = Btn(colorRow, "Применить", {Size = UDim2.new(0.22, 0, 1, 0), Position = UDim2.new(0.5, 0, 0, 0), BackgroundColor3 = Theme.accent, TextSize = 12})
 	local function MakeSwatch(rgb, xScale)
 		local sw = StyleText(Instance.new("TextButton"), true)
 		sw.Size = UDim2.fromOffset(26, 26)
@@ -3760,7 +3318,7 @@ function K.BuildUI()
 		sw.BackgroundColor3 = Color3.fromRGB(rgb[1], rgb[2], rgb[3])
 		sw.Text = ""
 		sw.Parent = colorRow
-		K.Round(sw, 13)
+		Round(sw, 13)
 		Track(sw.MouseButton1Click:Connect(function()
 			rBox.Text, gBox.Text, bBox.Text = tostring(rgb[1]), tostring(rgb[2]), tostring(rgb[3])
 			ApplyTextColor(Color3.fromRGB(rgb[1], rgb[2], rgb[3]))
@@ -3779,15 +3337,15 @@ function K.BuildUI()
 		if PresetsReady then Presets:SaveActive() end
 	end))
 
-	local _presetListTitle = K.Lbl(presetsPage, "ПРЕСЕТЫ", 11, {Position = UDim2.fromOffset(0, 168)}, true)
-	local presetList = K.New("ScrollingFrame", {
+	local _presetListTitle = Lbl(presetsPage, "ПРЕСЕТЫ", 11, {Position = UDim2.fromOffset(0, 168)}, true)
+	local presetList = New("ScrollingFrame", {
 		Name = "PresetList", Position = UDim2.fromOffset(0, 186), Size = UDim2.new(1, 0, 1, -218),
 		BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 5, ScrollBarImageColor3 = Theme.accent,
 		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y
 	}, presetsPage)
-	K.New("UIListLayout", {Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder}, presetList)
+	New("UIListLayout", {Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder}, presetList)
 
-	K.Btn(presetsPage, "Сбросить Default", {
+	Btn(presetsPage, "Сбросить Default", {
 		Size = UDim2.fromOffset(160, 28), AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, 0, 1, 0),
 		BackgroundColor3 = Color3.fromRGB(120, 40, 46)
 	}, function()
@@ -3809,16 +3367,6 @@ function K.BuildUI()
 
 			statusLbl.Text = StatusLine
 			balanceVal.Text = Suffix(DiamondCount)
-
-			if State.sellerLinkEnabled == false then
-				sellerLinkVal.Text = "выкл (автономно)"
-			else
-				local hCnt = K.GetHistoryItemCount()
-				local bTgt = math.clamp(tonumber(State.sellerBatchTarget) or 7, BATCH_MIN_ITEMS, BATCH_MAX_ITEMS)
-				local modeTag = (DiamondCount < LOW_BALANCE_THRESHOLD) and "<20m" or ("/" .. tostring(bTgt))
-				sellerLinkVal.Text = string.format("ВКЛ | %d%s шт", hCnt, modeTag)
-			end
-
 			hopVal.Text = State.autoHop and (tostring(left) .. "с") or "выкл"
 			serversVal.Text = string.format("%ds", math.floor(os.time() - (s.startedAt or os.time())))
 
@@ -3830,11 +3378,7 @@ function K.BuildUI()
 
 			resetBtn.Text = (os.clock() - resetArmedAt < 3) and "Точно сбросить? Ещё раз" or "Сбросить статистику"
 
-			if TradeBusy then
-				badgeTxt.Text = "TRADE"
-				badgeTxt.TextColor3 = Theme.orange
-				badgeDot.BackgroundColor3 = Theme.orange
-			elseif Teleporting then
+			if Teleporting then
 				badgeTxt.Text = "HOP..."
 				badgeTxt.TextColor3 = Theme.blue
 				badgeDot.BackgroundColor3 = Theme.blue
@@ -3862,13 +3406,13 @@ function MarketUI:ClearRows(container)
 end
 
 function MarketUI:MakeLabel(parent, text, y, height)
-	return K.Lbl(parent, text, 13, {Position = UDim2.fromOffset(6, y), Size = UDim2.new(1, -12, 0, height or 24)}, true)
+	return Lbl(parent, text, 13, {Position = UDim2.fromOffset(6, y), Size = UDim2.new(1, -12, 0, height or 24)}, true)
 end
 
 function MarketUI:AddItem(item, customCat, customMaxPrice, customPercent, skipCommit)
 	if type(item) ~= "table" or not item.name then return false, "Нет предмета" end
 	local category = (customCat and customCat ~= "Auto" and Config[customCat]) and customCat
-		or K.DetectListingCategory(item.category, item.name, item.id, nil, nil)
+		or DetectListingCategory(item.category, item.name, item.id, nil, nil)
 	if not Config[category] then Config[category] = {} end
 	local normalized = MarketSync:NormalizeName(item.name)
 	for _, rule in ipairs(Config[category]) do
@@ -3924,10 +3468,10 @@ function MarketUI:AddBulkItems(rawText, customCat, customMaxPrice, customPercent
 		local norm = MarketSync:NormalizeName(rawName)
 		local known = MarketSync.ByName[norm]
 		local cat = (customCat and customCat ~= "Auto" and Config[customCat]) and customCat
-			or K.DetectListingCategory(known and known.category, rawName, known and known.id, nil, nil)
+			or DetectListingCategory(known and known.category, rawName, known and known.id, nil, nil)
 
 		local baseName = (known and known.name) or rawName
-		local targets = (cat == "Pet") and K.BuildPetVariants(baseName) or { baseName }
+		local targets = (cat == "Pet") and BuildPetVariants(baseName) or { baseName }
 
 		for _, targetName in ipairs(targets) do
 			local itemObj = {
@@ -3964,17 +3508,17 @@ function MarketUI:RefreshSearch()
 	for _, item in ipairs(results) do
 		if shown >= 80 then break end
 		shown += 1
-		local row = K.New("Frame", {Size = UDim2.new(1, -4, 0, 32), BackgroundColor3 = Theme.card, BorderSizePixel = 0}, list)
-		K.Round(row, 6)
+		local row = New("Frame", {Size = UDim2.new(1, -4, 0, 32), BackgroundColor3 = Theme.card, BorderSizePixel = 0}, list)
+		Round(row, 6)
 
 		local rapText = item.rap and item.rap > 0 and Suffix(item.rap) or "нет RAP"
-		K.Lbl(row, item.name .. " | " .. tostring(item.category) .. " | RAP: " .. rapText, 12, {
+		Lbl(row, item.name .. " | " .. tostring(item.category) .. " | RAP: " .. rapText, 12, {
 			Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -170, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd
 		})
 
 		local inList = IsItemInConfig(item.name, item.category)
-		local strip = K.ControlStrip(row, 160, 24)
-		local del = K.Btn(strip, "Убрать", {
+		local strip = ControlStrip(row, 160, 24)
+		local del = Btn(strip, "Убрать", {
 			Size = UDim2.fromOffset(72, 22), TextSize = 11, LayoutOrder = 1,
 			BackgroundColor3 = inList and Color3.fromRGB(110, 38, 44) or Theme.card2
 		}, nil)
@@ -3985,7 +3529,7 @@ function MarketUI:RefreshSearch()
 			del.Text = okRem and "Убрано" or "Нет"
 		end))
 
-		local add = K.Btn(strip, inList and "В списке" or "Добавить", {Size = UDim2.fromOffset(84, 22), TextSize = 11, LayoutOrder = 2, BackgroundColor3 = Theme.accent}, nil)
+		local add = Btn(strip, inList and "В списке" or "Добавить", {Size = UDim2.fromOffset(84, 22), TextSize = 11, LayoutOrder = 2, BackgroundColor3 = Theme.accent}, nil)
 		Track(add.MouseButton1Click:Connect(function()
 			local ok, message = self:AddBulkItems(item.name, self.SelectedCat, self.CustomMaxPrice, self.CustomPercent)
 			add.Text = ok and ("Добавл. " .. tostring(message)) or tostring(message)
@@ -4004,15 +3548,15 @@ function MarketUI:RefreshBlocked()
 	local entries = Quarantine:GetActive()
 	for i, entry in ipairs(entries) do
 		if i > 40 then break end
-		local row = K.New("Frame", {Size = UDim2.new(1, -4, 0, 30), BackgroundColor3 = Theme.card, BorderSizePixel = 0}, list)
-		K.Round(row, 6)
+		local row = New("Frame", {Size = UDim2.new(1, -4, 0, 30), BackgroundColor3 = Theme.card, BorderSizePixel = 0}, list)
+		Round(row, 6)
 		local remaining = math.max(0, (tonumber(entry.blockedUntil) or 0) - os.time())
 		local hours = math.floor(remaining / 3600)
 		local minutes = math.floor((remaining % 3600) / 60)
-		K.Lbl(row, tostring(entry.name) .. " [" .. tostring(entry.category or "ITEM") .. "] | " .. tostring(hours) .. "ч " .. tostring(minutes) .. "м", 12, {
+		Lbl(row, tostring(entry.name) .. " [" .. tostring(entry.category or "ITEM") .. "] | " .. tostring(hours) .. "ч " .. tostring(minutes) .. "м", 12, {
 			Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -110, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd
 		})
-		local unblock = K.Btn(row, "Снять блок", {
+		local unblock = Btn(row, "Снять блок", {
 			Size = UDim2.fromOffset(96, 24), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -6, 0.5, 0),
 			TextSize = 11, BackgroundColor3 = Color3.fromRGB(110, 38, 44)
 		}, nil)
@@ -4035,13 +3579,13 @@ function MarketUI:RefreshPresets()
 	self:ClearRows(list)
 	for name in pairs(Presets.Data.presets) do
 		local isActive = name == Presets.Data.active
-		local row = K.New("Frame", {
+		local row = New("Frame", {
 			Size = UDim2.new(1, -4, 0, 32), BackgroundColor3 = isActive and Color3.fromRGB(26, 62, 46) or Theme.card,
 			BorderSizePixel = 0
 		}, list)
-		K.Round(row, 6)
-		if isActive then K.Stroke(row, Theme.accent, 1, 0.4) end
-		local sel = K.Btn(row, (isActive and "●  " or "○  ") .. name, {
+		Round(row, 6)
+		if isActive then Stroke(row, Theme.accent, 1, 0.4) end
+		local sel = Btn(row, (isActive and "●  " or "○  ") .. name, {
 			Size = UDim2.new(1, -8, 1, -4), Position = UDim2.fromOffset(4, 2), BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Left
 		}, nil)
 		Track(sel.MouseButton1Click:Connect(function()
@@ -4063,7 +3607,7 @@ function MarketUI:Build()
 end
 
 task.spawn(function()
-	local ok, err = pcall(K.BuildUI)
+	local ok, err = pcall(BuildUI)
 	if not ok then
 		swarn("UI пропущен:", tostring(err))
 	else
@@ -4084,7 +3628,7 @@ Track(RunService.Heartbeat:Connect(function(dt)
 	end
 
 	local interval = tonumber(State.hopInterval) or DEFAULT_HOP_SECONDS
-	if State.autoHop and not Teleporting and not TradeBusy then
+	if State.autoHop and not Teleporting then
 		HopElapsed += dt
 		if HopElapsed >= interval then
 			HopElapsed = 0
@@ -4112,7 +3656,7 @@ task.spawn(function()
 end)
 
 -- ============================================================================
--- ЛОГИКА СКАНИРОВАНИЯ, ПОКУПКИ И ТРЕЙДОВ С SALLER В TRADING PLAZA
+-- ЛОГИКА СКАНИРОВАНИЯ И ПОКУПКИ В TRADING PLAZA
 -- ============================================================================
 if game.PlaceId ~= PLAZA_PLACE_ID then
 	SetStatus("Не в Trading Plaza — телепортирую...")
@@ -4176,24 +3720,6 @@ if ClientLib and type(require) == "function" then
 	end
 end
 
-local SaveMod = nil
-if ClientLib and type(require) == "function" then
-	local m = ClientLib:FindFirstChild("Save")
-	if m then
-		local okReq, mod = pcall(require, m)
-		if okReq then SaveMod = mod end
-	end
-end
-
-local TradingCmds = nil
-if ClientLib and type(require) == "function" then
-	local m = ClientLib:FindFirstChild("TradingCmds")
-	if m then
-		local okReq, mod = pcall(require, m)
-		if okReq then TradingCmds = mod end
-	end
-end
-
 local Network = ReplicatedStorage and (ReplicatedStorage:FindFirstChild("Network") or ReplicatedStorage:WaitForChild("Network", 15))
 local PurchaseThing = Network and (Network:FindFirstChild("Booths_RequestPurchase") or Network:WaitForChild("Booths_RequestPurchase", 15))
 
@@ -4203,7 +3729,7 @@ if not BoothCmds or not Currency or type(Currency.Get) ~= "function" or not Netw
 	return
 end
 
-function K.ReadDiamondBalance()
+local function ReadDiamondBalance()
 	if Currency and type(Currency.Get) == "function" then
 		local ok, v = pcall(Currency.Get, "Diamonds")
 		if ok then
@@ -4217,7 +3743,7 @@ function K.ReadDiamondBalance()
 end
 
 for _ = 1, 15 do
-	local bal = K.ReadDiamondBalance()
+	local bal = ReadDiamondBalance()
 	if type(bal) == "number" and bal > 0 then
 		DiamondCount = bal
 		break
@@ -4230,894 +3756,12 @@ end
 
 slog("Баланс гемов:", DiamondCount)
 SetStatus("Снайпер активен")
-K.SyncSniperHeartbeat(false)
 
--- ============================================================================
--- ТОРГОВЫЕ РЕМОУТЫ, ВЫСТАВЛЕНИЕ ИЗ ИСТОРИИ ПОКУПОК И ОЧИСТКА ПОСЛЕ ТРЕЙДА
--- ============================================================================
-local CachedNetDesc = nil
-function K.GetNetDesc()
-	if CachedNetDesc then return CachedNetDesc end
-	local ok, all = pcall(function() return Network:GetDescendants() end)
-	CachedNetDesc = (ok and type(all) == "table") and all or {}
-	return CachedNetDesc
+local function IsBuyPaused()
+	return (type(RT) == "table" and RT.buyPaused == true) or (BuyPaused == true)
 end
 
-function K.FindTradeRemote(exactNames, patterns)
-	local all = K.GetNetDesc()
-	for _, ex in ipairs(exactNames or {}) do
-		for _, inst in ipairs(all) do
-			if typeof(inst) == "Instance" and (inst:IsA("RemoteFunction") or inst:IsA("RemoteEvent")) and inst.Name == ex then
-				return inst
-			end
-		end
-	end
-	for _, pat in ipairs(patterns or {}) do
-		local lowPat = pat:lower()
-		for _, inst in ipairs(all) do
-			if typeof(inst) == "Instance" and (inst:IsA("RemoteFunction") or inst:IsA("RemoteEvent")) and inst.Name:lower():find(lowPat, 1, true) then
-				return inst
-			end
-		end
-	end
-	return nil
-end
-
-local TradeRemotes = {
-	Request = K.FindTradeRemote({ "Server: Trading: Request", "Trading: Request", "Trading_Request" }, { "trading: request", "trading_request", "trading/request" }),
-	Accept = K.FindTradeRemote({ "Server: Trading: Accept", "Trading: Accept", "Trading_Accept", "Server: Trading: Incoming" }, { "trading: accept", "trading_accept", "trading: incoming" }),
-	SetItem = K.FindTradeRemote({ "Server: Trading: Set Item", "Trading: Set Item", "Trading_SetItem", "Server: Trading: Add Item" }, { "trading: set item", "trading: add item", "setitem", "additem" }),
-	SetReady = K.FindTradeRemote({ "Server: Trading: Set Ready", "Trading: Set Ready", "Trading_SetReady" }, { "trading: set ready", "setready" }),
-	SetConfirmed = K.FindTradeRemote({ "Server: Trading: Set Confirmed", "Trading: Set Confirmed", "Trading_SetConfirmed" }, { "trading: set confirmed", "setconfirmed" }),
-	Alive = K.FindTradeRemote({ "Server: Trading: Alive", "Trading: Alive", "Trading_Alive" }, { "trading: alive" }),
-	Decline = K.FindTradeRemote({ "Server: Trading: Decline", "Trading: Decline", "Trading_Decline" }, { "trading: decline", "trading: reject" }),
-}
-
-function K.FireOrInvokeTrade(remote, ...)
-	if typeof(remote) ~= "Instance" then return false, nil end
-	local args = { ... }
-	if remote:IsA("RemoteFunction") then
-		return pcall(function() return remote:InvokeServer(UnpackFn(args)) end)
-	elseif remote:IsA("RemoteEvent") then
-		local ok = pcall(function() remote:FireServer(UnpackFn(args)) end)
-		return ok, ok
-	end
-	return false, nil
-end
-
-local ActiveTradeId = nil
-local ActivePartnerId = nil
-local PartnerReady = false
-local PartnerConfirmed = false
-local SelfReadySent = false
-local SelfConfirmedSent = false
-local LastTradeRequestSentAt = 0
-local LastTradeRequestAttemptAt = 0
-local LastObservedJobId = tostring(game.JobId or "")
-local LastSellerWaitStatusAt = 0
-local TradeCompletedCooldownUntil = 0
-
--- Событие завершения отдельно от ActiveTradeId и флагов подтверждения:
--- игра может прислать Destroyed/Completed и закрыть окно раньше следующего цикла.
-local TradeCompletionSeen = false
-local TradeCompletionKind = nil
-local TradeCompletionAt = 0
-local RecentTradeEndSignal = nil
-
-function K.ExtractUserIdFromArg(val)
-	if type(val) == "number" then
-		local n = math.floor(val)
-		if n > 100000 then return n end
-	elseif type(val) == "string" then
-		local num = tonumber(val:match("%d+"))
-		if num and num > 100000 then return num end
-		local pl = Players:FindFirstChild(val)
-		if pl then return pl.UserId end
-	elseif typeof(val) == "Instance" and val:IsA("Player") then
-		return val.UserId
-	elseif type(val) == "table" then
-		for _, k in ipairs({ "UserId", "userId", "PlayerId", "playerId", "SenderId", "senderId", "FromId", "fromId", "PartnerId", "partnerId" }) do
-			local d = rawget(val, k)
-			if d ~= nil then
-				local num = tonumber(tostring(d):match("%d+"))
-				if num and num > 100000 then return num end
-			end
-		end
-		for _, k in ipairs({ "Player", "Sender", "User", "From", "Initiator", "Partner", "player", "sender" }) do
-			local sub = rawget(val, k)
-			if sub ~= nil then
-				local found = K.ExtractUserIdFromArg(sub)
-				if found then return found end
-			end
-		end
-	end
-	return nil
-end
-
-function K.ExtractSessionIdFromArgs(...)
-	for i = 1, select("#", ...) do
-		local a = select(i, ...)
-		-- Numeric Roblox UserIds are never interpreted as trade/session IDs.
-		if type(a) == "number" and a > 0 and a < 100000 then
-			return math.floor(a)
-		elseif type(a) == "string" and #a > 0 and #a < 64 and not a:match("^%d+$") then
-			return a
-		elseif type(a) == "table" then
-			for _, k in ipairs({ "tradeId", "TradeId", "trade_id", "sessionId", "SessionId", "guid", "GUID" }) do
-				local v = rawget(a, k)
-				if type(v) == "number" and v > 0 and v < 100000 then return math.floor(v) end
-				if type(v) == "string" and v ~= "" then return v end
-			end
-		end
-	end
-	return nil
-end
-
-function K.IsTradeWindowVisible()
-	local lp = LocalPlayer or Players.LocalPlayer
-	local containers = {}
-	if lp then
-		local okPg, pg = pcall(function() return lp:FindFirstChildOfClass("PlayerGui") end)
-		if okPg and pg then containers[#containers + 1] = pg end
-	end
-	if CoreGui then containers[#containers + 1] = CoreGui end
-
-	for _, root in ipairs(containers) do
-		local ok, chList = pcall(function() return root:GetChildren() end)
-		if ok and type(chList) == "table" then
-			for _, g in ipairs(chList) do
-				if typeof(g) == "Instance" and g ~= GuiRoot then
-					local low = tostring(g.Name or ""):lower()
-					if low:find("trade", 1, true) then
-						if g:IsA("ScreenGui") and g.Enabled then return true end
-						if g:IsA("GuiObject") and g.Visible then return true end
-					end
-				end
-			end
-		end
-	end
-	return false
-end
-
-function K.CaptureInventorySnapshot()
-	local snap = {}
-	if not SaveMod or type(SaveMod.Get) ~= "function" then return snap end
-	local ok, saveData = pcall(SaveMod.Get)
-	local inv = ok and type(saveData) == "table" and saveData.Inventory or nil
-	if type(inv) ~= "table" then return snap end
-
-	for rawCat, itemsByUid in pairs(inv) do
-		if type(itemsByUid) == "table" then
-			for uid, itemData in pairs(itemsByUid) do
-				if type(itemData) == "table" then
-					local baseId = tostring(itemData.id or itemData.Name or "")
-					local tn = tonumber(itemData.tn or itemData.Tier or itemData.tier)
-					local fullName = baseId
-					if tn and tn > 1 and not baseId:match("%s+[IVX]+$") and not baseId:match("%s+%d+$") then
-						local rMap = {[2] = " II", [3] = " III", [4] = " IV", [5] = " V", [6] = " VI", [7] = " VII", [8] = " VIII", [9] = " IX", [10] = " X", [11] = " XI"}
-						fullName = baseId .. (rMap[tn] or (" " .. tostring(tn)))
-					end
-					if itemData.sh == true and not fullName:lower():find("shiny", 1, true) then
-						fullName = "Shiny " .. fullName
-					end
-					if tonumber(itemData.pt) == 1 and not fullName:lower():find("golden", 1, true) then
-						fullName = "Golden " .. fullName
-					elseif tonumber(itemData.pt) == 2 and not fullName:lower():find("rainbow", 1, true) then
-						fullName = "Rainbow " .. fullName
-					end
-
-					snap[tostring(uid)] = {
-						uid = tostring(uid),
-						rawCategory = tostring(rawCat),
-						normCategory = NormalizeClass(rawCat) or tostring(rawCat),
-						baseId = baseId,
-						fullName = fullName,
-						amount = math.max(1, math.floor(tonumber(itemData._am or itemData.Amount) or 1)),
-					}
-				end
-			end
-		end
-	end
-	return snap
-end
-
--- Собираем из инвентаря предметы, соответствующие «Листу истории покупок»
-function K.BuildTradeOfferPlanFromHistory()
-	local snap = K.CaptureInventorySnapshot()
-	local neededByNormName = {}
-	for _, rec in ipairs(State.history or {}) do
-		if type(rec) == "table" and rec.n then
-			local nk = MarketSync:NormalizeName(rec.n)
-			if nk ~= "" then
-				neededByNormName[nk] = (neededByNormName[nk] or 0) + math.max(1, math.floor(tonumber(rec.q) or 1))
-			end
-		end
-	end
-
-	local plan = {}
-	for uid, info in pairs(snap) do
-		local nFull = MarketSync:NormalizeName(info.fullName)
-		local nBase = MarketSync:NormalizeName(info.baseId)
-		local matchedKey = nil
-		if neededByNormName[nFull] and neededByNormName[nFull] > 0 then
-			matchedKey = nFull
-		elseif neededByNormName[nBase] and neededByNormName[nBase] > 0 then
-			matchedKey = nBase
-		end
-
-		if matchedKey then
-			local takeAmt = math.min(info.amount, neededByNormName[matchedKey])
-			if takeAmt > 0 then
-				neededByNormName[matchedKey] -= takeAmt
-				plan[#plan + 1] = {
-					uid = uid,
-					rawCategory = info.rawCategory,
-					normCategory = info.normCategory,
-					name = info.fullName,
-					baseId = info.baseId,
-					historyKey = matchedKey,
-					amount = takeAmt,
-				}
-			end
-		end
-	end
-	return plan
-end
-
-function K.OfferSingleItemInTrade(tradeId, entry)
-	local sent = false
-	if TradingCmds then
-		for _, fnName in ipairs({ "SetItem", "AddItem", "OfferItem", "SetSlot" }) do
-			local fn = rawget(TradingCmds, fnName)
-			if type(fn) == "function" then
-				local ok1 = pcall(fn, TradingCmds, entry.rawCategory, entry.uid, entry.amount)
-				local ok2 = pcall(fn, entry.rawCategory, entry.uid, entry.amount)
-				local ok3 = pcall(fn, TradingCmds, entry.uid, entry.amount)
-				if ok1 or ok2 or ok3 then
-					sent = true
-					break
-				end
-			end
-		end
-	end
-	if not sent and TradeRemotes.SetItem then
-		if tradeId ~= nil then
-			if K.FireOrInvokeTrade(TradeRemotes.SetItem, tradeId, entry.rawCategory, entry.uid, entry.amount) then sent = true end
-			if not sent and K.FireOrInvokeTrade(TradeRemotes.SetItem, tradeId, entry.uid, entry.amount) then sent = true end
-		end
-		if not sent and K.FireOrInvokeTrade(TradeRemotes.SetItem, entry.rawCategory, entry.uid, entry.amount) then sent = true end
-		if not sent and K.FireOrInvokeTrade(TradeRemotes.SetItem, entry.uid, entry.amount) then sent = true end
-	end
-	return sent
-end
-
-function K.SendSniperTradeReady(tradeId)
-	local sent = false
-	if TradingCmds then
-		for _, fnName in ipairs({ "SetReady", "Ready", "ToggleReady" }) do
-			local fn = rawget(TradingCmds, fnName)
-			if type(fn) == "function" then
-				pcall(fn, TradingCmds, true)
-				pcall(fn, true)
-				sent = true
-			end
-		end
-	end
-	if TradeRemotes.SetReady then
-		if tradeId ~= nil then
-			if K.FireOrInvokeTrade(TradeRemotes.SetReady, tradeId, true, 2) then sent = true end
-			if K.FireOrInvokeTrade(TradeRemotes.SetReady, tradeId, true) then sent = true end
-		end
-		if K.FireOrInvokeTrade(TradeRemotes.SetReady, true, 2) then sent = true end
-		if K.FireOrInvokeTrade(TradeRemotes.SetReady, true) then sent = true end
-	end
-	return sent
-end
-
-function K.SendSniperTradeConfirm(tradeId)
-	local sent = false
-	if TradingCmds then
-		for _, fnName in ipairs({ "SetConfirmed", "Confirm", "Accept" }) do
-			local fn = rawget(TradingCmds, fnName)
-			if type(fn) == "function" then
-				pcall(fn, TradingCmds, true)
-				pcall(fn, true)
-				sent = true
-			end
-		end
-	end
-	if TradeRemotes.SetConfirmed then
-		if tradeId ~= nil then
-			if K.FireOrInvokeTrade(TradeRemotes.SetConfirmed, tradeId, true, 2) then sent = true end
-			if K.FireOrInvokeTrade(TradeRemotes.SetConfirmed, tradeId, true) then sent = true end
-		end
-		if K.FireOrInvokeTrade(TradeRemotes.SetConfirmed, true, 2) then sent = true end
-		if K.FireOrInvokeTrade(TradeRemotes.SetConfirmed, true) then sent = true end
-	end
-	return sent
-end
-
--- Удаляем из истории только то количество, которое реально ушло в трейде.
--- Сводные stats.bought/spent/rap остаются накопительными и не обнуляются после батча.
-function K.ConsumeTransferredHistory(consumedByKey)
-	if type(consumedByKey) ~= "table" then return 0 end
-
-	local remainingToConsume = {}
-	for key, value in pairs(consumedByKey) do
-		remainingToConsume[tostring(key)] = math.max(0, math.floor(tonumber(value) or 0))
-	end
-
-	local rebuilt = {}
-	local totalConsumed = 0
-	for _, rec in ipairs(State.history or {}) do
-		if type(rec) == "table" then
-			local key = MarketSync:NormalizeName(rec.n)
-			local quantity = math.max(1, math.floor(tonumber(rec.q) or 1))
-			local available = remainingToConsume[key] or 0
-			local take = math.min(quantity, available)
-
-			if take > 0 then
-				remainingToConsume[key] = available - take
-				totalConsumed += take
-			end
-
-			if quantity > take then
-				local copy = {}
-				for k, v in pairs(rec) do copy[k] = v end
-				copy.q = quantity - take
-				rebuilt[#rebuilt + 1] = copy
-			end
-		end
-	end
-
-	if totalConsumed <= 0 then return 0 end
-
-	State.history = rebuilt
-	if K.GetHistoryItemCount() == 0 then
-		State.sellerBatchTarget = math.random(BATCH_MIN_ITEMS, BATCH_MAX_ITEMS)
-	end
-
-	ClearHistoryRows()
-	for _, rec in ipairs(State.history) do
-		AddHistoryRow(rec)
-	end
-	SaveNow()
-	K.SyncSniperHeartbeat(false)
-	pcall(RefreshUI)
-	slog("Переданные позиции удалены из истории:", totalConsumed,
-		"| Осталось:", K.GetHistoryItemCount(),
-		"| Новый таргет:", State.sellerBatchTarget)
-	return totalConsumed
-end
-
-function K.RunSniperTradeSession(partnerUid, tradeId)
-	if State.sellerLinkEnabled == false then return end
-	if not K.IsSellerAccount(partnerUid) then
-		swarn("Отклонён трейд с неавторизованным игроком:", tostring(partnerUid))
-		if tradeId and TradeRemotes.Decline then
-			pcall(function() K.FireOrInvokeTrade(TradeRemotes.Decline, tradeId) end)
-		end
-		return
-	end
-
-	if TradeBusy then
-		if tonumber(ActivePartnerId) ~= tonumber(partnerUid) then
-			swarn("Параллельный трейд заблокирован; активный партнёр не заменён:", tostring(partnerUid))
-			if tradeId and TradeRemotes.Decline then pcall(function() K.FireOrInvokeTrade(TradeRemotes.Decline, tradeId) end) end
-			return
-		end
-		if tradeId ~= nil and (ActiveTradeId == nil or tostring(ActiveTradeId) == tostring(tradeId)) then ActiveTradeId = tradeId end
-		return
-	end
-
-	TradeBusy = true
-	ActivePartnerId = partnerUid
-	ActiveTradeId = tradeId or ActiveTradeId
-	PartnerReady = false
-	PartnerConfirmed = false
-	SelfReadySent = false
-	SelfConfirmedSent = false
-
-	-- Подхватываем только недавнее событие завершения, относящееся к этому партнёру/ID.
-	TradeCompletionSeen = false
-	TradeCompletionKind = nil
-	TradeCompletionAt = 0
-	if type(RecentTradeEndSignal) == "table" then
-		local age = os.clock() - (tonumber(RecentTradeEndSignal.at) or 0)
-		local sameTrade = tradeId ~= nil and RecentTradeEndSignal.tradeId ~= nil
-			and tostring(tradeId) == tostring(RecentTradeEndSignal.tradeId)
-		local samePartnerWithoutId = tradeId == nil and RecentTradeEndSignal.tradeId == nil
-			and tonumber(RecentTradeEndSignal.uid) == tonumber(partnerUid) and age <= 1.5
-		if age >= 0 and age <= 5 and (sameTrade or samePartnerWithoutId) then
-			TradeCompletionSeen = true
-			TradeCompletionKind = RecentTradeEndSignal.kind
-			TradeCompletionAt = tonumber(RecentTradeEndSignal.at) or os.clock()
-		end
-	end
-
-	K.SyncSniperHeartbeat(false)
-	pcall(RefreshUI)
-
-	local beforeSnap = K.CaptureInventorySnapshot()
-	local beforeGems = tonumber(DiamondCount) or 0
-	local startBridge = K.ReadBridge()
-	local pendingPayout = K.GetPendingPayoutForMe(startBridge)
-	local expectedPayoutAmount = pendingPayout and math.max(0, math.floor(tonumber(pendingPayout.amount) or 0)) or 0
-
-	local offerPlan = K.BuildTradeOfferPlanFromHistory()
-	local offeredUids = {}
-	local itemsPlaced = false
-	local tradeWindowWasVisible = K.IsTradeWindowVisible()
-	local windowClosedAt = nil
-	local startClock = os.clock()
-	local lastOfferAttempt = 0
-	local lastReadyAttempt = 0
-	local lastConfirmAttempt = 0
-	local lastAliveAttempt = 0
-
-	SetStatus(string.format("Трейд с Saller (%d): выставляю %d поз. из истории...", partnerUid, #offerPlan))
-	slog("Начат трейд с Saller:", partnerUid, "| Позиций к сдаче:", #offerPlan,
-		"| Ожидаемая выплата:", Suffix(expectedPayoutAmount))
-
-	pcall(function()
-		while Alive and State.sellerLinkEnabled ~= false and (os.clock() - startClock) < 140 do
-			local guiOpen = K.IsTradeWindowVisible()
-			if guiOpen then
-				tradeWindowWasVisible = true
-				windowClosedAt = nil
-			elseif tradeWindowWasVisible and not windowClosedAt then
-				windowClosedAt = os.clock()
-			end
-
-			if ActiveTradeId and TradeRemotes.Alive and not TradeCompletionSeen
-				and (os.clock() - lastAliveAttempt) >= 1.0 then
-				lastAliveAttempt = os.clock()
-				K.FireOrInvokeTrade(TradeRemotes.Alive, ActiveTradeId, os.clock())
-			end
-
-			-- Выставляем только позиции из истории покупок; повторный вызов не дублирует UID.
-			if (guiOpen or ActiveTradeId ~= nil) and not itemsPlaced
-				and (os.clock() - lastOfferAttempt) >= 1.2 then
-				lastOfferAttempt = os.clock()
-				if #offerPlan == 0 then
-					itemsPlaced = true
-				else
-					local placedThisPass = 0
-					for _, entry in ipairs(offerPlan) do
-						if not offeredUids[entry.uid] then
-							if K.OfferSingleItemInTrade(ActiveTradeId, entry) then
-								offeredUids[entry.uid] = true
-								placedThisPass += 1
-								task.wait(0.18)
-							end
-						else
-							placedThisPass += 1
-						end
-					end
-					if placedThisPass >= #offerPlan then
-						itemsPlaced = true
-						slog("Все предметы из истории покупок выставлены в трейд:", placedThisPass)
-					end
-				end
-			end
-
-			-- Шаг Ready.
-			if itemsPlaced and (guiOpen or ActiveTradeId ~= nil) and (os.clock() - lastReadyAttempt) >= 1.2 then
-				lastReadyAttempt = os.clock()
-				if K.SendSniperTradeReady(ActiveTradeId) then
-					SelfReadySent = true
-				end
-			end
-
-			-- Шаг Confirm. Не сбрасываем флаги при событии Destroyed/Completed:
-			-- часть клиентов получает событие закрытия раньше следующего кадра UI.
-			if SelfReadySent and (guiOpen or ActiveTradeId ~= nil or PartnerConfirmed)
-				and (os.clock() - lastConfirmAttempt) >= 1.2 then
-				lastConfirmAttempt = os.clock()
-				if K.SendSniperTradeConfirm(ActiveTradeId) then
-					SelfConfirmedSent = true
-				end
-			end
-
-			local closeAt = TradeCompletionSeen and TradeCompletionAt or windowClosedAt
-			if closeAt and SelfReadySent and SelfConfirmedSent then
-				if (os.clock() - closeAt) >= 0.75 then
-					break
-				end
-			elseif closeAt and (os.clock() - closeAt) >= 8 then
-				-- Не зависаем на 140 сек, если сервер закрыл/отменил окно,
-				-- но подтверждение с нашей стороны так и не прошло.
-				break
-			end
-
-			if not guiOpen and ActiveTradeId == nil and (os.clock() - startClock) > 12 then
-				break
-			end
-			task.wait(0.4)
-		end
-	end)
-
-	-- Даём клиентскому Save обновить инвентарь/валюту после закрытия trade session.
-	task.wait(0.9)
-	local afterSnap = K.CaptureInventorySnapshot()
-	local newBal = K.ReadDiamondBalance()
-	if type(newBal) == "number" then DiamondCount = newBal end
-
-	-- Если баланс обновляется с задержкой, опрашиваем его ещё несколько секунд.
-	local balanceDeadline = os.clock() + 4
-	while expectedPayoutAmount > 0 and os.clock() < balanceDeadline do
-		local delta = (tonumber(DiamondCount) or 0) - beforeGems
-		if delta > 0 then break end
-		if not TradeCompletionSeen and not (tradeWindowWasVisible and not K.IsTradeWindowVisible()) then break end
-		task.wait(0.5)
-		local retryBalance = K.ReadDiamondBalance()
-		if type(retryBalance) == "number" then DiamondCount = retryBalance end
-	end
-
-	-- Считаем реальное уменьшение количества на каждом UID из offerPlan.
-	local consumedByHistoryKey = {}
-	local transferredQuantity = 0
-	local plannedQuantity = 0
-	for _, entry in ipairs(offerPlan) do
-		plannedQuantity += math.max(0, math.floor(tonumber(entry.amount) or 0))
-		local beforeItem = beforeSnap[entry.uid]
-		local afterItem = afterSnap[entry.uid]
-		if beforeItem then
-			local beforeAmount = math.max(0, math.floor(tonumber(beforeItem.amount) or 0))
-			local afterAmount = afterItem and math.max(0, math.floor(tonumber(afterItem.amount) or 0)) or 0
-			local moved = math.min(
-				math.max(0, math.floor(tonumber(entry.amount) or 0)),
-				math.max(0, beforeAmount - afterAmount)
-			)
-			if moved > 0 then
-				local key = tostring(entry.historyKey or MarketSync:NormalizeName(entry.name))
-				consumedByHistoryKey[key] = (consumedByHistoryKey[key] or 0) + moved
-				transferredQuantity += moved
-			end
-		end
-	end
-
-	local gemsDelta = (tonumber(DiamondCount) or 0) - beforeGems
-	local gemsReceived = gemsDelta > 0
-	local inventoryTransferProven = transferredQuantity > 0
-	local completionSignal = TradeCompletionSeen or (tradeWindowWasVisible and not K.IsTradeWindowVisible())
-	local selfConfirmed = SelfReadySent and SelfConfirmedSent
-
-	-- При pendingPayouts подтверждённое закрытие трейда + наши Ready/Confirm
-	-- достаточно для завершения сессии даже при запаздывающем балансе.
-	local payoutTransferProven = expectedPayoutAmount > 0
-		and (gemsReceived or (completionSignal and selfConfirmed))
-
-	local sessionCompleted = State.sellerLinkEnabled ~= false
-		and completionSignal and selfConfirmed
-		and (inventoryTransferProven or payoutTransferProven)
-
-	if sessionCompleted then
-		local consumed = K.ConsumeTransferredHistory(consumedByHistoryKey)
-		if consumed > 0 then
-			SetStatus(string.format("Трейд завершён: передано %d/%d шт.; остаток истории %d шт.",
-				transferredQuantity, plannedQuantity, K.GetHistoryItemCount()))
-		elseif payoutTransferProven then
-			PushLog("PAYOUT", string.format("Выплата Saller подтверждена закрытием трейда; ожидалось %s, прирост баланса сейчас %s",
-				Suffix(expectedPayoutAmount), Suffix(math.max(0, gemsDelta))))
-			SetStatus("Выплата от Saller подтверждена; баланс обновлён/ожидает синхронизации")
-		else
-			SetStatus("Трейд закрыт, но передача предметов не подтверждена")
-		end
-	else
-		swarn("Трейд не прошёл проверку завершения. Close=", tostring(completionSignal),
-			"Ready=", tostring(SelfReadySent), "Confirm=", tostring(SelfConfirmedSent),
-			"Items=", tostring(transferredQuantity), "GemsDelta=", tostring(gemsDelta),
-			"ExpectedPayout=", tostring(expectedPayoutAmount))
-		SetStatus("Трейд не подтверждён — непереданные покупки оставлены в истории")
-	end
-
-	ActiveTradeId = nil
-	ActivePartnerId = nil
-	PartnerReady = false
-	PartnerConfirmed = false
-	SelfReadySent = false
-	SelfConfirmedSent = false
-	TradeCompletionSeen = false
-	TradeCompletionKind = nil
-	TradeCompletionAt = 0
-	TradeBusy = false
-	TradeCompletedCooldownUntil = os.clock() + 10
-	K.SyncSniperHeartbeat(false)
-	pcall(RefreshUI)
-
-	-- После полного опустошения истории возвращаемся к поиску новых лотов.
-	if K.GetHistoryItemCount() == 0 and State.autoHop and not Teleporting then
-		task.delay(1.5, function()
-			if Alive and not TradeBusy and not Teleporting and K.GetHistoryItemCount() == 0 then
-				DoServerHop()
-			end
-		end)
-	end
-end
-
-function K.ClickAcceptTradeButtonInGui()
-	local lp = LocalPlayer or Players.LocalPlayer
-	if not lp then return false end
-	local okPg, pg = pcall(function() return lp:FindFirstChildOfClass("PlayerGui") end)
-	if not okPg or not pg then return false end
-	for _, g in ipairs(pg:GetChildren()) do
-		if typeof(g) == "Instance" and g ~= GuiRoot then
-			local low = tostring(g.Name or ""):lower()
-			if (low:find("trade", 1, true) or low:find("prompt", 1, true) or low:find("notif", 1, true))
-				and ((g:IsA("ScreenGui") and g.Enabled) or (g:IsA("GuiObject") and g.Visible)) then
-				for _, btn in ipairs(g:GetDescendants()) do
-					if typeof(btn) == "Instance" and (btn:IsA("TextButton") or btn:IsA("ImageButton")) and btn.Visible then
-						local bName = tostring(btn.Name or ""):lower()
-						local bTxt = btn:IsA("TextButton") and tostring(btn.Text or ""):lower() or ""
-						if bName:find("accept", 1, true) or bName:find("yes", 1, true) or bTxt:find("accept", 1, true) or bTxt:find("прин", 1, true) then
-							if type(firesignal) == "function" then
-								pcall(firesignal, btn.MouseButton1Click)
-								pcall(firesignal, btn.Activated)
-								return true
-							end
-						end
-					end
-				end
-			end
-		end
-	end
-	return false
-end
-
-function K.AcceptIncomingTradeFromSeller(senderUid, sessionId)
-	if not K.IsSellerAccount(senderUid) then return false end
-	local pl = Players:GetPlayerByUserId(senderUid)
-	if not pl or tonumber(ActivePartnerId) ~= tonumber(senderUid) then return false end
-	if TradingCmds then
-		for _, fnName in ipairs({ "Accept", "AcceptRequest", "Join", "Open", "Respond", "SetAccepted" }) do
-			local fn = rawget(TradingCmds, fnName)
-			if type(fn) == "function" then
-				if pl then
-					pcall(fn, TradingCmds, pl, true)
-					pcall(fn, TradingCmds, pl)
-					pcall(fn, pl, true)
-					pcall(fn, pl)
-				end
-				if sessionId ~= nil then
-					pcall(fn, TradingCmds, sessionId, true)
-					pcall(fn, TradingCmds, sessionId)
-					pcall(fn, sessionId, true)
-					pcall(fn, sessionId)
-				end
-			end
-		end
-	end
-	if TradeRemotes.Accept then
-		if sessionId ~= nil then
-			K.FireOrInvokeTrade(TradeRemotes.Accept, sessionId, true)
-			K.FireOrInvokeTrade(TradeRemotes.Accept, sessionId)
-			if pl then K.FireOrInvokeTrade(TradeRemotes.Accept, pl, sessionId) end
-		end
-		if pl then
-			K.FireOrInvokeTrade(TradeRemotes.Accept, pl, true)
-			K.FireOrInvokeTrade(TradeRemotes.Accept, pl)
-			K.FireOrInvokeTrade(TradeRemotes.Accept, pl.UserId, true)
-			K.FireOrInvokeTrade(TradeRemotes.Accept, pl.UserId)
-		end
-	end
-	K.ClickAcceptTradeButtonInGui()
-end
-
-function K.SendTradeRequestToSeller(sellerPlayer)
-	if typeof(sellerPlayer) ~= "Instance" or not sellerPlayer.UserId or not K.IsSellerAccount(sellerPlayer.UserId) then return false end
-	if TradingCmds then
-		for _, fnName in ipairs({ "Request", "SendRequest", "Invite" }) do
-			local fn = rawget(TradingCmds, fnName)
-			if type(fn) == "function" then
-				local ok, res = pcall(fn, TradingCmds, sellerPlayer)
-				if not ok then ok, res = pcall(fn, sellerPlayer) end
-				if ok and res ~= false then
-					ActivePartnerId = sellerPlayer.UserId
-					local sid = K.ExtractSessionIdFromArgs(res)
-					if sid ~= nil then ActiveTradeId = sid end
-					return true
-				end
-			end
-		end
-	end
-	if TradeRemotes.Request then
-		local ok, res = K.FireOrInvokeTrade(TradeRemotes.Request, sellerPlayer)
-		if ok and res ~= false then
-			ActivePartnerId = sellerPlayer.UserId
-			local sid = K.ExtractSessionIdFromArgs(res)
-			if sid ~= nil then ActiveTradeId = sid end
-			return true
-		end
-	end
-	return false
-end
-
--- Слушатели входящих трейдов: только точный Seller UserId, без угадывания отправителя.
-pcall(function()
-	for _, inst in ipairs(K.GetNetDesc()) do
-		if typeof(inst) == "Instance" and inst:IsA("RemoteEvent") then
-			local low = inst.Name:lower()
-			if low:find("trad", 1, true) and (low:find("request", 1, true) or low:find("created", 1, true) or low:find("incoming", 1, true) or low:find("invite", 1, true) or low:find("prompt", 1, true) or low:find("open", 1, true)) then
-				Track(inst.OnClientEvent:Connect(function(a1, a2, a3, a4)
-					if not Alive or State.sellerLinkEnabled == false then return end
-					local uid = K.ExtractUserIdFromArg(a1) or K.ExtractUserIdFromArg(a2) or K.ExtractUserIdFromArg(a3) or K.ExtractUserIdFromArg(a4)
-					local sid = K.ExtractSessionIdFromArgs(a1, a2, a3, a4)
-					if not uid then
-						swarn("Входящий трейд без UserId: отказ; отправитель не угадывается")
-						return
-					end
-					if not K.IsSellerAccount(uid) then
-						swarn("Заблокирован входящий трейд от постороннего UserId:", tostring(uid))
-						if sid and TradeRemotes.Decline then pcall(function() K.FireOrInvokeTrade(TradeRemotes.Decline, sid) end) end
-						return
-					end
-					if TradeBusy and tonumber(ActivePartnerId) ~= tonumber(uid) then
-						swarn("Заблокирован параллельный трейд; активный партнёр не заменён")
-						if sid and TradeRemotes.Decline then pcall(function() K.FireOrInvokeTrade(TradeRemotes.Decline, sid) end) end
-						return
-					end
-					if TradeBusy and sid ~= nil and ActiveTradeId ~= nil and tostring(sid) ~= tostring(ActiveTradeId) then
-						swarn("Заблокирован второй TradeId от того же Seller")
-						if TradeRemotes.Decline then pcall(function() K.FireOrInvokeTrade(TradeRemotes.Decline, sid) end) end
-						return
-					end
-					ActivePartnerId = uid
-					if sid ~= nil then ActiveTradeId = sid end
-					K.AcceptIncomingTradeFromSeller(uid, sid)
-					if not TradeBusy then task.spawn(function() K.RunSniperTradeSession(uid, sid) end) end
-				end))
-			elseif low:find("trad", 1, true) and (low:find("set ready", 1, true) or low:find("setready", 1, true) or low:find("ready", 1, true)) then
-				Track(inst.OnClientEvent:Connect(function(a1, a2, a3, a4)
-					if State.sellerLinkEnabled == false or not TradeBusy then return end
-					local sid = K.ExtractSessionIdFromArgs(a1, a2, a3, a4)
-					local uid = K.ExtractUserIdFromArg(a1) or K.ExtractUserIdFromArg(a2) or K.ExtractUserIdFromArg(a3) or K.ExtractUserIdFromArg(a4)
-					if not K.IsSellerAccount(ActivePartnerId) then return end
-					if uid ~= nil and tonumber(uid) ~= tonumber(ActivePartnerId) then return end
-					if sid ~= nil and ActiveTradeId ~= nil and tostring(sid) ~= tostring(ActiveTradeId) then return end
-					if uid == nil and sid == nil then return end
-					if sid ~= nil then ActiveTradeId = sid end
-					PartnerReady = true
-				end))
-			elseif low:find("trad", 1, true) and (low:find("set confirmed", 1, true) or low:find("setconfirmed", 1, true) or low:find("confirm", 1, true)) then
-				Track(inst.OnClientEvent:Connect(function(a1, a2, a3, a4)
-					if State.sellerLinkEnabled == false or not TradeBusy then return end
-					local sid = K.ExtractSessionIdFromArgs(a1, a2, a3, a4)
-					local uid = K.ExtractUserIdFromArg(a1) or K.ExtractUserIdFromArg(a2) or K.ExtractUserIdFromArg(a3) or K.ExtractUserIdFromArg(a4)
-					if not K.IsSellerAccount(ActivePartnerId) then return end
-					if uid ~= nil and tonumber(uid) ~= tonumber(ActivePartnerId) then return end
-					if sid ~= nil and ActiveTradeId ~= nil and tostring(sid) ~= tostring(ActiveTradeId) then return end
-					if uid == nil and sid == nil then return end
-					if sid ~= nil then ActiveTradeId = sid end
-					PartnerReady = true
-					PartnerConfirmed = true
-				end))
-			elseif low:find("trad", 1, true) and (low:find("destroyed", 1, true) or low:find("executing", 1, true) or low:find("completed", 1, true) or low:find("closed", 1, true)) then
-				Track(inst.OnClientEvent:Connect(function(a1, a2, a3, a4)
-					if State.sellerLinkEnabled == false then return end
-					local sid = K.ExtractSessionIdFromArgs(a1, a2, a3, a4)
-					local uid = K.ExtractUserIdFromArg(a1) or K.ExtractUserIdFromArg(a2)
-						or K.ExtractUserIdFromArg(a3) or K.ExtractUserIdFromArg(a4)
-					if not uid and TradeBusy then uid = ActivePartnerId end
-
-					local activeSeller = TradeBusy and K.IsSellerAccount(ActivePartnerId)
-					local samePartner = activeSeller and (uid == nil or tonumber(uid) == tonumber(ActivePartnerId))
-					local sameTrade = ActiveTradeId ~= nil and sid ~= nil and tostring(sid) == tostring(ActiveTradeId)
-					local trustedEnd = samePartner and sameTrade
-
-					if trustedEnd then
-						local endedAt = os.clock()
-						RecentTradeEndSignal = {
-							at = endedAt,
-							uid = tonumber(uid) or tonumber(ActivePartnerId),
-						tradeId = sid or ActiveTradeId,
-						kind = low,
-					}
-						if TradeBusy then
-							TradeCompletionSeen = true
-							TradeCompletionKind = low
-							TradeCompletionAt = endedAt
-						end
-					end
-				end))
-			end
-		end
-	end
-end)
-
-function K.ResetSellerRequestStateOnJobChange()
-	local currentJob = tostring(game.JobId or "")
-	if currentJob ~= LastObservedJobId then
-		LastObservedJobId = currentJob
-		LastTradeRequestSentAt = 0
-		LastTradeRequestAttemptAt = 0
-		LastSellerWaitStatusAt = 0
-		slog("Новый JobId; cooldown запроса трейда к Saller сброшен:", currentJob)
-	end
-end
-
-function K.ProcessSellerBridgeStep()
-	if not Alive or Teleporting or State.sellerLinkEnabled == false then return end
-	if TradeBusy then return end
-
-	K.ResetSellerRequestStateOnJobChange()
-
-	local bridge = K.ReadBridge()
-	if not bridge then return end
-
-	local lp = LocalPlayer or Players.LocalPlayer
-	local sellerUid = tonumber(bridge.sellerUserId)
-	local sellerJobId = tostring(bridge.sellerJobId or "")
-	local sellerUpdatedAt = tonumber(bridge.sellerUpdatedAt) or 0
-	local sellerBridgeFresh = sellerUid and sellerJobId ~= ""
-		and sellerUpdatedAt > 0 and (os.time() - sellerUpdatedAt) <= 120
-
-	local sellerOnServer = sellerUid and Players:GetPlayerByUserId(sellerUid) or nil
-	if sellerOnServer == lp then sellerOnServer = nil end
-	if sellerOnServer and not K.IsSellerAccount(sellerOnServer.UserId) then
-		sellerOnServer = nil
-	end
-	if not sellerOnServer then sellerOnServer = K.FindSellerPlayerOnServer() end
-
-	-- 1. Продавец уже в Players на этом сервере.
-	if sellerOnServer then
-		if K.IsTradeWindowVisible() then
-			if tonumber(ActivePartnerId) == tonumber(sellerOnServer.UserId) then
-				K.AcceptIncomingTradeFromSeller(sellerOnServer.UserId, ActiveTradeId)
-				if not TradeBusy then task.spawn(function() K.RunSniperTradeSession(sellerOnServer.UserId, ActiveTradeId) end) end
-			else
-				swarn("Окно трейда открыто, но нет подтверждённой сессии с Seller; автопринятие запрещено")
-			end
-			return
-		end
-
-		local hasItemsToGive = K.GetHistoryItemCount() > 0
-		local hasPayoutWaiting = K.GetPendingPayoutForMe(bridge) ~= nil
-		if (hasItemsToGive or hasPayoutWaiting) and os.clock() >= TradeCompletedCooldownUntil then
-			local nowClock = os.clock()
-			if (nowClock - LastTradeRequestSentAt) >= 7
-				and (nowClock - LastTradeRequestAttemptAt) >= 2 then
-				LastTradeRequestAttemptAt = nowClock
-				if K.SendTradeRequestToSeller(sellerOnServer) then
-					LastTradeRequestSentAt = nowClock
-					SetStatus("Отправлен трейд Saller'у (" .. sellerOnServer.Name .. ")...")
-					task.spawn(function() K.RunSniperTradeSession(sellerOnServer.UserId, ActiveTradeId) end)
-				end
-			end
-		end
-		return
-	end
-
-	-- 2. Уже на sellerJobId, но Player ещё не появился/не реплицировался.
-	-- Не запускаем повторный хоп и не тратим 7-секундный cooldown: проверяем снова
-	-- следующим реактивным циклом (~1.2 сек).
-	if game.PlaceId == PLAZA_PLACE_ID and sellerBridgeFresh and sellerJobId == tostring(game.JobId)
-		and lp and sellerUid ~= lp.UserId then
-		if os.clock() - LastSellerWaitStatusAt >= 6 then
-			LastSellerWaitStatusAt = os.clock()
-			SetStatus("На сервере Saller; жду загрузки его аккаунта в Players...")
-			slog("Ожидание Saller UserId=", sellerUid, "на текущем JobId")
-		end
-		return
-	end
-
-	-- 3. Продавец на другом сервере Plaza — порог <20m / батч 5–10 / ожидающая выплата.
-	if os.clock() >= TradeCompletedCooldownUntil then
-		local shouldGo, targetJobId, reason = K.ShouldGoToSellerNow()
-		if shouldGo and targetJobId and targetJobId ~= tostring(game.JobId) then
-			K.TeleportToSellerServer(targetJobId, reason)
-		end
-	end
-end
-
--- ============================================================================
--- ПОКУПКА И СКАН ЛАВОК
--- ============================================================================
-function K.IsBuyPaused()
-	return (type(RT) == "table" and RT.buyPaused == true) or (BuyPaused == true) or (TradeBusy == true)
-end
-
-function K.IsCardsDisabled(cls, name, itemId, data)
+local function IsCardsDisabled(cls, name, itemId, data)
 	if RT.disabledCat["Cards"] ~= true then
 		return false
 	end
@@ -5127,7 +3771,7 @@ function K.IsCardsDisabled(cls, name, itemId, data)
 	return false
 end
 
-function K.SendWebhook(DisplayName, Quantity, Spent, Rap, Icon)
+local function SendWebhook(DisplayName, Quantity, Spent, Rap, Icon)
 	if type(HttpRequest) ~= "function" or type(Webhook) ~= "string" or Webhook == "" or Webhook == "Webhook Here" then return end
 	local SpentInfo = Quantity > 1 and string.format("**Spent** `%s ( %s Each )`", Suffix(Spent * Quantity), Suffix(Spent)) or string.format("**Spent** `%s`", Suffix(Spent))
 	local RapInfo = string.format("**RAP** `%s`", Suffix(Rap))
@@ -5169,20 +3813,20 @@ function K.SendWebhook(DisplayName, Quantity, Spent, Rap, Icon)
 	end)
 end
 
-function K.RomanTier(tn)
+local function RomanTier(tn)
 	tn = tonumber(tn)
 	if not tn or tn <= 1 then return "" end
 	local map = {[2] = " II", [3] = " III", [4] = " IV", [5] = " V", [6] = " VI", [7] = " VII", [8] = " VIII", [9] = " IX", [10] = " X", [11] = " XI"}
 	return map[tn] or (" " .. tostring(tn))
 end
 
-function K.BuildItemDisplayName(itemObj, data)
+local function BuildItemDisplayName(itemObj, data)
 	if type(itemObj) == "table" and type(itemObj.GetName) == "function" then
 		local okN, nVal = pcall(function() return itemObj:GetName() end)
 		if okN and type(nVal) == "string" and nVal ~= "" then
 			local tn = type(data) == "table" and (rawget(data, "tn") or rawget(data, "Tier") or rawget(data, "tier")) or nil
 			if tn and tonumber(tn) and tonumber(tn) > 1 and not nVal:match("%s+[IVX]+$") and not nVal:match("%s+%d+$") then
-				return nVal .. K.RomanTier(tn)
+				return nVal .. RomanTier(tn)
 			end
 			return nVal
 		end
@@ -5193,7 +3837,7 @@ function K.BuildItemDisplayName(itemObj, data)
 			local strId = tostring(baseId)
 			local tn = rawget(data, "tn") or rawget(data, "Tier") or rawget(data, "tier")
 			if tn and tonumber(tn) and tonumber(tn) > 1 and not strId:match("%s+[IVX]+$") and not strId:match("%s+%d+$") then
-				return strId .. K.RomanTier(tn)
+				return strId .. RomanTier(tn)
 			end
 			return strId
 		end
@@ -5201,7 +3845,7 @@ function K.BuildItemDisplayName(itemObj, data)
 	return nil
 end
 
-function K.ResolveItemObj(rawListing)
+local function ResolveItemObj(rawListing)
 	if type(rawListing) ~= "table" then return nil, nil end
 	local item = rawget(rawListing, "Item") or rawget(rawListing, "item")
 	local data = rawget(rawListing, "ItemData") or rawget(rawListing, "itemData") or rawget(rawListing, "_data") or (type(item) == "table" and rawget(item, "_data")) or rawListing
@@ -5265,7 +3909,7 @@ function K.ResolveItemObj(rawListing)
 	return item, inner
 end
 
-function K.GetItemRap(itemObj, className, itemId, data, displayName)
+local function GetItemRap(itemObj, className, itemId, data, displayName)
 	if type(itemObj) == "table" and type(itemObj.GetRAP) == "function" then
 		local ok, r = pcall(function() return itemObj:GetRAP() end)
 		if ok and type(r) == "number" and r > 0 then return r end
@@ -5293,7 +3937,7 @@ function K.GetItemRap(itemObj, className, itemId, data, displayName)
 	return 0
 end
 
-function K.RecordBuy(DisplayName, Quantity, ItemPrice, Rap, Category)
+local function RecordBuy(DisplayName, Quantity, ItemPrice, Rap)
 	local totalCost = ItemPrice * Quantity
 	local totalRap = (Rap and Rap > 0 and Rap or ItemPrice) * Quantity
 	local s = State.stats
@@ -5301,23 +3945,15 @@ function K.RecordBuy(DisplayName, Quantity, ItemPrice, Rap, Category)
 	s.spent = (s.spent or 0) + totalCost
 	s.rap = (s.rap or 0) + totalRap
 
-	local rec = {
-		t = os.time(),
-		n = tostring(DisplayName),
-		c = tostring(Category or "Misc"),
-		q = Quantity,
-		p = ItemPrice,
-		r = (Rap and Rap > 0 and Rap or ItemPrice),
-	}
+	local rec = {t = os.time(), n = tostring(DisplayName), q = Quantity, p = ItemPrice, r = (Rap and Rap > 0 and Rap or ItemPrice)}
 	State.history[#State.history + 1] = rec
 	while #State.history > MAX_HISTORY do table.remove(State.history, 1) end
 	AddHistoryRow(rec)
 	SaveNow()
-	K.SyncSniperHeartbeat(false)
 	pcall(RefreshUI)
 end
 
-function K.Purchase(UserId, ListingUid, Quantity, DisplayName, Rap, ItemPrice, Icon, Category)
+local function Purchase(UserId, ListingUid, Quantity, DisplayName, Rap, ItemPrice, Icon)
 	local args = {
 		UserId,
 		{[ListingUid] = Quantity},
@@ -5344,14 +3980,14 @@ function K.Purchase(UserId, ListingUid, Quantity, DisplayName, Rap, ItemPrice, I
 	slog("PurchaseThing:", DisplayName, "x" .. tostring(Quantity), "Success=", tostring(Success), "Result=", tostring(Result))
 
 	if Success and Result then
-		K.RecordBuy(DisplayName, Quantity, ItemPrice, Rap, Category)
-		K.SendWebhook(DisplayName, Quantity, ItemPrice, Rap, Icon)
+		RecordBuy(DisplayName, Quantity, ItemPrice, Rap)
+		SendWebhook(DisplayName, Quantity, ItemPrice, Rap, Icon)
 		return true
 	end
 	return false
 end
 
-function K.CheckVariants(rule, itemObj)
+local function CheckVariants(rule, itemObj)
 	if not itemObj then return true end
 	if rule.AllowGolden == false and CallPetFlag(itemObj, "IsGolden") then return false end
 	if rule.AllowRainbow == false and CallPetFlag(itemObj, "IsRainbow") then return false end
@@ -5359,7 +3995,7 @@ function K.CheckVariants(rule, itemObj)
 	return true
 end
 
-function K.IsExactItemMatch(ruleEntryName, listingName, listingAltName)
+local function IsExactItemMatch(ruleEntryName, listingName, listingAltName)
 	local a = MarketSync:NormalizeName(ruleEntryName)
 	if a == "" then return false end
 	local b = MarketSync:NormalizeName(listingName)
@@ -5370,17 +4006,17 @@ function K.IsExactItemMatch(ruleEntryName, listingName, listingAltName)
 		or (c ~= "" and a == c)
 end
 
-function K.ConfigHelper(entries, name, itemObj, cls, altName, data, catName)
+local function ConfigHelper(entries, name, itemObj, cls, altName, data, catName)
 	if type(entries) ~= "table" then return nil end
 	local activeCat = catName or cls
 	local onlyCustom = RT.onlyCustomCat[activeCat] == true
 
 	for _, rule in ipairs(entries) do
-		if IsRuleActiveInCategory(activeCat, rule) and K.CheckVariants(rule, itemObj) then
+		if IsRuleActiveInCategory(activeCat, rule) and CheckVariants(rule, itemObj) then
 			local dis = RT.disabledItem[rule]
 			for _, entry in ipairs(rule) do
 				if not (dis and dis[entry]) then
-					if K.IsExactItemMatch(entry, name, altName) then
+					if IsExactItemMatch(entry, name, altName) then
 						return rule
 					end
 					if not onlyCustom then
@@ -5441,7 +4077,7 @@ local function PercentOffRap(rule, cost, rap)
 	return true
 end
 
-function K.TeleportToBooth(UserId)
+local function TeleportToBooth(UserId)
 	if not Alive or Teleporting then return false end
 	local lp = LocalPlayer or Players.LocalPlayer
 	local Char = lp and lp.Character
@@ -5464,7 +4100,7 @@ function K.TeleportToBooth(UserId)
 	return false
 end
 
-function K.IsBoothData(t)
+local function IsBoothData(t)
 	if type(t) ~= "table" then return false end
 	local okL, listings = pcall(rawget, t, "Listings")
 	if not okL or type(listings) ~= "table" then return false end
@@ -5475,7 +4111,7 @@ function K.IsBoothData(t)
 	return (okP and pl ~= nil) or (okPid and type(pid) == "number") or (okOwn and own ~= nil) or (okUid and type(uid) == "number")
 end
 
-function K.OwnerOf(b)
+local function OwnerOf(b)
 	if type(b) ~= "table" then return nil end
 	local pid = rawget(b, "PlayerID") or rawget(b, "Owner") or rawget(b, "UserId")
 	if type(pid) == "number" then
@@ -5495,7 +4131,7 @@ function K.OwnerOf(b)
 end
 
 local UpvalSources = nil
-function K.GetUpvalSources()
+local function GetUpvalSources()
 	if UpvalSources then return UpvalSources end
 	local sources, seen = {}, {}
 	local function walk(fn, depth)
@@ -5522,16 +4158,16 @@ function K.GetUpvalSources()
 	return sources
 end
 
-function K.CollectBooths()
+local function CollectBooths()
 	local out, seen = {}, {}
 	local function add(t)
 		if type(t) ~= "table" or seen[t] then return end
-		if K.IsBoothData(t) then
+		if IsBoothData(t) then
 			seen[t] = true
 			table.insert(out, t)
 		end
 	end
-	for _, src in ipairs(K.GetUpvalSources()) do
+	for _, src in ipairs(GetUpvalSources()) do
 		add(src)
 		pcall(function()
 			for _, v in next, src do
@@ -5571,7 +4207,7 @@ function K.CollectBooths()
 	return out
 end
 
-function K.IsAttemptedBlocking(key)
+local function IsAttemptedBlocking(key)
 	local rec = Attempted[key]
 	if not rec then return false end
 	if rec.ok then return true end
@@ -5582,8 +4218,8 @@ function K.IsAttemptedBlocking(key)
 	return true
 end
 
-function K.FindMatchingRule(cls, name, itemId, itemObj, data)
-	if K.IsCardsDisabled(cls, name, itemId, data) then
+local function FindMatchingRule(cls, name, itemId, itemObj, data)
+	if IsCardsDisabled(cls, name, itemId, data) then
 		return nil, cls
 	end
 
@@ -5601,7 +4237,7 @@ function K.FindMatchingRule(cls, name, itemId, itemObj, data)
 		if not RT.disabledCat[c] then
 			local maxC = CategoryMaxPrice[c]
 			if maxC and maxC > 0 then
-				local rule = K.ConfigHelper(Config[c], name, itemObj, c, itemId, data, c)
+				local rule = ConfigHelper(Config[c], name, itemObj, c, itemId, data, c)
 				if rule then
 					return rule, c
 				end
@@ -5611,9 +4247,8 @@ function K.FindMatchingRule(cls, name, itemId, itemObj, data)
 	return nil, cls
 end
 
-function K.ProcessListing(ownerId, uid, v, key)
-	if not Alive or Teleporting or K.IsBuyPaused() then return end
-	if K.IsSellerAccount(ownerId) then return end -- Не скупаем лавку своего Saller
+local function ProcessListing(ownerId, uid, v, key)
+	if not Alive or Teleporting or IsBuyPaused() then return end
 	if type(v) ~= "table" then return end
 
 	local ItemPrice = rawget(v, "DiamondCost")
@@ -5622,17 +4257,17 @@ function K.ProcessListing(ownerId, uid, v, key)
 		return
 	end
 
-	local itemObj, resolvedData = K.ResolveItemObj(v)
+	local itemObj, resolvedData = ResolveItemObj(v)
 	local data = resolvedData or rawget(v, "ItemData") or (type(itemObj) == "table" and rawget(itemObj, "_data")) or {}
 	local rawClass = (type(itemObj) == "table" and rawget(itemObj, "Class")) or (type(data) == "table" and (rawget(data, "Category") or rawget(data, "Class")))
-	local resolvedName = K.BuildItemDisplayName(itemObj, data)
+	local resolvedName = BuildItemDisplayName(itemObj, data)
 	local itemId = (type(itemObj) == "table" and type(itemObj.GetId) == "function" and select(2, pcall(function() return itemObj:GetId() end)))
 		or (type(data) == "table" and (rawget(data, "id") or rawget(data, "configName"))) or resolvedName
 
-	local cls = K.DetectListingCategory(rawClass, resolvedName, itemId, data, itemObj)
+	local cls = DetectListingCategory(rawClass, resolvedName, itemId, data, itemObj)
 	local name = resolvedName or (itemId and tostring(itemId))
 
-	if K.IsCardsDisabled(cls, name, itemId, data) then
+	if IsCardsDisabled(cls, name, itemId, data) then
 		return
 	end
 
@@ -5647,13 +4282,13 @@ function K.ProcessListing(ownerId, uid, v, key)
 		return
 	end
 
-	local rule, matchedCat = K.FindMatchingRule(cls, name, itemId, itemObj, data)
+	local rule, matchedCat = FindMatchingRule(cls, name, itemId, itemObj, data)
 	if not rule then
 		return
 	end
 	cls = matchedCat or cls
 
-	if K.IsCardsDisabled(cls, name, itemId, data) then
+	if IsCardsDisabled(cls, name, itemId, data) then
 		return
 	end
 
@@ -5662,7 +4297,7 @@ function K.ProcessListing(ownerId, uid, v, key)
 		return
 	end
 
-	local rap = K.GetItemRap(itemObj, cls, itemId, data, name)
+	local rap = GetItemRap(itemObj, cls, itemId, data, name)
 
 	if not MaxPrice(rule, ItemPrice) then
 		return
@@ -5686,14 +4321,14 @@ function K.ProcessListing(ownerId, uid, v, key)
 		if (rap - ItemPrice) * qty < minProfitReq then return end
 	end
 
-	if not Alive or Teleporting or K.IsBuyPaused() or K.IsCardsDisabled(cls, name, itemId, data) then return end
-	K.TeleportToBooth(ownerId)
+	if not Alive or Teleporting or IsBuyPaused() or IsCardsDisabled(cls, name, itemId, data) then return end
+	TeleportToBooth(ownerId)
 	task.wait(0.08)
-	if not Alive or Teleporting or K.IsBuyPaused() or K.IsCardsDisabled(cls, name, itemId, data) then return end
+	if not Alive or Teleporting or IsBuyPaused() or IsCardsDisabled(cls, name, itemId, data) then return end
 
 	local icon = (type(itemObj) == "table" and type(itemObj.GetIcon) == "function" and select(2, pcall(function() return itemObj:GetIcon() end))) or ""
 	Attempted[key] = {ts = os.clock(), ok = false}
-	local bought = K.Purchase(ownerId, uid, qty, name, rap, ItemPrice, icon, cls)
+	local bought = Purchase(ownerId, uid, qty, name, rap, ItemPrice, icon)
 	Attempted[key].ok = bought
 	if bought then
 		DiamondCount = math.max(0, DiamondCount - ItemPrice * qty)
@@ -5703,16 +4338,16 @@ function K.ProcessListing(ownerId, uid, v, key)
 end
 
 ScanBooths = function()
-	if Busy or not Alive or Teleporting or TradeBusy then return end
+	if Busy or not Alive or Teleporting then return end
 	Busy = true
 	BusySince = os.clock()
 	ClearTable(Seen)
 	pcall(function()
-		if K.IsBuyPaused() then
+		if IsBuyPaused() then
 			SetStatus("Закуп на стопе")
 			return
 		end
-		local booths = K.CollectBooths()
+		local booths = CollectBooths()
 		if #booths == 0 then
 			SetStatus("Лавки не найдены (ожидание/хоп)")
 		else
@@ -5720,89 +4355,59 @@ ScanBooths = function()
 		end
 		local lp = LocalPlayer or Players.LocalPlayer
 		for _, b in ipairs(booths) do
-			if not Alive or Teleporting or K.IsBuyPaused() then break end
-			local ownerId = K.OwnerOf(b)
-			if ownerId and lp and ownerId ~= lp.UserId and not K.IsSellerAccount(ownerId) then
+			if not Alive or Teleporting or IsBuyPaused() then break end
+			local ownerId = OwnerOf(b)
+			if ownerId and lp and ownerId ~= lp.UserId then
 				local listings = rawget(b, "Listings")
 				if type(listings) == "table" then
 					for uid, v in next, listings do
-						if not Alive or Teleporting or K.IsBuyPaused() then break end
+						if not Alive or Teleporting or IsBuyPaused() then break end
 						local key = tostring(ownerId) .. ":" .. tostring(uid)
-						Seen[key] = true
-						if not K.IsAttemptedBlocking(key) then
-							K.ProcessListing(ownerId, uid, v, key)
+						if not Seen[key] and not IsAttemptedBlocking(key) and type(v) == "table" then
+							Seen[key] = true
+							ProcessListing(ownerId, uid, v, key)
 						end
 					end
 				end
 			end
-		end
-		for k in next, Attempted do
-			if not Seen[k] then Attempted[k] = nil end
 		end
 	end)
 	Busy = false
 	BusySince = 0
 end
 
--- ============================================================================
--- ЦИКЛЫ ОБНОВЛЕНИЯ БАЛАНСА, СЕРДЦЕБИЕНИЯ МОСТА И СКАНИРОВАНИЯ
--- ============================================================================
-task.spawn(function()
-	while Alive do
-		local bal = K.ReadDiamondBalance()
-		if type(bal) == "number" then
-			DiamondCount = bal
-		end
-		task.wait(0.8)
-	end
-end)
-
--- Сердцебиение в мост ps99_trade_bridge_v1.json каждые ~7 сек + проверка условий перехода к Saller
-task.spawn(function()
-	while Alive do
-		if State.sellerLinkEnabled ~= false then
-			pcall(function()
-				K.SyncSniperHeartbeat(false)
-				K.ProcessSellerBridgeStep()
-			end)
-		end
-		task.wait(BRIDGE_HEARTBEAT_INTERVAL)
-	end
-end)
-
--- Реактивный цикл на случай, если Saller зашёл на наш сервер или открылся трейд
-task.spawn(function()
-	while Alive do
-		if State.sellerLinkEnabled ~= false and not Teleporting and not TradeBusy then
-			pcall(K.ProcessSellerBridgeStep)
-		end
-		task.wait(1.2)
-	end
-end)
-
-task.spawn(function()
-	while Alive do
-		if not Teleporting and not TradeBusy then
-			ScanBooths()
-		end
-		task.wait(SCAN_INTERVAL)
-	end
-end)
-
-local boothFolder = workspace:FindFirstChild("__THINGS") and workspace.__THINGS:FindFirstChild("Booths")
-if boothFolder then
-	Track(boothFolder.ChildAdded:Connect(function()
-		if not Alive or Teleporting or TradeBusy then return end
+local Broadcast = Network:FindFirstChild("Booths_Broadcast")
+if Broadcast and Broadcast:IsA("RemoteEvent") then
+	Track(Broadcast.OnClientEvent:Connect(function()
 		Dirty, DirtyAt = true, os.clock()
 	end))
 end
 
-Track(RunService.Heartbeat:Connect(function()
-	if not Alive or Teleporting or TradeBusy then return end
-	if Dirty and (os.clock() - DirtyAt) >= 0.35 then
-		Dirty = false
-		task.spawn(ScanBooths)
-	end
-end))
+task.defer(ScanBooths)
 
-slog("Загружен", SCRIPT_VERSION, "| Баланс:", DiamondCount, "| Связка Saller:", tostring(State.sellerLinkEnabled ~= false))
+task.spawn(function()
+	local last = 0
+	while Alive do
+		if not Teleporting then
+			local now = os.clock()
+			if (Dirty and now - DirtyAt >= 0.1) or (now - last >= SCAN_INTERVAL) then
+				Dirty = false
+				last = now
+				ScanBooths()
+			end
+		end
+		task.wait(0.1)
+	end
+end)
+
+task.spawn(function()
+	while Alive do
+		if not Busy then
+			local bal = ReadDiamondBalance()
+			if type(bal) == "number" then
+				DiamondCount = bal
+			end
+		end
+		task.wait(1)
+	end
+end)
