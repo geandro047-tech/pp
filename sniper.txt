@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v2.4 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v2.5 Bridge (SHARED SAVES + SALLER BRIDGE + SAFE LUAU)
 -- ============================================================================
-local SCRIPT_VERSION = "v2.4 Lite"
+local SCRIPT_VERSION = "v2.5 Bridge"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -9,6 +9,13 @@ local SCAN_INTERVAL = 1.0
 local MAX_HISTORY = 300
 local HISTORY_ROWS = 120
 local ATTEMPT_RETRY_COOLDOWN = 4
+
+-- Настройки связки с Saller
+local BRIDGE_PATH = "ps99_trade_bridge_v1.json"
+local LOW_BALANCE_THRESHOLD = 20000000 -- 20m: ниже этого порога не ждём пачку
+local BATCH_MIN_ITEMS = 5
+local BATCH_MAX_ITEMS = 10
+local BRIDGE_HEARTBEAT_INTERVAL = 7
 
 local function ClearTable(tbl)
 	if type(tbl) ~= "table" then return end
@@ -103,6 +110,7 @@ end
 local SCRIPT_CANDIDATE_FILES = {
 	"sniper (20) auto-inject.txt",
 	"sniper (20) auto-inject.lua",
+	"sniper (29).txt",
 	"sniper (27).txt",
 	"sniper (20).txt",
 	"sniper (20).lua",
@@ -177,9 +185,12 @@ local Connections = {}
 local GuiRoot = nil
 local MarketGuiRoot = nil
 local Teleporting = false
+local TeleportingToSeller = false
+local TargetSellerJobId = nil
 local HopElapsed = 0
 local BusySince = 0
 local BuyPaused = false
+local TradeBusy = false
 
 local function Track(conn)
 	if conn and type(conn.Disconnect) == "function" then
@@ -496,6 +507,8 @@ local function DefaultState()
 		autoHop = DEFAULT_AUTO_HOP,
 		hopInterval = DEFAULT_HOP_SECONDS,
 		quarantineSeconds = 259200,
+		sellerLinkEnabled = true,
+		sellerBatchTarget = math.random(BATCH_MIN_ITEMS, BATCH_MAX_ITEMS),
 		textColor = {244, 248, 255},
 		updatedAt = 0,
 	}
@@ -559,6 +572,12 @@ local function LoadState()
 	end
 	if type(rawData.autoHop) == "boolean" then
 		d.autoHop = rawData.autoHop
+	end
+	if type(rawData.sellerLinkEnabled) == "boolean" then
+		d.sellerLinkEnabled = rawData.sellerLinkEnabled
+	end
+	if type(rawData.sellerBatchTarget) == "number" and rawData.sellerBatchTarget >= BATCH_MIN_ITEMS and rawData.sellerBatchTarget <= BATCH_MAX_ITEMS then
+		d.sellerBatchTarget = math.floor(rawData.sellerBatchTarget)
 	end
 	if type(rawData.hopInterval) == "number" and rawData.hopInterval >= 10 and rawData.hopInterval <= 3600 then
 		d.hopInterval = math.floor(rawData.hopInterval)
@@ -1270,10 +1289,12 @@ local function ForceTeleportPlaza()
 end
 
 local function DoServerHop()
-	if not Alive or Teleporting then return end
+	if not Alive or Teleporting or TradeBusy then return end
 	Busy = false
 	BusySince = 0
 	Teleporting = true
+	TeleportingToSeller = false
+	TargetSellerJobId = nil
 	HopElapsed = 0
 	ClearTable(Attempted)
 	SaveNow()
@@ -1290,11 +1311,213 @@ local function DoServerHop()
 	end)
 end
 
+-- ============================================================================
+-- МОСТ С SALLER (ps99_trade_bridge_v1.json)
+-- ============================================================================
+local function ReadBridge()
+	if State.sellerLinkEnabled == false then return nil end
+	local raw = ReadJsonFile(BRIDGE_PATH)
+	if type(raw) ~= "table" and type(env.PS99_TRADE_BRIDGE) == "table" then
+		raw = env.PS99_TRADE_BRIDGE
+	end
+	return type(raw) == "table" and raw or nil
+end
+
+local function WriteBridge(patchFn)
+	if State.sellerLinkEnabled == false then return end
+	local bridge = ReadJsonFile(BRIDGE_PATH) or env.PS99_TRADE_BRIDGE or {}
+	if type(patchFn) == "function" then
+		pcall(patchFn, bridge)
+	end
+	env.PS99_TRADE_BRIDGE = bridge
+	WriteJsonFile(BRIDGE_PATH, bridge)
+end
+
+local function GetHistoryItemCount()
+	local total = 0
+	for _, item in ipairs(State.history or {}) do
+		if type(item) == "table" then
+			total += math.max(1, math.floor(tonumber(item.q) or 1))
+		end
+	end
+	return total
+end
+
+local function SyncSniperHeartbeat(markFullServer)
+	if State.sellerLinkEnabled == false then return end
+	local lp = LocalPlayer or Players.LocalPlayer
+	if not lp then return end
+	local now = os.time()
+	local myUid = lp.UserId
+	local myName = lp.Name
+	local myJob = (game.PlaceId == PLAZA_PLACE_ID and type(game.JobId) == "string") and game.JobId or ""
+	local histCnt = GetHistoryItemCount()
+
+	WriteBridge(function(b)
+		b.sniperUserId = myUid
+		b.sniperName = myName
+		b.sniperJobId = myJob
+		b.sniperDiamonds = math.floor(tonumber(DiamondCount) or 0)
+		b.sniperHistoryCount = histCnt
+		b.sniperUpdatedAt = now
+		b.sniperTradeBusy = TradeBusy == true
+		if markFullServer then
+			b.sniperFullAt = now
+		end
+
+		b.activeSnipers = type(b.activeSnipers) == "table" and b.activeSnipers or {}
+		local foundIdx = nil
+		for i = #b.activeSnipers, 1, -1 do
+			local entry = b.activeSnipers[i]
+			local eUid = type(entry) == "table" and tonumber(entry.userId or entry.UserId) or tonumber(entry)
+			local eUpd = type(entry) == "table" and (tonumber(entry.updatedAt) or 0) or 0
+			if not eUid or (eUid ~= myUid and (now - eUpd) > 240) then
+				table.remove(b.activeSnipers, i)
+			elseif eUid == myUid then
+				foundIdx = i
+			end
+		end
+		local rec = {
+			userId = myUid,
+			name = myName,
+			jobId = myJob,
+			diamonds = math.floor(tonumber(DiamondCount) or 0),
+			historyCount = histCnt,
+			updatedAt = now,
+		}
+		if foundIdx then
+			b.activeSnipers[foundIdx] = rec
+		else
+			b.activeSnipers[#b.activeSnipers + 1] = rec
+		end
+	end)
+end
+
+local function IsSellerAccount(uid)
+	if State.sellerLinkEnabled == false then return false end
+	local num = tonumber(uid)
+	if not num or num <= 0 then return false end
+	local bridge = ReadBridge()
+	if not bridge then return false end
+	if tonumber(bridge.sellerUserId) == num then
+		return true
+	end
+	if type(bridge.trustedUserIds) == "table" then
+		for _, tUid in ipairs(bridge.trustedUserIds) do
+			if tonumber(tUid) == num then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function GetPendingPayoutForMe(bridge)
+	if State.sellerLinkEnabled == false or type(bridge) ~= "table" then return nil end
+	local lp = LocalPlayer or Players.LocalPlayer
+	if not lp or type(bridge.pendingPayouts) ~= "table" then return nil end
+	for _, p in ipairs(bridge.pendingPayouts) do
+		if type(p) == "table" and tonumber(p.targetUid) == lp.UserId and (tonumber(p.amount) or 0) > 0 then
+			return p
+		end
+	end
+	return nil
+end
+
+local function FindSellerPlayerOnServer()
+	if State.sellerLinkEnabled == false then return nil end
+	local lp = LocalPlayer or Players.LocalPlayer
+	for _, pl in ipairs(Players:GetPlayers()) do
+		if pl ~= lp and IsSellerAccount(pl.UserId) then
+			return pl
+		end
+	end
+	return nil
+end
+
+local function ShouldGoToSellerNow()
+	if State.sellerLinkEnabled == false then return false, nil, nil end
+	local bridge = ReadBridge()
+	if not bridge then return false, nil, nil end
+
+	local sellerUid = tonumber(bridge.sellerUserId)
+	local sellerJob = tostring(bridge.sellerJobId or "")
+	local sellerUpd = tonumber(bridge.sellerUpdatedAt) or 0
+	if not sellerUid or sellerJob == "" or (os.time() - sellerUpd) > 120 then
+		return false, nil, nil
+	end
+
+	local lp = LocalPlayer or Players.LocalPlayer
+	if lp and sellerUid == lp.UserId then
+		return false, nil, nil
+	end
+
+	local histCount = GetHistoryItemCount()
+	local myPayout = GetPendingPayoutForMe(bridge)
+	local batchTarget = math.clamp(tonumber(State.sellerBatchTarget) or 7, BATCH_MIN_ITEMS, BATCH_MAX_ITEMS)
+
+	local reason = nil
+	if myPayout then
+		reason = "выплата гемов от Saller (" .. Suffix(myPayout.amount) .. ")"
+	elseif histCount > 0 and DiamondCount < LOW_BALANCE_THRESHOLD then
+		reason = string.format("баланс < 20m (%s), сдаю %d шт", Suffix(DiamondCount), histCount)
+	elseif histCount >= batchTarget then
+		reason = string.format("накоплено %d/%d покупок, сдаю Saller", histCount, batchTarget)
+	end
+
+	if not reason then
+		return false, nil, nil
+	end
+	return true, sellerJob, reason
+end
+
+local function TeleportToSellerServer(sellerJobId, reason)
+	if not Alive or Teleporting or TradeBusy or State.sellerLinkEnabled == false then return end
+	local lp = LocalPlayer or Players.LocalPlayer
+	if not lp or type(sellerJobId) ~= "string" or sellerJobId == "" then return end
+	if game.PlaceId == PLAZA_PLACE_ID and game.JobId == sellerJobId then return end
+
+	Busy = false
+	BusySince = 0
+	Teleporting = true
+	TeleportingToSeller = true
+	TargetSellerJobId = sellerJobId
+	HopElapsed = 0
+	ClearTable(Attempted)
+	SaveNow()
+	SyncSniperHeartbeat(false)
+	ArmNextServerLaunch(true)
+	SetStatus("Лечу к Saller: " .. tostring(reason))
+	slog("Телепорт к Saller на JobId:", sellerJobId, "| Причина:", tostring(reason))
+
+	local ok = pcall(function()
+		TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, sellerJobId, lp)
+	end)
+	if not ok then
+		Teleporting = false
+		TeleportingToSeller = false
+		TargetSellerJobId = nil
+		SyncSniperHeartbeat(true)
+	end
+
+	task.delay(7, function()
+		if Alive and Teleporting then
+			Teleporting = false
+			TeleportingToSeller = false
+			TargetSellerJobId = nil
+			pcall(RefreshUI)
+		end
+	end)
+end
+
 if TeleportService and TeleportService.TeleportInitFailed then
 	Track(TeleportService.TeleportInitFailed:Connect(function(player, result)
 		local lp = LocalPlayer or Players.LocalPlayer
 		if lp and player == lp then
+			local wasSellerTp = TeleportingToSeller
 			Teleporting = false
+			TeleportingToSeller = false
+			TargetSellerJobId = nil
 			HopElapsed = 0
 			Hopper.failStreak = math.min((Hopper.failStreak or 0) + 1, 8)
 			if Hopper.lastJob then
@@ -1302,10 +1525,18 @@ if TeleportService and TeleportService.TeleportInitFailed then
 				Hopper.lastJob = nil
 			end
 			ArmNextServerLaunch(true)
+
+			if wasSellerTp then
+				SyncSniperHeartbeat(true)
+				SetStatus("Сервер Saller полон (" .. tostring(result) .. "), жду свободный слот...")
+				swarn("Не удалось зайти на сервер Saller (sniperFullAt обновлён):", tostring(result))
+				return
+			end
+
 			SetStatus("Телепорт отклонён (" .. tostring(result) .. "), быстрый ретрай...")
 			local backoff = math.min(2.5 + Hopper.failStreak * 1.5, 12)
 			task.delay(backoff, function()
-				if Alive and State.autoHop and not Teleporting then
+				if Alive and State.autoHop and not Teleporting and not TradeBusy then
 					task.spawn(DoServerHop)
 				end
 			end)
@@ -1943,6 +2174,7 @@ function Presets:Load()
 			itemLimits = self:Clone(State.itemLimits),
 			autoHop = State.autoHop, hopInterval = State.hopInterval,
 			optimized = State.optimized, blockDuration = Quarantine.Duration,
+			sellerLinkEnabled = State.sellerLinkEnabled ~= false,
 			textColor = self:Clone(State.textColor)
 		}
 		createdDefault = true
@@ -1967,6 +2199,7 @@ function Presets:Snapshot()
 		hopInterval = State.hopInterval,
 		optimized = State.optimized,
 		blockDuration = Quarantine.Duration,
+		sellerLinkEnabled = State.sellerLinkEnabled ~= false,
 		textColor = self:Clone(State.textColor)
 	}
 end
@@ -2007,6 +2240,9 @@ function Presets:Apply(name, silentSave)
 	State.autoHop = preset.autoHop ~= false
 	State.hopInterval = math.clamp(tonumber(preset.hopInterval) or DEFAULT_HOP_SECONDS, 10, 3600)
 	State.optimized = preset.optimized == true
+	if type(preset.sellerLinkEnabled) == "boolean" then
+		State.sellerLinkEnabled = preset.sellerLinkEnabled
+	end
 	Quarantine.Duration = math.clamp(tonumber(preset.blockDuration) or 259200, 172800, 259200)
 	State.quarantineSeconds = Quarantine.Duration
 	if type(preset.textColor) == "table" and #preset.textColor >= 3 then
@@ -2072,6 +2308,7 @@ function Presets:ResetDefault()
 		itemLimits = {},
 		autoHop = DEFAULT_AUTO_HOP, hopInterval = DEFAULT_HOP_SECONDS,
 		optimized = false, blockDuration = 259200,
+		sellerLinkEnabled = true,
 		textColor = {244, 248, 255}
 	}
 	self:Save()
@@ -2115,6 +2352,7 @@ local Theme = {
 	off = Color3.fromRGB(48, 54, 63),
 	red = Color3.fromRGB(224, 84, 94),
 	blue = Color3.fromRGB(86, 140, 214),
+	orange = Color3.fromRGB(230, 145, 56),
 	muted = Color3.fromRGB(130, 140, 154),
 }
 
@@ -2334,7 +2572,6 @@ local function IconLayers(p)
 	return function(c) for _, o in ipairs(parts) do o.BackgroundColor3 = c end end
 end
 
--- Генерация базового имени и всех вариаций для петов (Golden, Rainbow, Shiny)
 local function BuildPetVariants(baseName)
 	local clean = tostring(baseName or ""):gsub("^%s+", ""):gsub("%s+$", "")
 	if clean == "" then return {} end
@@ -2528,6 +2765,22 @@ local function BuildUI()
 		if PresetsReady then pcall(function() Presets:SaveActive() end) end
 	end)
 
+	-- Кнопка/тумблер отключения связки с Saller
+	ToggleRow(ctl, "Связка с Saller (мост)", ctlOrd(), function() return State.sellerLinkEnabled ~= false end, function(v)
+		State.sellerLinkEnabled = v
+		TeleportingToSeller = false
+		TargetSellerJobId = nil
+		SaveNow()
+		if v then
+			SyncSniperHeartbeat(false)
+			SetStatus("Связка с Saller включена")
+		else
+			SetStatus("Связка с Saller отключена (автономный режим)")
+		end
+		if PresetsReady then pcall(function() Presets:SaveActive() end) end
+		pcall(RefreshUI)
+	end)
+
 	local hopRow = New("Frame", {Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, LayoutOrder = ctlOrd()}, ctl)
 	Lbl(hopRow, "Интервал хопа, сек", 12, {Size = UDim2.new(1, -140, 1, 0)}, true)
 	local intervalBox = Box(hopRow, tostring(State.hopInterval or DEFAULT_HOP_SECONDS), {
@@ -2567,6 +2820,7 @@ local function BuildUI()
 			end
 			ClearHistoryRows()
 			SaveNow()
+			SyncSniperHeartbeat(false)
 			pcall(RebuildFilterList)
 		else
 			resetArmedAt = os.clock()
@@ -2584,6 +2838,7 @@ local function BuildUI()
 	statusLbl.LayoutOrder = statusOrd()
 	statusLbl.Parent = statusCard
 	local balanceVal = InfoRow(statusCard, "Баланс", statusOrd())
+	local sellerLinkVal = InfoRow(statusCard, "Saller / Батч", statusOrd())
 	local hopVal = InfoRow(statusCard, "До хопа", statusOrd())
 	local serversVal = InfoRow(statusCard, "Время сессии", statusOrd())
 
@@ -3367,6 +3622,16 @@ local function BuildUI()
 
 			statusLbl.Text = StatusLine
 			balanceVal.Text = Suffix(DiamondCount)
+
+			if State.sellerLinkEnabled == false then
+				sellerLinkVal.Text = "выкл (автономно)"
+			else
+				local hCnt = GetHistoryItemCount()
+				local bTgt = math.clamp(tonumber(State.sellerBatchTarget) or 7, BATCH_MIN_ITEMS, BATCH_MAX_ITEMS)
+				local modeTag = (DiamondCount < LOW_BALANCE_THRESHOLD) and "<20m" or ("/" .. tostring(bTgt))
+				sellerLinkVal.Text = string.format("ВКЛ | %d%s шт", hCnt, modeTag)
+			end
+
 			hopVal.Text = State.autoHop and (tostring(left) .. "с") or "выкл"
 			serversVal.Text = string.format("%ds", math.floor(os.time() - (s.startedAt or os.time())))
 
@@ -3378,7 +3643,11 @@ local function BuildUI()
 
 			resetBtn.Text = (os.clock() - resetArmedAt < 3) and "Точно сбросить? Ещё раз" or "Сбросить статистику"
 
-			if Teleporting then
+			if TradeBusy then
+				badgeTxt.Text = "TRADE"
+				badgeTxt.TextColor3 = Theme.orange
+				badgeDot.BackgroundColor3 = Theme.orange
+			elseif Teleporting then
 				badgeTxt.Text = "HOP..."
 				badgeTxt.TextColor3 = Theme.blue
 				badgeDot.BackgroundColor3 = Theme.blue
@@ -3628,7 +3897,7 @@ Track(RunService.Heartbeat:Connect(function(dt)
 	end
 
 	local interval = tonumber(State.hopInterval) or DEFAULT_HOP_SECONDS
-	if State.autoHop and not Teleporting then
+	if State.autoHop and not Teleporting and not TradeBusy then
 		HopElapsed += dt
 		if HopElapsed >= interval then
 			HopElapsed = 0
@@ -3656,7 +3925,7 @@ task.spawn(function()
 end)
 
 -- ============================================================================
--- ЛОГИКА СКАНИРОВАНИЯ И ПОКУПКИ В TRADING PLAZA
+-- ЛОГИКА СКАНИРОВАНИЯ, ПОКУПКИ И ТРЕЙДОВ С SALLER В TRADING PLAZA
 -- ============================================================================
 if game.PlaceId ~= PLAZA_PLACE_ID then
 	SetStatus("Не в Trading Plaza — телепортирую...")
@@ -3720,6 +3989,24 @@ if ClientLib and type(require) == "function" then
 	end
 end
 
+local SaveMod = nil
+if ClientLib and type(require) == "function" then
+	local m = ClientLib:FindFirstChild("Save")
+	if m then
+		local okReq, mod = pcall(require, m)
+		if okReq then SaveMod = mod end
+	end
+end
+
+local TradingCmds = nil
+if ClientLib and type(require) == "function" then
+	local m = ClientLib:FindFirstChild("TradingCmds")
+	if m then
+		local okReq, mod = pcall(require, m)
+		if okReq then TradingCmds = mod end
+	end
+end
+
 local Network = ReplicatedStorage and (ReplicatedStorage:FindFirstChild("Network") or ReplicatedStorage:WaitForChild("Network", 15))
 local PurchaseThing = Network and (Network:FindFirstChild("Booths_RequestPurchase") or Network:WaitForChild("Booths_RequestPurchase", 15))
 
@@ -3756,9 +4043,656 @@ end
 
 slog("Баланс гемов:", DiamondCount)
 SetStatus("Снайпер активен")
+SyncSniperHeartbeat(false)
 
+-- ============================================================================
+-- ТОРГОВЫЕ РЕМОУТЫ, ВЫСТАВЛЕНИЕ ИЗ ИСТОРИИ ПОКУПОК И ОЧИСТКА ПОСЛЕ ТРЕЙДА
+-- ============================================================================
+local CachedNetDesc = nil
+local function GetNetDesc()
+	if CachedNetDesc then return CachedNetDesc end
+	local ok, all = pcall(function() return Network:GetDescendants() end)
+	CachedNetDesc = (ok and type(all) == "table") and all or {}
+	return CachedNetDesc
+end
+
+local function FindTradeRemote(exactNames, patterns)
+	local all = GetNetDesc()
+	for _, ex in ipairs(exactNames or {}) do
+		for _, inst in ipairs(all) do
+			if typeof(inst) == "Instance" and (inst:IsA("RemoteFunction") or inst:IsA("RemoteEvent")) and inst.Name == ex then
+				return inst
+			end
+		end
+	end
+	for _, pat in ipairs(patterns or {}) do
+		local lowPat = pat:lower()
+		for _, inst in ipairs(all) do
+			if typeof(inst) == "Instance" and (inst:IsA("RemoteFunction") or inst:IsA("RemoteEvent")) and inst.Name:lower():find(lowPat, 1, true) then
+				return inst
+			end
+		end
+	end
+	return nil
+end
+
+local TradeRemotes = {
+	Request = FindTradeRemote({ "Server: Trading: Request", "Trading: Request", "Trading_Request" }, { "trading: request", "trading_request", "trading/request" }),
+	Accept = FindTradeRemote({ "Server: Trading: Accept", "Trading: Accept", "Trading_Accept", "Server: Trading: Incoming" }, { "trading: accept", "trading_accept", "trading: incoming" }),
+	SetItem = FindTradeRemote({ "Server: Trading: Set Item", "Trading: Set Item", "Trading_SetItem", "Server: Trading: Add Item" }, { "trading: set item", "trading: add item", "setitem", "additem" }),
+	SetReady = FindTradeRemote({ "Server: Trading: Set Ready", "Trading: Set Ready", "Trading_SetReady" }, { "trading: set ready", "setready" }),
+	SetConfirmed = FindTradeRemote({ "Server: Trading: Set Confirmed", "Trading: Set Confirmed", "Trading_SetConfirmed" }, { "trading: set confirmed", "setconfirmed" }),
+	Alive = FindTradeRemote({ "Server: Trading: Alive", "Trading: Alive", "Trading_Alive" }, { "trading: alive" }),
+	Decline = FindTradeRemote({ "Server: Trading: Decline", "Trading: Decline", "Trading_Decline" }, { "trading: decline", "trading: reject" }),
+}
+
+local function FireOrInvokeTrade(remote, ...)
+	if typeof(remote) ~= "Instance" then return false, nil end
+	local args = { ... }
+	if remote:IsA("RemoteFunction") then
+		return pcall(function() return remote:InvokeServer(UnpackFn(args)) end)
+	elseif remote:IsA("RemoteEvent") then
+		local ok = pcall(function() remote:FireServer(UnpackFn(args)) end)
+		return ok, ok
+	end
+	return false, nil
+end
+
+local ActiveTradeId = nil
+local ActivePartnerId = nil
+local PartnerReady = false
+local PartnerConfirmed = false
+local SelfReadySent = false
+local SelfConfirmedSent = false
+local LastTradeRequestSentAt = 0
+local TradeCompletedCooldownUntil = 0
+
+local function ExtractUserIdFromArg(val)
+	if type(val) == "number" then
+		local n = math.floor(val)
+		if n > 100000 then return n end
+	elseif type(val) == "string" then
+		local num = tonumber(val:match("%d+"))
+		if num and num > 100000 then return num end
+		local pl = Players:FindFirstChild(val)
+		if pl then return pl.UserId end
+	elseif typeof(val) == "Instance" and val:IsA("Player") then
+		return val.UserId
+	elseif type(val) == "table" then
+		for _, k in ipairs({ "UserId", "userId", "PlayerId", "playerId", "SenderId", "senderId", "FromId", "fromId", "PartnerId", "partnerId" }) do
+			local d = rawget(val, k)
+			if d ~= nil then
+				local num = tonumber(tostring(d):match("%d+"))
+				if num and num > 100000 then return num end
+			end
+		end
+		for _, k in ipairs({ "Player", "Sender", "User", "From", "Initiator", "Partner", "player", "sender" }) do
+			local sub = rawget(val, k)
+			if sub ~= nil then
+				local found = ExtractUserIdFromArg(sub)
+				if found then return found end
+			end
+		end
+	end
+	return nil
+end
+
+local function ExtractSessionIdFromArgs(...)
+	for i = 1, select("#", ...) do
+		local a = select(i, ...)
+		if type(a) == "number" and a > 0 and a < 1e12 then
+			return math.floor(a)
+		elseif type(a) == "string" and #a > 0 and #a < 64 and not a:match("^%d+$") then
+			return a
+		elseif type(a) == "table" then
+			for _, k in ipairs({ "tradeId", "TradeId", "id", "Id", "sessionId", "SessionId", "guid", "GUID" }) do
+				local v = rawget(a, k)
+				if type(v) == "number" and v > 0 then return math.floor(v) end
+				if type(v) == "string" and v ~= "" then return v end
+			end
+		end
+	end
+	return ActiveTradeId
+end
+
+local function IsTradeWindowVisible()
+	local lp = LocalPlayer or Players.LocalPlayer
+	local containers = {}
+	if lp then
+		local okPg, pg = pcall(function() return lp:FindFirstChildOfClass("PlayerGui") end)
+		if okPg and pg then containers[#containers + 1] = pg end
+	end
+	if CoreGui then containers[#containers + 1] = CoreGui end
+
+	for _, root in ipairs(containers) do
+		local ok, chList = pcall(function() return root:GetChildren() end)
+		if ok and type(chList) == "table" then
+			for _, g in ipairs(chList) do
+				if typeof(g) == "Instance" and g ~= GuiRoot then
+					local low = tostring(g.Name or ""):lower()
+					if low:find("trade", 1, true) then
+						if g:IsA("ScreenGui") and g.Enabled then return true end
+						if g:IsA("GuiObject") and g.Visible then return true end
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function CaptureInventorySnapshot()
+	local snap = {}
+	if not SaveMod or type(SaveMod.Get) ~= "function" then return snap end
+	local ok, saveData = pcall(SaveMod.Get)
+	local inv = ok and type(saveData) == "table" and saveData.Inventory or nil
+	if type(inv) ~= "table" then return snap end
+
+	for rawCat, itemsByUid in pairs(inv) do
+		if type(itemsByUid) == "table" then
+			for uid, itemData in pairs(itemsByUid) do
+				if type(itemData) == "table" then
+					local baseId = tostring(itemData.id or itemData.Name or "")
+					local tn = tonumber(itemData.tn or itemData.Tier or itemData.tier)
+					local fullName = baseId
+					if tn and tn > 1 and not baseId:match("%s+[IVX]+$") and not baseId:match("%s+%d+$") then
+						local rMap = {[2] = " II", [3] = " III", [4] = " IV", [5] = " V", [6] = " VI", [7] = " VII", [8] = " VIII", [9] = " IX", [10] = " X", [11] = " XI"}
+						fullName = baseId .. (rMap[tn] or (" " .. tostring(tn)))
+					end
+					if itemData.sh == true and not fullName:lower():find("shiny", 1, true) then
+						fullName = "Shiny " .. fullName
+					end
+					if tonumber(itemData.pt) == 1 and not fullName:lower():find("golden", 1, true) then
+						fullName = "Golden " .. fullName
+					elseif tonumber(itemData.pt) == 2 and not fullName:lower():find("rainbow", 1, true) then
+						fullName = "Rainbow " .. fullName
+					end
+
+					snap[tostring(uid)] = {
+						uid = tostring(uid),
+						rawCategory = tostring(rawCat),
+						normCategory = NormalizeClass(rawCat) or tostring(rawCat),
+						baseId = baseId,
+						fullName = fullName,
+						amount = math.max(1, math.floor(tonumber(itemData._am or itemData.Amount) or 1)),
+					}
+				end
+			end
+		end
+	end
+	return snap
+end
+
+-- Собираем из инвентаря предметы, соответствующие «Листу истории покупок»
+local function BuildTradeOfferPlanFromHistory()
+	local snap = CaptureInventorySnapshot()
+	local neededByNormName = {}
+	for _, rec in ipairs(State.history or {}) do
+		if type(rec) == "table" and rec.n then
+			local nk = MarketSync:NormalizeName(rec.n)
+			if nk ~= "" then
+				neededByNormName[nk] = (neededByNormName[nk] or 0) + math.max(1, math.floor(tonumber(rec.q) or 1))
+			end
+		end
+	end
+
+	local plan = {}
+	for uid, info in pairs(snap) do
+		local nFull = MarketSync:NormalizeName(info.fullName)
+		local nBase = MarketSync:NormalizeName(info.baseId)
+		local matchedKey = nil
+		if neededByNormName[nFull] and neededByNormName[nFull] > 0 then
+			matchedKey = nFull
+		elseif neededByNormName[nBase] and neededByNormName[nBase] > 0 then
+			matchedKey = nBase
+		end
+
+		if matchedKey then
+			local takeAmt = math.min(info.amount, neededByNormName[matchedKey])
+			if takeAmt > 0 then
+				neededByNormName[matchedKey] -= takeAmt
+				plan[#plan + 1] = {
+					uid = uid,
+					rawCategory = info.rawCategory,
+					normCategory = info.normCategory,
+					name = info.fullName,
+					amount = takeAmt,
+				}
+			end
+		end
+	end
+	return plan
+end
+
+local function OfferSingleItemInTrade(tradeId, entry)
+	local sent = false
+	if TradingCmds then
+		for _, fnName in ipairs({ "SetItem", "AddItem", "OfferItem", "SetSlot" }) do
+			local fn = rawget(TradingCmds, fnName)
+			if type(fn) == "function" then
+				local ok1 = pcall(fn, TradingCmds, entry.rawCategory, entry.uid, entry.amount)
+				local ok2 = pcall(fn, entry.rawCategory, entry.uid, entry.amount)
+				local ok3 = pcall(fn, TradingCmds, entry.uid, entry.amount)
+				if ok1 or ok2 or ok3 then
+					sent = true
+					break
+				end
+			end
+		end
+	end
+	if not sent and TradeRemotes.SetItem then
+		if tradeId ~= nil then
+			if FireOrInvokeTrade(TradeRemotes.SetItem, tradeId, entry.rawCategory, entry.uid, entry.amount) then sent = true end
+			if not sent and FireOrInvokeTrade(TradeRemotes.SetItem, tradeId, entry.uid, entry.amount) then sent = true end
+		end
+		if not sent and FireOrInvokeTrade(TradeRemotes.SetItem, entry.rawCategory, entry.uid, entry.amount) then sent = true end
+		if not sent and FireOrInvokeTrade(TradeRemotes.SetItem, entry.uid, entry.amount) then sent = true end
+	end
+	return sent
+end
+
+local function SendSniperTradeReady(tradeId)
+	local sent = false
+	if TradingCmds then
+		for _, fnName in ipairs({ "SetReady", "Ready", "ToggleReady" }) do
+			local fn = rawget(TradingCmds, fnName)
+			if type(fn) == "function" then
+				pcall(fn, TradingCmds, true)
+				pcall(fn, true)
+				sent = true
+			end
+		end
+	end
+	if TradeRemotes.SetReady then
+		if tradeId ~= nil then
+			if FireOrInvokeTrade(TradeRemotes.SetReady, tradeId, true, 2) then sent = true end
+			if FireOrInvokeTrade(TradeRemotes.SetReady, tradeId, true) then sent = true end
+		end
+		if FireOrInvokeTrade(TradeRemotes.SetReady, true, 2) then sent = true end
+		if FireOrInvokeTrade(TradeRemotes.SetReady, true) then sent = true end
+	end
+	return sent
+end
+
+local function SendSniperTradeConfirm(tradeId)
+	local sent = false
+	if TradingCmds then
+		for _, fnName in ipairs({ "SetConfirmed", "Confirm", "Accept" }) do
+			local fn = rawget(TradingCmds, fnName)
+			if type(fn) == "function" then
+				pcall(fn, TradingCmds, true)
+				pcall(fn, true)
+				sent = true
+			end
+		end
+	end
+	if TradeRemotes.SetConfirmed then
+		if tradeId ~= nil then
+			if FireOrInvokeTrade(TradeRemotes.SetConfirmed, tradeId, true, 2) then sent = true end
+			if FireOrInvokeTrade(TradeRemotes.SetConfirmed, tradeId, true) then sent = true end
+		end
+		if FireOrInvokeTrade(TradeRemotes.SetConfirmed, true, 2) then sent = true end
+		if FireOrInvokeTrade(TradeRemotes.SetConfirmed, true) then sent = true end
+	end
+	return sent
+end
+
+-- Очистка истории покупок ТОЛЬКО после подтверждённого завершения трейда
+local function ClearPurchaseHistoryAfterTrade()
+	State.history = {}
+	State.stats.bought = 0
+	State.stats.spent = 0
+	State.stats.rap = 0
+	State.sellerBatchTarget = math.random(BATCH_MIN_ITEMS, BATCH_MAX_ITEMS)
+	ClearHistoryRows()
+	SaveNow()
+	SyncSniperHeartbeat(false)
+	pcall(RefreshUI)
+	slog("История покупок полностью очищена после успешного трейда с Saller. Новый таргет батча:", State.sellerBatchTarget)
+end
+
+local function RunSniperTradeSession(partnerUid, tradeId)
+	if State.sellerLinkEnabled == false then return end
+	if not IsSellerAccount(partnerUid) then
+		swarn("Отклонён трейд с неавторизованным игроком:", tostring(partnerUid))
+		if tradeId and TradeRemotes.Decline then
+			pcall(function() FireOrInvokeTrade(TradeRemotes.Decline, tradeId) end)
+		end
+		return
+	end
+
+	if TradeBusy then
+		if tradeId ~= nil then ActiveTradeId = tradeId end
+		if partnerUid ~= nil then ActivePartnerId = partnerUid end
+		return
+	end
+
+	TradeBusy = true
+	ActivePartnerId = partnerUid
+	ActiveTradeId = tradeId or ActiveTradeId
+	PartnerReady = false
+	PartnerConfirmed = false
+	SelfReadySent = false
+	SelfConfirmedSent = false
+	SyncSniperHeartbeat(false)
+	pcall(RefreshUI)
+
+	local beforeSnap = CaptureInventorySnapshot()
+	local beforeGems = DiamondCount
+	local offerPlan = BuildTradeOfferPlanFromHistory()
+	local offeredUids = {}
+	local itemsPlaced = false
+	local startClock = os.clock()
+	local lastOfferAttempt = 0
+	local lastReadyAttempt = 0
+	local lastConfirmAttempt = 0
+	local lastAliveAttempt = 0
+
+	SetStatus(string.format("Трейд с Saller (%d): выставляю %d поз. из истории...", partnerUid, #offerPlan))
+	slog("Начат трейд с Saller:", partnerUid, "| Позиций к сдаче:", #offerPlan)
+
+	pcall(function()
+		while Alive and State.sellerLinkEnabled ~= false and (os.clock() - startClock) < 140 do
+			local guiOpen = IsTradeWindowVisible()
+
+			if ActiveTradeId and TradeRemotes.Alive and (os.clock() - lastAliveAttempt) >= 1.0 then
+				lastAliveAttempt = os.clock()
+				FireOrInvokeTrade(TradeRemotes.Alive, ActiveTradeId, os.clock())
+			end
+
+			-- Выставляем все предметы из истории покупок с защитой от дублей
+			if (guiOpen or ActiveTradeId ~= nil) and not itemsPlaced and (os.clock() - lastOfferAttempt) >= 1.2 then
+				lastOfferAttempt = os.clock()
+				if #offerPlan == 0 then
+					itemsPlaced = true
+				else
+					local placedThisPass = 0
+					for _, entry in ipairs(offerPlan) do
+						if not offeredUids[entry.uid] then
+							if OfferSingleItemInTrade(ActiveTradeId, entry) then
+								offeredUids[entry.uid] = true
+								placedThisPass += 1
+								task.wait(0.18)
+							end
+						else
+							placedThisPass += 1
+						end
+					end
+					if placedThisPass >= #offerPlan then
+						itemsPlaced = true
+						slog("Все предметы из истории покупок выставлены в трейд:", placedThisPass)
+					end
+				end
+			end
+
+			-- Шаг Ready
+			if itemsPlaced and (guiOpen or ActiveTradeId ~= nil) and (os.clock() - lastReadyAttempt) >= 1.2 then
+				lastReadyAttempt = os.clock()
+				if SendSniperTradeReady(ActiveTradeId) then
+					SelfReadySent = true
+				end
+			end
+
+			-- Шаг Confirm
+			if SelfReadySent and (guiOpen or ActiveTradeId ~= nil or PartnerConfirmed) and (os.clock() - lastConfirmAttempt) >= 1.2 then
+				lastConfirmAttempt = os.clock()
+				if SendSniperTradeConfirm(ActiveTradeId) then
+					SelfConfirmedSent = true
+				end
+			end
+
+			if not guiOpen and SelfReadySent and SelfConfirmedSent and (os.clock() - startClock) > 2.5 then
+				break
+			end
+			if not guiOpen and ActiveTradeId == nil and (os.clock() - startClock) > 12 then
+				break
+			end
+			task.wait(0.4)
+		end
+	end)
+
+	task.wait(1.0)
+	local afterSnap = CaptureInventorySnapshot()
+	local newBal = ReadDiamondBalance()
+	if type(newBal) == "number" then DiamondCount = newBal end
+
+	-- Проверяем реальное списание предметов из инвентаря или получение выплаты гемов
+	local itemsActuallyTransferred = false
+	for _, entry in ipairs(offerPlan) do
+		local b = beforeSnap[entry.uid]
+		local a = afterSnap[entry.uid]
+		if b and (not a or a.amount < b.amount) then
+			itemsActuallyTransferred = true
+			break
+		end
+	end
+	local gemsReceived = (DiamondCount > beforeGems + 1000)
+
+	if (#offerPlan > 0 and itemsActuallyTransferred) or (#offerPlan == 0 and SelfConfirmedSent and gemsReceived) then
+		ClearPurchaseHistoryAfterTrade()
+		SetStatus("Трейд с Saller завершён! История очищена, возврат к поиску...")
+	else
+		swarn("Трейд прерван/отменён до подтверждения — история покупок сохранена!")
+		SetStatus("Трейд не завершён — история покупок сохранена")
+	end
+
+	ActiveTradeId = nil
+	ActivePartnerId = nil
+	PartnerReady = false
+	PartnerConfirmed = false
+	SelfReadySent = false
+	SelfConfirmedSent = false
+	TradeBusy = false
+	TradeCompletedCooldownUntil = os.clock() + 10
+	SyncSniperHeartbeat(false)
+	pcall(RefreshUI)
+
+	-- Сразу уходим искать выгодные лоты, если saller на том же сервере и всё сдано
+	if GetHistoryItemCount() == 0 and State.autoHop and not Teleporting then
+		task.delay(1.5, function()
+			if Alive and not TradeBusy and not Teleporting and GetHistoryItemCount() == 0 then
+				DoServerHop()
+			end
+		end)
+	end
+end
+
+local function ClickAcceptTradeButtonInGui()
+	local lp = LocalPlayer or Players.LocalPlayer
+	if not lp then return false end
+	local okPg, pg = pcall(function() return lp:FindFirstChildOfClass("PlayerGui") end)
+	if not okPg or not pg then return false end
+	for _, g in ipairs(pg:GetChildren()) do
+		if typeof(g) == "Instance" and g ~= GuiRoot then
+			local low = tostring(g.Name or ""):lower()
+			if (low:find("trade", 1, true) or low:find("prompt", 1, true) or low:find("notif", 1, true))
+				and ((g:IsA("ScreenGui") and g.Enabled) or (g:IsA("GuiObject") and g.Visible)) then
+				for _, btn in ipairs(g:GetDescendants()) do
+					if typeof(btn) == "Instance" and (btn:IsA("TextButton") or btn:IsA("ImageButton")) and btn.Visible then
+						local bName = tostring(btn.Name or ""):lower()
+						local bTxt = btn:IsA("TextButton") and tostring(btn.Text or ""):lower() or ""
+						if bName:find("accept", 1, true) or bName:find("yes", 1, true) or bTxt:find("accept", 1, true) or bTxt:find("прин", 1, true) then
+							if type(firesignal) == "function" then
+								pcall(firesignal, btn.MouseButton1Click)
+								pcall(firesignal, btn.Activated)
+								return true
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function AcceptIncomingTradeFromSeller(senderUid, sessionId)
+	local pl = Players:GetPlayerByUserId(senderUid)
+	if TradingCmds then
+		for _, fnName in ipairs({ "Accept", "AcceptRequest", "Join", "Open", "Respond", "SetAccepted" }) do
+			local fn = rawget(TradingCmds, fnName)
+			if type(fn) == "function" then
+				if pl then
+					pcall(fn, TradingCmds, pl, true)
+					pcall(fn, TradingCmds, pl)
+					pcall(fn, pl, true)
+					pcall(fn, pl)
+				end
+				if sessionId ~= nil then
+					pcall(fn, TradingCmds, sessionId, true)
+					pcall(fn, TradingCmds, sessionId)
+					pcall(fn, sessionId, true)
+					pcall(fn, sessionId)
+				end
+			end
+		end
+	end
+	if TradeRemotes.Accept then
+		if sessionId ~= nil then
+			FireOrInvokeTrade(TradeRemotes.Accept, sessionId, true)
+			FireOrInvokeTrade(TradeRemotes.Accept, sessionId)
+			if pl then FireOrInvokeTrade(TradeRemotes.Accept, pl, sessionId) end
+		end
+		if pl then
+			FireOrInvokeTrade(TradeRemotes.Accept, pl, true)
+			FireOrInvokeTrade(TradeRemotes.Accept, pl)
+			FireOrInvokeTrade(TradeRemotes.Accept, pl.UserId, true)
+			FireOrInvokeTrade(TradeRemotes.Accept, pl.UserId)
+		end
+	end
+	ClickAcceptTradeButtonInGui()
+end
+
+local function SendTradeRequestToSeller(sellerPlayer)
+	if typeof(sellerPlayer) ~= "Instance" or not sellerPlayer.UserId then return false end
+	if TradingCmds then
+		for _, fnName in ipairs({ "Request", "SendRequest", "Invite" }) do
+			local fn = rawget(TradingCmds, fnName)
+			if type(fn) == "function" then
+				local ok, res = pcall(fn, TradingCmds, sellerPlayer)
+				if not ok then ok, res = pcall(fn, sellerPlayer) end
+				if ok then
+					local sid = ExtractSessionIdFromArgs(res)
+					if sid ~= nil then ActiveTradeId = sid end
+					return true
+				end
+			end
+		end
+	end
+	if TradeRemotes.Request then
+		local ok, res = FireOrInvokeTrade(TradeRemotes.Request, sellerPlayer)
+		if ok then
+			local sid = ExtractSessionIdFromArgs(res)
+			if sid ~= nil then ActiveTradeId = sid end
+			return true
+		end
+	end
+	return false
+end
+
+-- Слушатели входящих трейдов от Saller (в т.ч. при случайном пересечении на одном сервере)
+pcall(function()
+	for _, inst in ipairs(GetNetDesc()) do
+		if typeof(inst) == "Instance" and inst:IsA("RemoteEvent") then
+			local low = inst.Name:lower()
+			if low:find("trad", 1, true) and (low:find("request", 1, true) or low:find("created", 1, true) or low:find("incoming", 1, true) or low:find("invite", 1, true) or low:find("prompt", 1, true) or low:find("open", 1, true)) then
+				Track(inst.OnClientEvent:Connect(function(a1, a2, a3, a4)
+					if not Alive or State.sellerLinkEnabled == false then return end
+					local uid = ExtractUserIdFromArg(a1) or ExtractUserIdFromArg(a2) or ExtractUserIdFromArg(a3) or ExtractUserIdFromArg(a4)
+					local sid = ExtractSessionIdFromArgs(a1, a2, a3, a4)
+					if sid ~= nil then ActiveTradeId = sid end
+					if not uid then
+						local sPl = FindSellerPlayerOnServer()
+						uid = sPl and sPl.UserId or nil
+					end
+					if uid and IsSellerAccount(uid) then
+						AcceptIncomingTradeFromSeller(uid, sid)
+						if not TradeBusy then
+							task.spawn(function() RunSniperTradeSession(uid, sid) end)
+						end
+					elseif uid and sid and TradeRemotes.Decline then
+						pcall(function() FireOrInvokeTrade(TradeRemotes.Decline, sid) end)
+					end
+				end))
+			elseif low:find("trad", 1, true) and (low:find("set ready", 1, true) or low:find("setready", 1, true) or low:find("ready", 1, true)) then
+				Track(inst.OnClientEvent:Connect(function(a1, a2, a3, a4)
+					if State.sellerLinkEnabled == false then return end
+					local sid = ExtractSessionIdFromArgs(a1, a2, a3, a4)
+					if sid ~= nil then ActiveTradeId = sid end
+					local uid = ExtractUserIdFromArg(a1) or ExtractUserIdFromArg(a2) or ExtractUserIdFromArg(a3) or ExtractUserIdFromArg(a4)
+					local lp = LocalPlayer or Players.LocalPlayer
+					if not lp or not uid or uid ~= lp.UserId then
+						PartnerReady = true
+					end
+				end))
+			elseif low:find("trad", 1, true) and (low:find("set confirmed", 1, true) or low:find("setconfirmed", 1, true) or low:find("confirm", 1, true)) then
+				Track(inst.OnClientEvent:Connect(function(a1, a2, a3, a4)
+					if State.sellerLinkEnabled == false then return end
+					local sid = ExtractSessionIdFromArgs(a1, a2, a3, a4)
+					if sid ~= nil then ActiveTradeId = sid end
+					local uid = ExtractUserIdFromArg(a1) or ExtractUserIdFromArg(a2) or ExtractUserIdFromArg(a3) or ExtractUserIdFromArg(a4)
+					local lp = LocalPlayer or Players.LocalPlayer
+					if not lp or not uid or uid ~= lp.UserId then
+						PartnerReady = true
+						PartnerConfirmed = true
+					end
+				end))
+			elseif low:find("trad", 1, true) and (low:find("destroyed", 1, true) or low:find("executing", 1, true) or low:find("completed", 1, true) or low:find("closed", 1, true)) then
+				Track(inst.OnClientEvent:Connect(function()
+					ActiveTradeId = nil
+					PartnerReady = false
+					PartnerConfirmed = false
+					SelfReadySent = false
+					SelfConfirmedSent = false
+				end))
+			end
+		end
+	end
+end)
+
+local function ProcessSellerBridgeStep()
+	if not Alive or Teleporting or State.sellerLinkEnabled == false then return end
+	if TradeBusy then return end
+
+	local bridge = ReadBridge()
+	local sellerOnServer = FindSellerPlayerOnServer()
+
+	-- 1. Если Saller на этом же сервере (прилетели к нему или случайно пересеклись)
+	if sellerOnServer then
+		if IsTradeWindowVisible() then
+			AcceptIncomingTradeFromSeller(sellerOnServer.UserId, ActiveTradeId)
+			task.spawn(function() RunSniperTradeSession(sellerOnServer.UserId, ActiveTradeId) end)
+			return
+		end
+
+		local hasItemsToGive = GetHistoryItemCount() > 0
+		local hasPayoutWaiting = GetPendingPayoutForMe(bridge) ~= nil
+		if (hasItemsToGive or hasPayoutWaiting) and os.clock() >= TradeCompletedCooldownUntil then
+			if (os.clock() - LastTradeRequestSentAt) >= 7 then
+				LastTradeRequestSentAt = os.clock()
+				if SendTradeRequestToSeller(sellerOnServer) then
+					SetStatus("Отправлен трейд Saller'у (" .. sellerOnServer.Name .. ")...")
+					task.spawn(function() RunSniperTradeSession(sellerOnServer.UserId, ActiveTradeId) end)
+				end
+			end
+		end
+		return
+	end
+
+	-- 2. Если Saller на другом сервере Plaza — проверяем порог 20m / батч 5–10 / выплату
+	if os.clock() >= TradeCompletedCooldownUntil then
+		local shouldGo, sellerJobId, reason = ShouldGoToSellerNow()
+		if shouldGo and sellerJobId and sellerJobId ~= game.JobId then
+			TeleportToSellerServer(sellerJobId, reason)
+		end
+	end
+end
+
+-- ============================================================================
+-- ПОКУПКА И СКАН ЛАВОК
+-- ============================================================================
 local function IsBuyPaused()
-	return (type(RT) == "table" and RT.buyPaused == true) or (BuyPaused == true)
+	return (type(RT) == "table" and RT.buyPaused == true) or (BuyPaused == true) or (TradeBusy == true)
 end
 
 local function IsCardsDisabled(cls, name, itemId, data)
@@ -3937,7 +4871,7 @@ local function GetItemRap(itemObj, className, itemId, data, displayName)
 	return 0
 end
 
-local function RecordBuy(DisplayName, Quantity, ItemPrice, Rap)
+local function RecordBuy(DisplayName, Quantity, ItemPrice, Rap, Category)
 	local totalCost = ItemPrice * Quantity
 	local totalRap = (Rap and Rap > 0 and Rap or ItemPrice) * Quantity
 	local s = State.stats
@@ -3945,15 +4879,23 @@ local function RecordBuy(DisplayName, Quantity, ItemPrice, Rap)
 	s.spent = (s.spent or 0) + totalCost
 	s.rap = (s.rap or 0) + totalRap
 
-	local rec = {t = os.time(), n = tostring(DisplayName), q = Quantity, p = ItemPrice, r = (Rap and Rap > 0 and Rap or ItemPrice)}
+	local rec = {
+		t = os.time(),
+		n = tostring(DisplayName),
+		c = tostring(Category or "Misc"),
+		q = Quantity,
+		p = ItemPrice,
+		r = (Rap and Rap > 0 and Rap or ItemPrice),
+	}
 	State.history[#State.history + 1] = rec
 	while #State.history > MAX_HISTORY do table.remove(State.history, 1) end
 	AddHistoryRow(rec)
 	SaveNow()
+	SyncSniperHeartbeat(false)
 	pcall(RefreshUI)
 end
 
-local function Purchase(UserId, ListingUid, Quantity, DisplayName, Rap, ItemPrice, Icon)
+local function Purchase(UserId, ListingUid, Quantity, DisplayName, Rap, ItemPrice, Icon, Category)
 	local args = {
 		UserId,
 		{[ListingUid] = Quantity},
@@ -3980,7 +4922,7 @@ local function Purchase(UserId, ListingUid, Quantity, DisplayName, Rap, ItemPric
 	slog("PurchaseThing:", DisplayName, "x" .. tostring(Quantity), "Success=", tostring(Success), "Result=", tostring(Result))
 
 	if Success and Result then
-		RecordBuy(DisplayName, Quantity, ItemPrice, Rap)
+		RecordBuy(DisplayName, Quantity, ItemPrice, Rap, Category)
 		SendWebhook(DisplayName, Quantity, ItemPrice, Rap, Icon)
 		return true
 	end
@@ -4249,6 +5191,7 @@ end
 
 local function ProcessListing(ownerId, uid, v, key)
 	if not Alive or Teleporting or IsBuyPaused() then return end
+	if IsSellerAccount(ownerId) then return end -- Не скупаем лавку своего Saller
 	if type(v) ~= "table" then return end
 
 	local ItemPrice = rawget(v, "DiamondCost")
@@ -4328,7 +5271,7 @@ local function ProcessListing(ownerId, uid, v, key)
 
 	local icon = (type(itemObj) == "table" and type(itemObj.GetIcon) == "function" and select(2, pcall(function() return itemObj:GetIcon() end))) or ""
 	Attempted[key] = {ts = os.clock(), ok = false}
-	local bought = Purchase(ownerId, uid, qty, name, rap, ItemPrice, icon)
+	local bought = Purchase(ownerId, uid, qty, name, rap, ItemPrice, icon, cls)
 	Attempted[key].ok = bought
 	if bought then
 		DiamondCount = math.max(0, DiamondCount - ItemPrice * qty)
@@ -4338,7 +5281,7 @@ local function ProcessListing(ownerId, uid, v, key)
 end
 
 ScanBooths = function()
-	if Busy or not Alive or Teleporting then return end
+	if Busy or not Alive or Teleporting or TradeBusy then return end
 	Busy = true
 	BusySince = os.clock()
 	ClearTable(Seen)
@@ -4357,57 +5300,87 @@ ScanBooths = function()
 		for _, b in ipairs(booths) do
 			if not Alive or Teleporting or IsBuyPaused() then break end
 			local ownerId = OwnerOf(b)
-			if ownerId and lp and ownerId ~= lp.UserId then
+			if ownerId and lp and ownerId ~= lp.UserId and not IsSellerAccount(ownerId) then
 				local listings = rawget(b, "Listings")
 				if type(listings) == "table" then
 					for uid, v in next, listings do
 						if not Alive or Teleporting or IsBuyPaused() then break end
 						local key = tostring(ownerId) .. ":" .. tostring(uid)
-						if not Seen[key] and not IsAttemptedBlocking(key) and type(v) == "table" then
-							Seen[key] = true
+						Seen[key] = true
+						if not IsAttemptedBlocking(key) then
 							ProcessListing(ownerId, uid, v, key)
 						end
 					end
 				end
 			end
 		end
+		for k in next, Attempted do
+			if not Seen[k] then Attempted[k] = nil end
+		end
 	end)
 	Busy = false
 	BusySince = 0
 end
 
-local Broadcast = Network:FindFirstChild("Booths_Broadcast")
-if Broadcast and Broadcast:IsA("RemoteEvent") then
-	Track(Broadcast.OnClientEvent:Connect(function()
+-- ============================================================================
+-- ЦИКЛЫ ОБНОВЛЕНИЯ БАЛАНСА, СЕРДЦЕБИЕНИЯ МОСТА И СКАНИРОВАНИЯ
+-- ============================================================================
+task.spawn(function()
+	while Alive do
+		local bal = ReadDiamondBalance()
+		if type(bal) == "number" then
+			DiamondCount = bal
+		end
+		task.wait(0.8)
+	end
+end)
+
+-- Сердцебиение в мост ps99_trade_bridge_v1.json каждые ~7 сек + проверка условий перехода к Saller
+task.spawn(function()
+	while Alive do
+		if State.sellerLinkEnabled ~= false then
+			pcall(function()
+				SyncSniperHeartbeat(false)
+				ProcessSellerBridgeStep()
+			end)
+		end
+		task.wait(BRIDGE_HEARTBEAT_INTERVAL)
+	end
+end)
+
+-- Реактивный цикл на случай, если Saller зашёл на наш сервер или открылся трейд
+task.spawn(function()
+	while Alive do
+		if State.sellerLinkEnabled ~= false and not Teleporting and not TradeBusy then
+			pcall(ProcessSellerBridgeStep)
+		end
+		task.wait(1.2)
+	end
+end)
+
+task.spawn(function()
+	while Alive do
+		if not Teleporting and not TradeBusy then
+			ScanBooths()
+		end
+		task.wait(SCAN_INTERVAL)
+	end
+end)
+
+local boothFolder = workspace:FindFirstChild("__THINGS") and workspace.__THINGS:FindFirstChild("Booths")
+if boothFolder then
+	Track(boothFolder.ChildAdded:Connect(function()
+		if not Alive or Teleporting or TradeBusy then return end
 		Dirty, DirtyAt = true, os.clock()
 	end))
 end
 
-task.defer(ScanBooths)
-
-task.spawn(function()
-	local last = 0
-	while Alive do
-		if not Teleporting then
-			local now = os.clock()
-			if (Dirty and now - DirtyAt >= 0.1) or (now - last >= SCAN_INTERVAL) then
-				Dirty = false
-				last = now
-				ScanBooths()
-			end
-		end
-		task.wait(0.1)
+Track(RunService.Heartbeat:Connect(function()
+	if not Alive or Teleporting or TradeBusy then return end
+	if Dirty and (os.clock() - DirtyAt) >= 0.35 then
+		Dirty = false
+		task.spawn(ScanBooths)
 	end
-end)
+end))
 
-task.spawn(function()
-	while Alive do
-		if not Busy then
-			local bal = ReadDiamondBalance()
-			if type(bal) == "number" then
-				DiamondCount = bal
-			end
-		end
-		task.wait(1)
-	end
-end)
+slog("Загружен", SCRIPT_VERSION, "| Баланс:", DiamondCount, "| Связка Saller:", tostring(State.sellerLinkEnabled ~= false))
