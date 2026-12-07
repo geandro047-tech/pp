@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v2.7 Bridge Fix (SHARED SAVES + SALLER BRIDGE + SAFE LUAU)
+-- PS99 SNIPER v2.8 Bridge Fix (SHARED SAVES + SALLER BRIDGE + SAFE LUAU)
 -- ============================================================================
-local SCRIPT_VERSION = "v2.7 Account Bound"
+local SCRIPT_VERSION = "v2.8 Account Bound"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -1156,12 +1156,20 @@ if g.SNIPER_LITE_BOOTING then return end
 g.SNIPER_LITE_BOOTING = true
 local payload = %q
 g.SNIPER_LITE_SOURCE = payload
-local fn, err = loadstring(payload)
+local loader = (type(loadstring) == "function" and loadstring)
+	or (type(g.loadstring) == "function" and g.loadstring)
+	or (type(load) == "function" and load)
+if type(loader) ~= "function" then
+	g.SNIPER_LITE_BOOTING = false
+	warn("[SNIPER AUTO-INJECT] loadstring/load is nil")
+	return
+end
+local fn, err = loader(payload)
 g.SNIPER_LITE_BOOTING = false
 if type(fn) == "function" then
 	fn()
 else
-	warn("[SNIPER AUTO-INJECT] loadstring error:", tostring(err))
+	warn("[SNIPER AUTO-INJECT] loader error:", tostring(err))
 end
 ]], src)
 	end
@@ -1170,13 +1178,16 @@ end
 local g = (type(getgenv) == "function" and getgenv()) or (type(shared) == "table" and shared) or _G
 if g.SNIPER_LITE_BOOTING then return end
 g.SNIPER_LITE_BOOTING = true
-if type(g.SNIPER_LITE_SOURCE) == "string" and #g.SNIPER_LITE_SOURCE > 100 then
-	local fn, err = loadstring(g.SNIPER_LITE_SOURCE)
+local loader = (type(loadstring) == "function" and loadstring)
+	or (type(g.loadstring) == "function" and g.loadstring)
+	or (type(load) == "function" and load)
+if type(loader) == "function" and type(g.SNIPER_LITE_SOURCE) == "string" and #g.SNIPER_LITE_SOURCE > 100 then
+	local fn, err = loader(g.SNIPER_LITE_SOURCE)
 	g.SNIPER_LITE_BOOTING = false
 	if type(fn) == "function" then
 		fn()
 	else
-		warn("[SNIPER AUTO-INJECT] cached loadstring error:", tostring(err))
+		warn("[SNIPER AUTO-INJECT] cached loader error:", tostring(err))
 	end
 else
 	g.SNIPER_LITE_BOOTING = false
@@ -1637,6 +1648,9 @@ local function ShouldGoToSellerNow()
 	end
 	return true, sellerJob, reason
 end
+
+local LastTradeRequestSentAt = 0
+local LastTradeRequestAttemptAt = 0
 
 local function TeleportToSellerServer(sellerJobId, reason)
 	if not Alive or Teleporting or TradeBusy or State.sellerLinkEnabled == false then return end
@@ -4275,8 +4289,6 @@ local PartnerReady = false
 local PartnerConfirmed = false
 local SelfReadySent = false
 local SelfConfirmedSent = false
-local LastTradeRequestSentAt = 0
-local LastTradeRequestAttemptAt = 0
 local LastObservedJobId = tostring(game.JobId or "")
 local LastSellerWaitStatusAt = 0
 local TradeCompletedCooldownUntil = 0
@@ -4777,7 +4789,7 @@ local function RunSniperTradeSession(partnerUid, tradeId)
 			SetStatus(string.format("Трейд завершён: передано %d/%d шт.; остаток истории %d шт.",
 				transferredQuantity, plannedQuantity, GetHistoryItemCount()))
 		elseif payoutTransferProven then
-			PushLog("PAYOUT", string.format("Выплата Saller подтверждена закрытием трейда; ожидалось %s, прирост баланса сейчас %s",
+			slog("PAYOUT", string.format("Выплата Saller подтверждена закрытием трейда; ожидалось %s, прирост баланса сейчас %s",
 				Suffix(expectedPayoutAmount), Suffix(math.max(0, gemsDelta))))
 			SetStatus("Выплата от Saller подтверждена; баланс обновлён/ожидает синхронизации")
 		else
