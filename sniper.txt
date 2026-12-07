@@ -1,5 +1,5 @@
 -- ============================================================================
--- PS99 SNIPER v3 Bridge Fix (SHARED SAVES + SALLER BRIDGE + SAFE LUAUa)
+-- PS99 SNIPER v3 Bridge Fix (SHARED SAVES + SALLER BRIDGE + SAFE LUAU)
 -- ============================================================================
 local SCRIPT_VERSION = "v3 Account Bound"
 local PLAZA_PLACE_ID = 15502339080
