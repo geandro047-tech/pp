@@ -1,5 +1,5 @@
 -- ============================================================================
--- PS99 SNIPER v3 Bridge Fix (SHARED SAVES + SALLER BRIDGE + SAFE LUAU)
+-- PS99 SNIPER v3 Bridge Fix (SHARED SAVES + SALLER BRIDGE + SAFE LUAUuu)
 -- ============================================================================
 local SCRIPT_VERSION = "v3 Account Bound"
 local PLAZA_PLACE_ID = 15502339080
@@ -162,6 +162,8 @@ pcall(function()
 end)
 
 local SCRIPT_CANDIDATE_FILES = {
+	"my.luau",
+	"sniper (33).txt",
 	"PS99_Sniper_v2.7_Account_Bound.lua",
 	"PS99_Sniper_v2.6_Bridge_Fix.lua",
 	"sniper (30).txt",
@@ -192,7 +194,7 @@ end
 
 local function CaptureCurrentSource()
 	-- Не допускаем автозагрузку старой копии без проверки аккаунта.
-	local sourceMarker = 'SCRIPT_VERSION = "v2.7 Account Bound"'
+	local sourceMarker = 'SCRIPT_VERSION = "v3 Account Bound"'
 	local function IsCurrentSource(txt)
 		return type(txt) == "string" and #txt > 100 and txt:find(sourceMarker, 1, true) ~= nil
 	end
@@ -312,7 +314,7 @@ end
 -- ============================================================================
 -- НАСТРОЙКИ И ПРЕДМЕТЫ
 -- ============================================================================
-local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf" -- Вставь новый Discord webhook локально; прежний URL был в загруженном исходнике.
+local Webhook = "" -- Вставь новый Discord webhook локально; прежний URL был в загруженном исходнике.
 
 local Blacklist = {}
 
@@ -1167,7 +1169,10 @@ end
 local fn, err = loader(payload)
 g.SNIPER_LITE_BOOTING = false
 if type(fn) == "function" then
-	fn()
+	local okRun, runErr = pcall(fn)
+	if not okRun then
+		warn("[SNIPER AUTO-INJECT] runtime error:", tostring(runErr))
+	end
 else
 	warn("[SNIPER AUTO-INJECT] loader error:", tostring(err))
 end
@@ -1185,7 +1190,10 @@ if type(loader) == "function" and type(g.SNIPER_LITE_SOURCE) == "string" and #g.
 	local fn, err = loader(g.SNIPER_LITE_SOURCE)
 	g.SNIPER_LITE_BOOTING = false
 	if type(fn) == "function" then
-		fn()
+		local okRun, runErr = pcall(fn)
+		if not okRun then
+			warn("[SNIPER AUTO-INJECT] cached runtime error:", tostring(runErr))
+		end
 	else
 		warn("[SNIPER AUTO-INJECT] cached loader error:", tostring(err))
 	end
