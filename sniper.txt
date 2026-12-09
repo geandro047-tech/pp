@@ -1,7 +1,7 @@
 -- ============================================================================
--- PS99 SNIPER v2.4 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v2.3 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
-local SCRIPT_VERSION = "v2.4 Lite"
+local SCRIPT_VERSION = "v2.3 Lite"
 local PLAZA_PLACE_ID = 15502339080
 local DEFAULT_HOP_SECONDS = 30
 local DEFAULT_AUTO_HOP = true
@@ -103,7 +103,6 @@ end
 local SCRIPT_CANDIDATE_FILES = {
 	"sniper (20) auto-inject.txt",
 	"sniper (20) auto-inject.lua",
-	"sniper (27).txt",
 	"sniper (20).txt",
 	"sniper (20).lua",
 	"sniper.txt",
@@ -179,7 +178,6 @@ local MarketGuiRoot = nil
 local Teleporting = false
 local HopElapsed = 0
 local BusySince = 0
-local BuyPaused = false
 
 local function Track(conn)
 	if conn and type(conn.Disconnect) == "function" then
@@ -226,6 +224,7 @@ end
 -- ============================================================================
 local Webhook = "https://discord.com/api/webhooks/1577066629693579348/glEvQ8jd1ICPmwYcL83sq4uCMTX2c8iThdR9dS4CxnCJ-8qTk_m1XQcngVTVadnqZphf"
 
+-- Карточки и паки вынесены из локальной блокировки в категорию "Cards"
 local Blacklist = {}
 
 local BlacklistSet = {}
@@ -263,7 +262,7 @@ local AllPotionTiers = {
 	"Mastery XP Potion", "Titanic XP Potion", "Huge XP Potion", "Ultimate XP Potion", "Ultra Mastery XP Potion",
 	"Lucky Eggs Potion", "Lucky Eggs Potion II", "Lucky Eggs Potion III", "Lucky Eggs Potion IV", "Lucky Eggs Potion V", "Lucky Eggs Potion VI", "Lucky Eggs Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
 	"Lucky Eggs IX", "Lucky Eggs X", "Lucky Eggs XI",
-	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Egg Potion VII", "Lucky Egg Potion VIII", "Lucky Egg Potion IX", "Lucky Egg Potion X", "Lucky Egg Potion XI",
+	"Lucky Egg Potion", "Lucky Egg Potion II", "Lucky Egg Potion III", "Lucky Egg Potion IV", "Lucky Egg Potion V", "Lucky Egg Potion VI", "Lucky Eggs Potion VII", "Lucky Eggs Potion VIII", "Lucky Eggs Potion IX", "Lucky Eggs Potion X", "Lucky Eggs Potion XI",
 	"Coins Potion", "Coins Potion II", "Coins Potion III", "Coins Potion IV", "Coins Potion V", "Coins Potion VI", "Coins Potion VII", "Coins Potion VIII", "Coins Potion IX", "Coins Potion X", "Coins Potion XI",
 	"Coins IX", "Coins X", "Coins XI",
 	"Damage Potion", "Damage Potion II", "Damage Potion III", "Damage Potion IV", "Damage Potion V", "Damage Potion VI", "Damage Potion VII", "Damage Potion VIII", "Damage Potion IX", "Damage Potion X", "Damage Potion XI",
@@ -1014,184 +1013,299 @@ local function AttachDrag(handle, targetWindow)
 end
 
 -- ============================================================================
--- СМЕНА СЕРВЕРА (АНТИ-ПОВТОР + ПОРОГ ДО 8 СВОБОДНЫХ СЛОТОВ)
+-- АВТОИНЖЕКТ (REAL / EXECUTOR QUEUE) + СМЕНА СЕРВЕРА
 -- ============================================================================
-local HOP_MEMORY_FILE = "ps99_visited_jobs.json"
-local HOP_TTL = 2400 -- 40 минут не возвращаться на тот же JobId
+local function GetQueueFunctions()
+	local list = {}
+	local seen = {}
+	local function addFn(fn)
+		if type(fn) == "function" and not seen[fn] then
+			seen[fn] = true
+			list[#list + 1] = fn
+		end
+	end
 
-local function QueueScriptForNextServer()
-	local qFn = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)
-	if type(qFn) ~= "function" then return end
-
-	local src = (type(CaptureCurrentSource) == "function" and CaptureCurrentSource()) or nil
-	if type(src) == "string" and #src > 50 then
-		pcall(qFn, string.format([[
-if not getgenv().SNIPER_HOP_LOADED then
-	getgenv().SNIPER_HOP_LOADED = true
-	local fn = loadstring(%q)
-	getgenv().SNIPER_HOP_LOADED = false
-	if type(fn) == "function" then fn() end
+	addFn(queue_on_teleport)
+	addFn(queueonteleport)
+	addFn(env.queue_on_teleport)
+	addFn(env.queueonteleport)
+	if type(syn) == "table" then
+		addFn(syn.queue_on_teleport)
+		addFn(syn.queueonteleport)
+	end
+	if type(fluxus) == "table" then
+		addFn(fluxus.queue_on_teleport)
+	end
+	if type(krnl) == "table" then
+		addFn(krnl.queue_on_teleport)
+	end
+	if type(real) == "table" then
+		addFn(real.queue_on_teleport)
+		addFn(real.queueonteleport)
+	end
+	if type(env.real) == "table" then
+		addFn(env.real.queue_on_teleport)
+		addFn(env.real.queueonteleport)
+	end
+	return list
 end
-]], src))
+
+local function BuildAutoInjectPayload()
+	local src = CaptureCurrentSource()
+	if type(src) == "string" and #src > 100 then
+		return string.format([[
+local g = (type(getgenv) == "function" and getgenv()) or (type(shared) == "table" and shared) or _G
+if g.SNIPER_LITE_BOOTING then return end
+g.SNIPER_LITE_BOOTING = true
+local payload = %q
+g.SNIPER_LITE_SOURCE = payload
+local fn, err = loadstring(payload)
+g.SNIPER_LITE_BOOTING = false
+if type(fn) == "function" then
+	fn()
+else
+	warn("[SNIPER AUTO-INJECT] loadstring error:", tostring(err))
+end
+]], src)
+	end
+
+	return [[
+local g = (type(getgenv) == "function" and getgenv()) or (type(shared) == "table" and shared) or _G
+if g.SNIPER_LITE_BOOTING then return end
+g.SNIPER_LITE_BOOTING = true
+if type(g.SNIPER_LITE_SOURCE) == "string" and #g.SNIPER_LITE_SOURCE > 100 then
+	local fn, err = loadstring(g.SNIPER_LITE_SOURCE)
+	g.SNIPER_LITE_BOOTING = false
+	if type(fn) == "function" then
+		fn()
+	else
+		warn("[SNIPER AUTO-INJECT] cached loadstring error:", tostring(err))
+	end
+else
+	g.SNIPER_LITE_BOOTING = false
+end
+]]
+end
+
+local lastArmedClock = 0
+local function ArmNextServerLaunch(force)
+	local now = os.clock()
+	if not force and (now - lastArmedClock) < 0.35 then
+		return
+	end
+	lastArmedClock = now
+	local payload = BuildAutoInjectPayload()
+	if type(payload) ~= "string" or #payload < 30 then return end
+	local queues = GetQueueFunctions()
+	for _, qFn in ipairs(queues) do
+		pcall(qFn, payload)
 	end
 end
 
-local function GetVisitedMap()
-	local map = (type(getgenv) == "function" and getgenv().SNIPER_VISITED) or {}
-	if type(ReadJsonFile) == "function" then
-		local disk = ReadJsonFile(HOP_MEMORY_FILE)
-		if type(disk) == "table" then
-			for k, v in pairs(disk) do
-				if type(k) == "string" and type(v) == "number" and v > (map[k] or 0) then
-					map[k] = v
+ArmNextServerLaunch(true)
+
+if LocalPlayer and LocalPlayer.OnTeleport then
+	Track(LocalPlayer.OnTeleport:Connect(function(tpState)
+		if tpState == Enum.TeleportState.Started or tpState == Enum.TeleportState.InProgress or tpState == Enum.TeleportState.WaitingForServer then
+			ArmNextServerLaunch(true)
+		end
+	end))
+end
+
+if TeleportService and not env.SNIPER_TP_HOOKED and type(hookfunction) == "function" then
+	env.SNIPER_TP_HOOKED = true
+	pcall(function()
+		local oldTp = TeleportService.Teleport
+		if type(oldTp) == "function" then
+			hookfunction(oldTp, newcclosure(function(self, ...)
+				if self == TeleportService then
+					pcall(ArmNextServerLaunch, true)
 				end
-			end
+				return oldTp(self, ...)
+			end))
 		end
-	end
-	if type(getgenv) == "function" then
-		getgenv().SNIPER_VISITED = map
-	end
-	return map
-end
-
-local function SaveVisitedMap(map)
-	if type(WriteJsonFile) == "function" then
-		pcall(WriteJsonFile, HOP_MEMORY_FILE, map)
-	end
-end
-
-local function RememberJob(jobId)
-	if type(jobId) ~= "string" or jobId == "" then return end
-	local map = GetVisitedMap()
-	local now = os.time()
-	for k, expAt in pairs(map) do
-		if type(expAt) ~= "number" or expAt <= now then
-			map[k] = nil
+	end)
+	pcall(function()
+		local oldTpInst = TeleportService.TeleportToPlaceInstance
+		if type(oldTpInst) == "function" then
+			hookfunction(oldTpInst, newcclosure(function(self, ...)
+				if self == TeleportService then
+					pcall(ArmNextServerLaunch, true)
+				end
+				return oldTpInst(self, ...)
+			end))
 		end
-	end
-	map[jobId] = now + HOP_TTL
-	SaveVisitedMap(map)
+	end)
 end
 
+env.SNIPER_VISITED_JOBS = type(env.SNIPER_VISITED_JOBS) == "table" and env.SNIPER_VISITED_JOBS or {}
 if type(game.JobId) == "string" and game.JobId ~= "" then
-	RememberJob(game.JobId)
+	env.SNIPER_VISITED_JOBS[game.JobId] = os.clock()
 end
 
-local function PickTargetServer()
-	local map = GetVisitedMap()
-	local now = os.time()
-	local upTo8Fresh = {}
-	local otherFresh = {}
-	local fallbackOld = {}
+local Hopper = { lastJob = nil, failStreak = 0 }
 
+function Hopper.Score(item)
+	return (item.playing or 0) * 1.6 + (item.free or 0)
+end
+
+function Hopper.FetchPage(sortOrder, cursor)
 	local url = string.format(
-		"https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Desc&limit=100",
-		PLAZA_PLACE_ID
+		"https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=%s&limit=100%s",
+		PLAZA_PLACE_ID,
+		sortOrder,
+		(cursor and cursor ~= "") and ("&cursor=" .. HttpService:UrlEncode(cursor)) or ""
 	)
-
-	local raw
 	local req = (syn and syn.request) or http_request or request or (http and http.request)
+	local raw = nil
 	if type(req) == "function" then
-		local ok, res = pcall(req, { Url = url, Method = "GET" })
-		if ok and type(res) == "table" and type(res.Body) == "string" then
-			raw = res.Body
+		local ok, resp = pcall(function()
+			return req({ Url = url, Method = "GET" })
+		end)
+		if ok and type(resp) == "table" and type(resp.Body) == "string" and #resp.Body > 0 then
+			raw = resp.Body
 		end
 	end
 	if not raw and type(game.HttpGet) == "function" then
-		local ok, body = pcall(game.HttpGet, game, url)
-		if ok and type(body) == "string" then
+		local ok, body = pcall(function()
+			return game:HttpGet(url)
+		end)
+		if ok and type(body) == "string" and #body > 0 then
 			raw = body
 		end
 	end
 	if not raw then return nil end
+	local okDec, decoded = pcall(function()
+		return HttpService:JSONDecode(raw)
+	end)
+	return (okDec and type(decoded) == "table") and decoded or nil
+end
 
-	local okDec, data = pcall(HttpService.JSONDecode, HttpService, raw)
-	if not okDec or type(data) ~= "table" or type(data.data) ~= "table" then
-		return nil
-	end
-
-	for _, srv in ipairs(data.data) do
-		local jid = type(srv) == "table" and srv.id or nil
-		if type(jid) == "string" and jid ~= "" and jid ~= game.JobId then
-			local playing = tonumber(srv.playing) or 0
-			local maxPlayers = tonumber(srv.maxPlayers) or 40
-			local free = maxPlayers - playing
-			local expAt = tonumber(map[jid]) or 0
-			local isFresh = (expAt <= now)
-
-			-- Берём серверы с 1+ свободным слотом, приоритет — до 8 свободных слотов
-			if free >= 1 and free <= 8 then
-				if isFresh then
-					table.insert(upTo8Fresh, jid)
-				else
-					table.insert(fallbackOld, { id = jid, expAt = expAt })
-				end
-			elseif free > 8 and isFresh then
-				table.insert(otherFresh, jid)
-			end
+function Hopper.PickJobId()
+	local visited = env.SNIPER_VISITED_JOBS
+	local now = os.clock()
+	for jid, ts in pairs(visited) do
+		if type(ts) == "number" and (now - ts) > 1500 then
+			visited[jid] = nil
 		end
 	end
 
-	if #upTo8Fresh > 0 then
-		return upTo8Fresh[math.random(#upTo8Fresh)]
+	local freshGood, freshAny, fallbackGood = {}, {}, {}
+	for _, order in ipairs({ "Desc", "Asc" }) do
+		local cursor = ""
+		for _ = 1, 3 do
+			local page = Hopper.FetchPage(order, cursor)
+			if not page or type(page.data) ~= "table" then break end
+
+			for _, srv in ipairs(page.data) do
+				local jid = type(srv) == "table" and srv.id or nil
+				if type(jid) == "string" and jid ~= "" and jid ~= game.JobId then
+					local playing = tonumber(srv.playing) or 0
+					local maxPlayers = tonumber(srv.maxPlayers) or 40
+					local free = maxPlayers - playing
+					if free > 0 then
+						local item = { id = jid, playing = playing, free = free }
+						if not visited[jid] then
+							table.insert(freshAny, item)
+							if free >= 2 and playing >= 4 then
+								table.insert(freshGood, item)
+							end
+						elseif free >= 2 and playing >= 4 then
+							table.insert(fallbackGood, item)
+						end
+					end
+				end
+			end
+
+			if #freshGood >= 12 then break end
+			if type(page.nextPageCursor) == "string" and page.nextPageCursor ~= "" then
+				cursor = page.nextPageCursor
+			else
+				break
+			end
+		end
+		if #freshGood >= 6 then break end
 	end
-	if #otherFresh > 0 then
-		return otherFresh[math.random(#otherFresh)]
+
+	local function byScore(a, b) return Hopper.Score(a) > Hopper.Score(b) end
+	table.sort(freshGood, byScore)
+	table.sort(freshAny, byScore)
+	table.sort(fallbackGood, byScore)
+
+	local pool = (#freshGood > 0 and freshGood) or (#freshAny > 0 and freshAny) or nil
+	if not pool then
+		ClearTable(visited)
+		if type(game.JobId) == "string" and game.JobId ~= "" then
+			visited[game.JobId] = os.clock()
+		end
+		pool = (#fallbackGood > 0 and fallbackGood) or nil
 	end
-	if #fallbackOld > 0 then
-		table.sort(fallbackOld, function(a, b) return a.expAt < b.expAt end)
-		return fallbackOld[1].id
+
+	if pool and #pool > 0 then
+		local picked = pool[math.random(math.min(#pool, 8))]
+		visited[picked.id] = os.clock()
+		Hopper.lastJob = picked.id
+		return picked.id
 	end
+	Hopper.lastJob = nil
 	return nil
+end
+
+local function ForceTeleportPlaza()
+	local lp = LocalPlayer or Players.LocalPlayer
+	if not lp then return end
+	ArmNextServerLaunch(true)
+	local targetJob = Hopper.PickJobId()
+	if targetJob then
+		slog("Хоп на JobId:", targetJob)
+		local ok = pcall(function()
+			TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, targetJob, lp)
+		end)
+		if ok then return end
+	end
+	pcall(function()
+		TeleportService:Teleport(PLAZA_PLACE_ID, lp)
+	end)
 end
 
 local function DoServerHop()
 	if not Alive or Teleporting then return end
-	local lp = LocalPlayer or Players.LocalPlayer
-	if not lp then return end
-
 	Busy = false
 	BusySince = 0
 	Teleporting = true
 	HopElapsed = 0
-	if type(ClearTable) == "function" and Attempted then ClearTable(Attempted) end
-	if type(SaveNow) == "function" then pcall(SaveNow) end
-	QueueScriptForNextServer()
+	ClearTable(Attempted)
+	SaveNow()
+	ArmNextServerLaunch(true)
 	SetStatus("Смена сервера...")
-
-	task.spawn(function()
-		local targetJob = PickTargetServer()
-		if targetJob then
-			RememberJob(targetJob)
-			local ok = pcall(function()
-				TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, targetJob, lp)
-			end)
-			if ok then return end
-		end
-		-- Если список пуст или телепорт по JobId не прошёл — обычный вход в Plaza
-		pcall(function()
-			TeleportService:Teleport(PLAZA_PLACE_ID, lp)
-		end)
-	end)
-
-	task.delay(8, function()
+	slog("Хоп на PlaceId:", PLAZA_PLACE_ID)
+	ForceTeleportPlaza()
+	task.delay(6, function()
 		if Alive and Teleporting then
 			Teleporting = false
-			HopElapsed = 0
+			SetStatus("Ожидание смены сервера...")
+			pcall(RefreshUI)
 		end
 	end)
 end
 
 if TeleportService and TeleportService.TeleportInitFailed then
-	Track(TeleportService.TeleportInitFailed:Connect(function(player)
+	Track(TeleportService.TeleportInitFailed:Connect(function(player, result)
 		local lp = LocalPlayer or Players.LocalPlayer
 		if lp and player == lp then
 			Teleporting = false
 			HopElapsed = 0
-			QueueScriptForNextServer()
-			task.delay(2, function()
-				if Alive and State and State.autoHop and not Teleporting then
-					DoServerHop()
+			Hopper.failStreak = math.min((Hopper.failStreak or 0) + 1, 8)
+			if Hopper.lastJob then
+				env.SNIPER_VISITED_JOBS[Hopper.lastJob] = os.clock() + 1500
+				Hopper.lastJob = nil
+			end
+			ArmNextServerLaunch(true)
+			SetStatus("Телепорт отклонён (" .. tostring(result) .. "), быстрый ретрай...")
+			local backoff = math.min(2.5 + Hopper.failStreak * 1.5, 12)
+			task.delay(backoff, function()
+				if Alive and State.autoHop and not Teleporting then
+					task.spawn(DoServerHop)
 				end
 			end)
 		end
@@ -1218,7 +1332,6 @@ MarketSync = {
 	CacheLoaded = false,
 	BaselineReady = false,
 	Busy = false,
-	BusySince = 0,
 }
 
 Quarantine = {
@@ -1242,7 +1355,6 @@ MarketUI = {
 	SelectedCat = "Auto",
 	CustomMaxPrice = "",
 	CustomPercent = "0%",
-	IncludeVariants = true,
 	Built = false,
 	FilterScroll = nil,
 	RenderedRules = {},
@@ -1694,13 +1806,8 @@ function MarketSync:RefreshReleases()
 end
 
 function MarketSync:Refresh(force)
-	if self.Busy then
-		if not force and (os.clock() - (self.BusySince or 0)) < 25 then
-			return false
-		end
-	end
+	if self.Busy then return false end
 	self.Busy = true
-	self.BusySince = os.clock()
 	local ok, err = pcall(function()
 		self:LoadCache()
 		self:SeedSearchPotions()
@@ -1714,7 +1821,6 @@ function MarketSync:Refresh(force)
 		Quarantine:Save()
 	end)
 	self.Busy = false
-	self.BusySince = 0
 	if MarketUI.Built then pcall(function() MarketUI:RefreshSearch(); MarketUI:RefreshBlocked(); MarketUI:RefreshMiniBlocked() end) end
 	SetStatus("Снайпер активен | Market: " .. tostring(#self.Items) .. " предметов")
 	return ok, err
@@ -2217,31 +2323,6 @@ local function IconLayers(p)
 		parts[#parts + 1] = bar
 	end
 	return function(c) for _, o in ipairs(parts) do o.BackgroundColor3 = c end end
-end
-
--- Генерация базового имени и всех вариаций для петов (Golden, Rainbow, Shiny)
-local function BuildPetVariants(baseName)
-	local clean = tostring(baseName or ""):gsub("^%s+", ""):gsub("%s+$", "")
-	if clean == "" then return {} end
-
-	local low = clean:lower()
-	local hasPrefix = low:find("^golden%s+") or low:find("^rainbow%s+") or low:find("^shiny%s+")
-		or low:find("^golden%s+shiny%s+") or low:find("^rainbow%s+shiny%s+")
-
-	local list = { clean }
-	if not hasPrefix and MarketUI.IncludeVariants then
-		local prefixes = {
-			"Golden ",
-			"Rainbow ",
-			"Shiny ",
-			"Golden Shiny ",
-			"Rainbow Shiny ",
-		}
-		for _, pref in ipairs(prefixes) do
-			list[#list + 1] = pref .. clean
-		end
-	end
-	return list
 end
 
 local function BuildUI()
@@ -2969,64 +3050,46 @@ local function BuildUI()
 		end
 	end))
 
-	local refreshBtn
-	refreshBtn = Btn(marketTop, "Обновить", {
+	Btn(marketTop, "Обновить", {
 		Size = UDim2.new(0.1, -2, 0, 30), Position = UDim2.new(0.9, 2, 0, 0), BackgroundColor3 = Theme.blue, TextSize = 11
 	}, function()
-		task.spawn(function()
-			if refreshBtn and refreshBtn.Parent then
-				refreshBtn.Text = "..."
-				refreshBtn.BackgroundColor3 = Theme.card2
-			end
-			MarketSync.Busy = false
-			pcall(function() MarketSync:Refresh(true) end)
-			if MarketUI and MarketUI.Built then
-				pcall(function()
-					MarketUI:RefreshSearch()
-					MarketUI:RefreshBlocked()
-				end)
-			end
-			if refreshBtn and refreshBtn.Parent then
-				refreshBtn.Text = "Обновить"
-				refreshBtn.BackgroundColor3 = Theme.blue
-			end
-		end)
+		task.spawn(function() pcall(function() MarketSync:Refresh(true) end) end)
 	end)
 
 	local addBar = New("Frame", {Size = UDim2.new(1, 0, 0, 30), Position = UDim2.fromOffset(0, 34), BackgroundTransparency = 1}, marketTop)
 	local manualNameBox = Box(addBar, "", {
-		Size = UDim2.new(0.48, -4, 1, 0), PlaceholderText = "Петы через запятую: Пет 1, Пет 2, Пет 3...",
+		Size = UDim2.new(0.62, -4, 1, 0), PlaceholderText = "Имя книги/предмета по одной (например: Chest Breaker)...",
 		PlaceholderColor3 = Theme.muted, TextXAlignment = Enum.TextXAlignment.Left
 	})
 	Pad(manualNameBox, 8, 0)
 
-	local varToggleBtn = Btn(addBar, "Вариации: ВКЛ", {
-		Size = UDim2.new(0.16, -4, 1, 0), Position = UDim2.new(0.48, 2, 0, 0),
-		BackgroundColor3 = Theme.blue, TextSize = 11
-	}, nil)
-	Track(varToggleBtn.MouseButton1Click:Connect(function()
-		MarketUI.IncludeVariants = not MarketUI.IncludeVariants
-		varToggleBtn.Text = MarketUI.IncludeVariants and "Вариации: ВКЛ" or "Вариации: ВЫКЛ"
-		varToggleBtn.BackgroundColor3 = MarketUI.IncludeVariants and Theme.blue or Theme.card2
-	end))
-
 	local manualBuyBtn = Btn(addBar, "+ В закуп", {
-		Size = UDim2.new(0.16, -4, 1, 0), Position = UDim2.new(0.64, 2, 0, 0), BackgroundColor3 = Theme.accent, TextSize = 12
+		Size = UDim2.new(0.18, -4, 1, 0), Position = UDim2.new(0.62, 4, 0, 0), BackgroundColor3 = Theme.accent, TextSize = 12
 	})
 	Track(manualBuyBtn.MouseButton1Click:Connect(function()
-		local chosenText = manualNameBox.Text:gsub("^%s+", ""):gsub("%s+$", "")
-		if chosenText == "" then chosenText = mSearchBox.Text:gsub("^%s+", ""):gsub("%s+$", "") end
-		local ok, msg = MarketUI:AddBulkItems(chosenText, MarketUI.SelectedCat, customPriceBox.Text, MarketUI.CustomPercent)
-		manualBuyBtn.Text = ok and ("Добавл. " .. tostring(msg)) or tostring(msg)
+		local chosenName = manualNameBox.Text:gsub("^%s+", ""):gsub("%s+$", "")
+		if chosenName == "" then chosenName = mSearchBox.Text:gsub("^%s+", ""):gsub("%s+$", "") end
+		if chosenName == "" then
+			manualBuyBtn.Text = "Пусто"
+			task.delay(0.8, function() if manualBuyBtn.Parent then manualBuyBtn.Text = "+ В закуп" end end)
+			return
+		end
+		local norm = MarketSync:NormalizeName(chosenName)
+		local known = MarketSync.ByName[norm]
+		local fallbackCat = MarketUI.SelectedCat ~= "Auto" and MarketUI.SelectedCat
+			or DetectListingCategory(known and known.category, chosenName, known and known.id, nil, nil)
+		local itemObj = known or {name = chosenName, category = fallbackCat, rap = 0}
+		local ok, msg = MarketUI:AddItem(itemObj, MarketUI.SelectedCat, customPriceBox.Text, MarketUI.CustomPercent)
+		manualBuyBtn.Text = ok and "Добавлено" or msg
 		if ok then
 			manualNameBox.Text = ""
 			MarketUI:RefreshSearch()
 		end
-		task.delay(1.0, function() if manualBuyBtn.Parent then manualBuyBtn.Text = "+ В закуп" end end)
+		task.delay(0.9, function() if manualBuyBtn.Parent then manualBuyBtn.Text = "+ В закуп" end end)
 	end))
 
 	local manualBlockBtn = Btn(addBar, "+ В блок", {
-		Size = UDim2.new(0.20, -4, 1, 0), Position = UDim2.new(0.80, 2, 0, 0), BackgroundColor3 = Color3.fromRGB(160, 48, 56), TextSize = 12
+		Size = UDim2.new(0.20, -4, 1, 0), Position = UDim2.new(0.80, 4, 0, 0), BackgroundColor3 = Color3.fromRGB(160, 48, 56), TextSize = 12
 	})
 	Track(manualBlockBtn.MouseButton1Click:Connect(function()
 		local chosenName = manualNameBox.Text:gsub("^%s+", ""):gsub("%s+$", "")
@@ -3294,7 +3357,7 @@ function MarketUI:MakeLabel(parent, text, y, height)
 	return Lbl(parent, text, 13, {Position = UDim2.fromOffset(6, y), Size = UDim2.new(1, -12, 0, height or 24)}, true)
 end
 
-function MarketUI:AddItem(item, customCat, customMaxPrice, customPercent, skipCommit)
+function MarketUI:AddItem(item, customCat, customMaxPrice, customPercent)
 	if type(item) ~= "table" or not item.name then return false, "Нет предмета" end
 	local category = (customCat and customCat ~= "Auto" and Config[customCat]) and customCat
 		or DetectListingCategory(item.category, item.name, item.id, nil, nil)
@@ -3326,60 +3389,9 @@ function MarketUI:AddItem(item, customCat, customMaxPrice, customPercent, skipCo
 	table.insert(Config[category], rule)
 	RuleKeys[rule] = MakeStableRuleKey(category, rule, 1)
 	RuleDefaults[rule] = {mp = rule.MaxPrice, pct = rule.PercentOffRap, mprof = rule.MinProfit}
-	if not skipCommit then
-		CommitFilters(false)
-		RebuildFilterList()
-	end
+	CommitFilters(false)
+	RebuildFilterList()
 	return true
-end
-
-function MarketUI:AddBulkItems(rawText, customCat, customMaxPrice, customPercent)
-	local text = tostring(rawText or "")
-	local parts = {}
-	for chunk in text:gmatch("[^,;]+") do
-		local trimmed = chunk:gsub("^%s+", ""):gsub("%s+$", "")
-		if trimmed ~= "" then
-			parts[#parts + 1] = trimmed
-		end
-	end
-	if #parts == 0 then
-		return false, "Пусто"
-	end
-
-	local addedCount = 0
-	local lastErr = "Уже есть"
-
-	for _, rawName in ipairs(parts) do
-		local norm = MarketSync:NormalizeName(rawName)
-		local known = MarketSync.ByName[norm]
-		local cat = (customCat and customCat ~= "Auto" and Config[customCat]) and customCat
-			or DetectListingCategory(known and known.category, rawName, known and known.id, nil, nil)
-
-		local baseName = (known and known.name) or rawName
-		local targets = (cat == "Pet") and BuildPetVariants(baseName) or { baseName }
-
-		for _, targetName in ipairs(targets) do
-			local itemObj = {
-				name = targetName,
-				category = cat,
-				rap = (known and known.rap) or 0,
-				id = known and known.id or nil,
-			}
-			local ok, msg = self:AddItem(itemObj, cat, customMaxPrice, customPercent, true)
-			if ok then
-				addedCount += 1
-			else
-				lastErr = msg
-			end
-		end
-	end
-
-	if addedCount > 0 then
-		CommitFilters(false)
-		RebuildFilterList()
-		return true, ("+" .. tostring(addedCount))
-	end
-	return false, lastErr
 end
 
 function MarketUI:RefreshSearch()
@@ -3416,8 +3428,8 @@ function MarketUI:RefreshSearch()
 
 		local add = Btn(strip, inList and "В списке" or "Добавить", {Size = UDim2.fromOffset(84, 22), TextSize = 11, LayoutOrder = 2, BackgroundColor3 = Theme.accent}, nil)
 		Track(add.MouseButton1Click:Connect(function()
-			local ok, message = self:AddBulkItems(item.name, self.SelectedCat, self.CustomMaxPrice, self.CustomPercent)
-			add.Text = ok and ("Добавл. " .. tostring(message)) or tostring(message)
+			local ok, message = self:AddItem(item, self.SelectedCat, self.CustomMaxPrice, self.CustomPercent)
+			add.Text = ok and "Добавлено" or message
 			if ok then task.delay(0.8, function() if add.Parent then self:RefreshSearch() end end) end
 		end))
 	end
@@ -3992,12 +4004,13 @@ local function IsBoothData(t)
 	local okP, pl = pcall(rawget, t, "Player")
 	local okPid, pid = pcall(rawget, t, "PlayerID")
 	local okOwn, own = pcall(rawget, t, "Owner")
-	return (okP and pl ~= nil) or (okPid and type(pid) == "number") or (okOwn and own ~= nil)
+	local okUid, uid = pcall(rawget, t, "UserId")
+	return (okP and pl ~= nil) or (okPid and type(pid) == "number") or (okOwn and own ~= nil) or (okUid and type(uid) == "number")
 end
 
 local function OwnerOf(b)
 	if type(b) ~= "table" then return nil end
-	local pid = rawget(b, "PlayerID") or rawget(b, "Owner")
+	local pid = rawget(b, "PlayerID") or rawget(b, "Owner") or rawget(b, "UserId")
 	if type(pid) == "number" then
 		return pid, Players:GetPlayerByUserId(pid)
 	end
@@ -4019,7 +4032,7 @@ local function GetUpvalSources()
 	if UpvalSources then return UpvalSources end
 	local sources, seen = {}, {}
 	local function walk(fn, depth)
-		if depth > 3 or type(fn) ~= "function" or seen[fn] or not getUpvals then return end
+		if depth > 4 or type(fn) ~= "function" or seen[fn] or not getUpvals then return end
 		seen[fn] = true
 		local ok, ups = pcall(getUpvals, fn)
 		if ok and type(ups) == "table" then
@@ -4042,7 +4055,6 @@ local function GetUpvalSources()
 	return sources
 end
 
-local lastGcScan = 0
 local function CollectBooths()
 	local out, seen = {}, {}
 	local function add(t)
@@ -4056,13 +4068,30 @@ local function CollectBooths()
 		add(src)
 		pcall(function()
 			for _, v in next, src do
-				if type(v) == "table" then add(v) end
+				if type(v) == "table" then
+					add(v)
+					for _, sub in next, v do
+						if type(sub) == "table" then add(sub) end
+					end
+				end
 			end
 		end)
 	end
-	-- Вызов getgc(true) сильно грузит память и может вызывать вылеты; делаем редкий резервный скан
-	if #out == 0 and type(getgc) == "function" and (os.clock() - lastGcScan) >= 25 then
-		lastGcScan = os.clock()
+	if #out == 0 and type(BoothCmds) == "table" then
+		for _, fnName in ipairs({"GetAllBooths", "GetBooths", "Get"}) do
+			local fn = rawget(BoothCmds, fnName)
+			if type(fn) == "function" then
+				local ok, res = pcall(fn)
+				if ok and type(res) == "table" then
+					add(res)
+					for _, v in next, res do
+						if type(v) == "table" then add(v) end
+					end
+				end
+			end
+		end
+	end
+	if #out == 0 and type(getgc) == "function" then
 		local okGc, gcList = pcall(getgc, true)
 		if okGc and type(gcList) == "table" then
 			for _, obj in ipairs(gcList) do
