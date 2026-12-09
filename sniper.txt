@@ -1,5 +1,5 @@
 -- ============================================================================
--- PS99 SNIPER v2.4 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v2.4 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT / HOP)
 -- ============================================================================
 local SCRIPT_VERSION = "v2.4 Lite"
 local PLAZA_PLACE_ID = 15502339080
@@ -1016,6 +1016,9 @@ end
 -- ============================================================================
 -- АВТОИНЖЕКТ (REAL / EXECUTOR QUEUE) + СМЕНА СЕРВЕРА
 -- ============================================================================
+local HOP_MEMORY_FILE = "ps99_visited_jobs_v24.json"
+local HOP_VISIT_TTL = 2400 -- 40 минут не возвращаться на тот же сервер
+
 local function GetQueueFunctions()
 	local list = {}
 	local seen = {}
@@ -1139,15 +1142,66 @@ if TeleportService and not env.SNIPER_TP_HOOKED and type(hookfunction) == "funct
 	end)
 end
 
-env.SNIPER_VISITED_JOBS = type(env.SNIPER_VISITED_JOBS) == "table" and env.SNIPER_VISITED_JOBS or {}
+local function LoadVisitedStore()
+	local store = (type(env.SNIPER_VISITED_JOBS) == "table" and env.SNIPER_VISITED_JOBS) or {}
+	local disk = ReadJsonFile(HOP_MEMORY_FILE)
+	if type(disk) == "table" then
+		for jid, expAt in pairs(disk) do
+			if type(jid) == "string" and jid ~= "" and type(expAt) == "number" then
+				local cur = tonumber(store[jid]) or 0
+				if expAt > cur then
+					store[jid] = expAt
+				end
+			end
+		end
+	end
+	env.SNIPER_VISITED_JOBS = store
+	return store
+end
+
+local lastHopSaveClock = 0
+local function SaveVisitedStore(force)
+	local nowClk = os.clock()
+	if not force and (nowClk - lastHopSaveClock) < 2 then return end
+	lastHopSaveClock = nowClk
+	local store = env.SNIPER_VISITED_JOBS
+	if type(store) == "table" then
+		WriteJsonFile(HOP_MEMORY_FILE, store)
+	end
+end
+
+local function MarkJobCooldown(jid, ttlSec)
+	if type(jid) ~= "string" or jid == "" then return end
+	local store = LoadVisitedStore()
+	local untilTs = os.time() + (tonumber(ttlSec) or HOP_VISIT_TTL)
+	if (tonumber(store[jid]) or 0) < untilTs then
+		store[jid] = untilTs
+	end
+	SaveVisitedStore(false)
+end
+
+local function IsJobCoolingDown(jid)
+	if type(jid) ~= "string" or jid == "" then return false end
+	local store = LoadVisitedStore()
+	local expAt = tonumber(store[jid])
+	if not expAt then return false end
+	if expAt <= os.time() then
+		store[jid] = nil
+		return false
+	end
+	return true
+end
+
 if type(game.JobId) == "string" and game.JobId ~= "" then
-	env.SNIPER_VISITED_JOBS[game.JobId] = os.clock()
+	MarkJobCooldown(game.JobId, HOP_VISIT_TTL)
+	SaveVisitedStore(true)
 end
 
 local Hopper = { lastJob = nil, failStreak = 0 }
 
 function Hopper.Score(item)
-	return (item.playing or 0) * 1.6 + (item.free or 0)
+	-- Небольшой случайный шум убирает зацикливание на одних и тех же топах
+	return (item.playing or 0) * 1.2 + (item.free or 0) * 1.4 + math.random(0, 12)
 end
 
 function Hopper.FetchPage(sortOrder, cursor)
@@ -1183,18 +1237,20 @@ function Hopper.FetchPage(sortOrder, cursor)
 end
 
 function Hopper.PickJobId()
-	local visited = env.SNIPER_VISITED_JOBS
-	local now = os.clock()
-	for jid, ts in pairs(visited) do
-		if type(ts) == "number" and (now - ts) > 1500 then
-			visited[jid] = nil
+	local store = LoadVisitedStore()
+	local nowUnix = os.time()
+	for jid, expAt in pairs(store) do
+		if type(expAt) ~= "number" or expAt <= nowUnix then
+			store[jid] = nil
 		end
 	end
 
 	local freshGood, freshAny, fallbackGood = {}, {}, {}
-	for _, order in ipairs({ "Desc", "Asc" }) do
+	local orders = (math.random(1, 2) == 1) and { "Desc", "Asc" } or { "Asc", "Desc" }
+
+	for _, order in ipairs(orders) do
 		local cursor = ""
-		for _ = 1, 3 do
+		for _ = 1, 4 do
 			local page = Hopper.FetchPage(order, cursor)
 			if not page or type(page.data) ~= "table" then break end
 
@@ -1206,26 +1262,26 @@ function Hopper.PickJobId()
 					local free = maxPlayers - playing
 					if free > 0 then
 						local item = { id = jid, playing = playing, free = free }
-						if not visited[jid] then
+						if not IsJobCoolingDown(jid) then
 							table.insert(freshAny, item)
-							if free >= 2 and playing >= 4 then
+							if free >= 2 and playing >= 3 then
 								table.insert(freshGood, item)
 							end
-						elseif free >= 2 and playing >= 4 then
+						elseif free >= 2 and playing >= 3 then
 							table.insert(fallbackGood, item)
 						end
 					end
 				end
 			end
 
-			if #freshGood >= 12 then break end
+			if #freshGood >= 24 then break end
 			if type(page.nextPageCursor) == "string" and page.nextPageCursor ~= "" then
 				cursor = page.nextPageCursor
 			else
 				break
 			end
 		end
-		if #freshGood >= 6 then break end
+		if #freshGood >= 14 then break end
 	end
 
 	local function byScore(a, b) return Hopper.Score(a) > Hopper.Score(b) end
@@ -1233,21 +1289,25 @@ function Hopper.PickJobId()
 	table.sort(freshAny, byScore)
 	table.sort(fallbackGood, byScore)
 
+	-- Не стираем весь кэш разом: сначала берём свежие, при нехватке — старейшие по сроку истечения
 	local pool = (#freshGood > 0 and freshGood) or (#freshAny > 0 and freshAny) or nil
-	if not pool then
-		ClearTable(visited)
-		if type(game.JobId) == "string" and game.JobId ~= "" then
-			visited[game.JobId] = os.clock()
-		end
-		pool = (#fallbackGood > 0 and fallbackGood) or nil
+	if not pool and #fallbackGood > 0 then
+		-- Сортируем fallback по наименьшему оставшемуся времени кулдауна
+		table.sort(fallbackGood, function(a, b)
+			return (tonumber(store[a.id]) or 0) < (tonumber(store[b.id]) or 0)
+		end)
+		pool = fallbackGood
 	end
 
 	if pool and #pool > 0 then
-		local picked = pool[math.random(math.min(#pool, 8))]
-		visited[picked.id] = os.clock()
+		local topSlice = math.min(#pool, 16)
+		local picked = pool[math.random(topSlice)]
+		MarkJobCooldown(picked.id, HOP_VISIT_TTL)
+		SaveVisitedStore(true)
 		Hopper.lastJob = picked.id
 		return picked.id
 	end
+
 	Hopper.lastJob = nil
 	return nil
 end
@@ -1298,7 +1358,9 @@ if TeleportService and TeleportService.TeleportInitFailed then
 			HopElapsed = 0
 			Hopper.failStreak = math.min((Hopper.failStreak or 0) + 1, 8)
 			if Hopper.lastJob then
-				env.SNIPER_VISITED_JOBS[Hopper.lastJob] = os.clock() + 1500
+				-- Неудачный JobId баним дольше (на 2 часа), чтобы не возвращаться к нему
+				MarkJobCooldown(Hopper.lastJob, 7200)
+				SaveVisitedStore(true)
 				Hopper.lastJob = nil
 			end
 			ArmNextServerLaunch(true)
