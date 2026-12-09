@@ -1,5 +1,5 @@
 -- ============================================================================
--- PS99 SNIPER v2.4 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
+-- PS99 SNIPER v2.4 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT GOP)
 -- ============================================================================
 local SCRIPT_VERSION = "v2.4 Lite"
 local PLAZA_PLACE_ID = 15502339080
@@ -1014,394 +1014,184 @@ local function AttachDrag(handle, targetWindow)
 end
 
 -- ============================================================================
--- АВТОИНЖЕКТ (REAL / EXECUTOR QUEUE) + СМЕНА СЕРВЕРА
+-- СМЕНА СЕРВЕРА (АНТИ-ПОВТОР + ПОРОГ ДО 8 СВОБОДНЫХ СЛОТОВ)
 -- ============================================================================
-local HOP_MEMORY_FILE = "ps99_visited_jobs_v24.json"
-local HOP_VISIT_TTL = 2400 -- 40 минут не возвращаться на тот же сервер
-local HOP_TIMEOUT_SEC = 10 -- макс. время ожидания телепорта до сброса флага
+local HOP_MEMORY_FILE = "ps99_visited_jobs.json"
+local HOP_TTL = 2400 -- 40 минут не возвращаться на тот же JobId
 
-local function GetQueueFunctions()
-	local list = {}
-	local seen = {}
-	local function addFn(fn)
-		if type(fn) == "function" and not seen[fn] then
-			seen[fn] = true
-			list[#list + 1] = fn
-		end
-	end
+local function QueueScriptForNextServer()
+	local qFn = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)
+	if type(qFn) ~= "function" then return end
 
-	addFn(queue_on_teleport)
-	addFn(queueonteleport)
-	addFn(env.queue_on_teleport)
-	addFn(env.queueonteleport)
-	if type(syn) == "table" then
-		addFn(syn.queue_on_teleport)
-		addFn(syn.queueonteleport)
-	end
-	if type(fluxus) == "table" then
-		addFn(fluxus.queue_on_teleport)
-	end
-	if type(krnl) == "table" then
-		addFn(krnl.queue_on_teleport)
-	end
-	if type(real) == "table" then
-		addFn(real.queue_on_teleport)
-		addFn(real.queueonteleport)
-	end
-	if type(env.real) == "table" then
-		addFn(env.real.queue_on_teleport)
-		addFn(env.real.queueonteleport)
-	end
-	return list
+	local src = (type(CaptureCurrentSource) == "function" and CaptureCurrentSource()) or nil
+	if type(src) == "string" and #src > 50 then
+		pcall(qFn, string.format([[
+if not getgenv().SNIPER_HOP_LOADED then
+	getgenv().SNIPER_HOP_LOADED = true
+	local fn = loadstring(%q)
+	getgenv().SNIPER_HOP_LOADED = false
+	if type(fn) == "function" then fn() end
 end
-
-local function BuildAutoInjectPayload()
-	local src = CaptureCurrentSource()
-	if type(src) == "string" and #src > 100 then
-		return string.format([[
-local g = (type(getgenv) == "function" and getgenv()) or (type(shared) == "table" and shared) or _G
-if g.SNIPER_LITE_BOOTING then return end
-g.SNIPER_LITE_BOOTING = true
-local payload = %q
-g.SNIPER_LITE_SOURCE = payload
-local fn, err = loadstring(payload)
-g.SNIPER_LITE_BOOTING = false
-if type(fn) == "function" then
-	fn()
-else
-	warn("[SNIPER AUTO-INJECT] loadstring error:", tostring(err))
-end
-]], src)
-	end
-
-	return [[
-local g = (type(getgenv) == "function" and getgenv()) or (type(shared) == "table" and shared) or _G
-if g.SNIPER_LITE_BOOTING then return end
-g.SNIPER_LITE_BOOTING = true
-if type(g.SNIPER_LITE_SOURCE) == "string" and #g.SNIPER_LITE_SOURCE > 100 then
-	local fn, err = loadstring(g.SNIPER_LITE_SOURCE)
-	g.SNIPER_LITE_BOOTING = false
-	if type(fn) == "function" then
-		fn()
-	else
-		warn("[SNIPER AUTO-INJECT] cached loadstring error:", tostring(err))
-	end
-else
-	g.SNIPER_LITE_BOOTING = false
-end
-]]
-end
-
-local lastArmedClock = 0
-local function ArmNextServerLaunch(force)
-	local now = os.clock()
-	if not force and (now - lastArmedClock) < 0.35 then
-		return
-	end
-	lastArmedClock = now
-	local payload = BuildAutoInjectPayload()
-	if type(payload) ~= "string" or #payload < 30 then return end
-	local queues = GetQueueFunctions()
-	for _, qFn in ipairs(queues) do
-		pcall(qFn, payload)
+]], src))
 	end
 end
 
-ArmNextServerLaunch(true)
-
-if LocalPlayer and LocalPlayer.OnTeleport then
-	Track(LocalPlayer.OnTeleport:Connect(function(tpState)
-		if tpState == Enum.TeleportState.Started or tpState == Enum.TeleportState.InProgress or tpState == Enum.TeleportState.WaitingForServer then
-			ArmNextServerLaunch(true)
-		elseif tpState == Enum.TeleportState.Failed then
-			-- Сбрасываем зависший статус при неудачном телепорте
-			Teleporting = false
-			HopElapsed = 0
-			SetStatus("Сбой телепорта, повтор...")
-			pcall(RefreshUI)
-		end
-	end))
-end
-
-if TeleportService and not env.SNIPER_TP_HOOKED and type(hookfunction) == "function" then
-	env.SNIPER_TP_HOOKED = true
-	pcall(function()
-		local oldTp = TeleportService.Teleport
-		if type(oldTp) == "function" then
-			hookfunction(oldTp, newcclosure(function(self, ...)
-				if self == TeleportService then
-					pcall(ArmNextServerLaunch, true)
-				end
-				return oldTp(self, ...)
-			end))
-		end
-	end)
-	pcall(function()
-		local oldTpInst = TeleportService.TeleportToPlaceInstance
-		if type(oldTpInst) == "function" then
-			hookfunction(oldTpInst, newcclosure(function(self, ...)
-				if self == TeleportService then
-					pcall(ArmNextServerLaunch, true)
-				end
-				return oldTpInst(self, ...)
-			end))
-		end
-	end)
-end
-
-local function LoadVisitedStore()
-	local store = (type(env.SNIPER_VISITED_JOBS) == "table" and env.SNIPER_VISITED_JOBS) or {}
-	local disk = ReadJsonFile(HOP_MEMORY_FILE)
-	if type(disk) == "table" then
-		for jid, expAt in pairs(disk) do
-			if type(jid) == "string" and jid ~= "" and type(expAt) == "number" then
-				local cur = tonumber(store[jid]) or 0
-				if expAt > cur then
-					store[jid] = expAt
+local function GetVisitedMap()
+	local map = (type(getgenv) == "function" and getgenv().SNIPER_VISITED) or {}
+	if type(ReadJsonFile) == "function" then
+		local disk = ReadJsonFile(HOP_MEMORY_FILE)
+		if type(disk) == "table" then
+			for k, v in pairs(disk) do
+				if type(k) == "string" and type(v) == "number" and v > (map[k] or 0) then
+					map[k] = v
 				end
 			end
 		end
 	end
-	env.SNIPER_VISITED_JOBS = store
-	return store
+	if type(getgenv) == "function" then
+		getgenv().SNIPER_VISITED = map
+	end
+	return map
 end
 
-local lastHopSaveClock = 0
-local function SaveVisitedStore(force)
-	local nowClk = os.clock()
-	if not force and (nowClk - lastHopSaveClock) < 2 then return end
-	lastHopSaveClock = nowClk
-	local store = env.SNIPER_VISITED_JOBS
-	if type(store) == "table" then
-		WriteJsonFile(HOP_MEMORY_FILE, store)
+local function SaveVisitedMap(map)
+	if type(WriteJsonFile) == "function" then
+		pcall(WriteJsonFile, HOP_MEMORY_FILE, map)
 	end
 end
 
-local function MarkJobCooldown(jid, ttlSec)
-	if type(jid) ~= "string" or jid == "" then return end
-	local store = LoadVisitedStore()
-	local untilTs = os.time() + (tonumber(ttlSec) or HOP_VISIT_TTL)
-	if (tonumber(store[jid]) or 0) < untilTs then
-		store[jid] = untilTs
+local function RememberJob(jobId)
+	if type(jobId) ~= "string" or jobId == "" then return end
+	local map = GetVisitedMap()
+	local now = os.time()
+	for k, expAt in pairs(map) do
+		if type(expAt) ~= "number" or expAt <= now then
+			map[k] = nil
+		end
 	end
-	SaveVisitedStore(false)
-end
-
-local function IsJobCoolingDown(jid)
-	if type(jid) ~= "string" or jid == "" then return false end
-	local store = LoadVisitedStore()
-	local expAt = tonumber(store[jid])
-	if not expAt then return false end
-	if expAt <= os.time() then
-		store[jid] = nil
-		return false
-	end
-	return true
+	map[jobId] = now + HOP_TTL
+	SaveVisitedMap(map)
 end
 
 if type(game.JobId) == "string" and game.JobId ~= "" then
-	MarkJobCooldown(game.JobId, HOP_VISIT_TTL)
-	SaveVisitedStore(true)
+	RememberJob(game.JobId)
 end
 
-local Hopper = { lastJob = nil, failStreak = 0 }
+local function PickTargetServer()
+	local map = GetVisitedMap()
+	local now = os.time()
+	local upTo8Fresh = {}
+	local otherFresh = {}
+	local fallbackOld = {}
 
-function Hopper.Score(item)
-	return (item.playing or 0) * 1.2 + (item.free or 0) * 1.4 + math.random(0, 12)
-end
-
-function Hopper.FetchPage(sortOrder, cursor)
 	local url = string.format(
-		"https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=%s&limit=100%s",
-		PLAZA_PLACE_ID,
-		sortOrder,
-		(cursor and cursor ~= "") and ("&cursor=" .. HttpService:UrlEncode(cursor)) or ""
+		"https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Desc&limit=100",
+		PLAZA_PLACE_ID
 	)
+
+	local raw
 	local req = (syn and syn.request) or http_request or request or (http and http.request)
-	local raw = nil
 	if type(req) == "function" then
-		local ok, resp = pcall(function()
-			-- Таймаут запроса защищает от зависания на мёртвом сокете
-			return req({ Url = url, Method = "GET", Timeout = 4 })
-		end)
-		if ok and type(resp) == "table" and type(resp.Body) == "string" and #resp.Body > 0 then
-			raw = resp.Body
+		local ok, res = pcall(req, { Url = url, Method = "GET" })
+		if ok and type(res) == "table" and type(res.Body) == "string" then
+			raw = res.Body
 		end
 	end
 	if not raw and type(game.HttpGet) == "function" then
-		local ok, body = pcall(function()
-			return game:HttpGet(url)
-		end)
-		if ok and type(body) == "string" and #body > 0 then
+		local ok, body = pcall(game.HttpGet, game, url)
+		if ok and type(body) == "string" then
 			raw = body
 		end
 	end
 	if not raw then return nil end
-	local okDec, decoded = pcall(function()
-		return HttpService:JSONDecode(raw)
-	end)
-	return (okDec and type(decoded) == "table") and decoded or nil
-end
 
-function Hopper.PickJobId()
-	local store = LoadVisitedStore()
-	local nowUnix = os.time()
-	for jid, expAt in pairs(store) do
-		if type(expAt) ~= "number" or expAt <= nowUnix then
-			store[jid] = nil
-		end
+	local okDec, data = pcall(HttpService.JSONDecode, HttpService, raw)
+	if not okDec or type(data) ~= "table" or type(data.data) ~= "table" then
+		return nil
 	end
 
-	local freshGood, freshAny, fallbackGood = {}, {}, {}
-	local orders = (math.random(1, 2) == 1) and { "Desc", "Asc" } or { "Asc", "Desc" }
+	for _, srv in ipairs(data.data) do
+		local jid = type(srv) == "table" and srv.id or nil
+		if type(jid) == "string" and jid ~= "" and jid ~= game.JobId then
+			local playing = tonumber(srv.playing) or 0
+			local maxPlayers = tonumber(srv.maxPlayers) or 40
+			local free = maxPlayers - playing
+			local expAt = tonumber(map[jid]) or 0
+			local isFresh = (expAt <= now)
 
-	for _, order in ipairs(orders) do
-		local cursor = ""
-		for _ = 1, 2 do -- не более 2 страниц на направление, чтобы не тормозить хоп
-			local page = Hopper.FetchPage(order, cursor)
-			if not page or type(page.data) ~= "table" then break end
-
-			for _, srv in ipairs(page.data) do
-				local jid = type(srv) == "table" and srv.id or nil
-				if type(jid) == "string" and jid ~= "" and jid ~= game.JobId then
-					local playing = tonumber(srv.playing) or 0
-					local maxPlayers = tonumber(srv.maxPlayers) or 40
-					local free = maxPlayers - playing
-					if free > 0 then
-						local item = { id = jid, playing = playing, free = free }
-						if not IsJobCoolingDown(jid) then
-							table.insert(freshAny, item)
-							if free >= 2 and playing >= 3 then
-								table.insert(freshGood, item)
-							end
-						elseif free >= 2 and playing >= 3 then
-							table.insert(fallbackGood, item)
-						end
-					end
+			-- Берём серверы с 1+ свободным слотом, приоритет — до 8 свободных слотов
+			if free >= 1 and free <= 8 then
+				if isFresh then
+					table.insert(upTo8Fresh, jid)
+				else
+					table.insert(fallbackOld, { id = jid, expAt = expAt })
 				end
-			end
-
-			if #freshGood >= 16 then break end
-			if type(page.nextPageCursor) == "string" and page.nextPageCursor ~= "" then
-				cursor = page.nextPageCursor
-			else
-				break
+			elseif free > 8 and isFresh then
+				table.insert(otherFresh, jid)
 			end
 		end
-		if #freshGood >= 10 then break end
 	end
 
-	local function byScore(a, b) return Hopper.Score(a) > Hopper.Score(b) end
-	table.sort(freshGood, byScore)
-	table.sort(freshAny, byScore)
-	table.sort(fallbackGood, byScore)
-
-	local pool = (#freshGood > 0 and freshGood) or (#freshAny > 0 and freshAny) or nil
-	if not pool and #fallbackGood > 0 then
-		table.sort(fallbackGood, function(a, b)
-			return (tonumber(store[a.id]) or 0) < (tonumber(store[b.id]) or 0)
-		end)
-		pool = fallbackGood
+	if #upTo8Fresh > 0 then
+		return upTo8Fresh[math.random(#upTo8Fresh)]
 	end
-
-	if pool and #pool > 0 then
-		local topSlice = math.min(#pool, 16)
-		local picked = pool[math.random(topSlice)]
-		MarkJobCooldown(picked.id, HOP_VISIT_TTL)
-		SaveVisitedStore(true)
-		Hopper.lastJob = picked.id
-		return picked.id
+	if #otherFresh > 0 then
+		return otherFresh[math.random(#otherFresh)]
 	end
-
-	Hopper.lastJob = nil
+	if #fallbackOld > 0 then
+		table.sort(fallbackOld, function(a, b) return a.expAt < b.expAt end)
+		return fallbackOld[1].id
+	end
 	return nil
 end
 
-local function TeleportDirectPlaza(lp)
-	pcall(function()
-		TeleportService:Teleport(PLAZA_PLACE_ID, lp)
-	end)
-end
-
-local function ForceTeleportPlaza(allowJobId)
-	local lp = LocalPlayer or Players.LocalPlayer
-	if not lp then return end
-	ArmNextServerLaunch(true)
-
-	if allowJobId ~= false then
-		local targetJob = Hopper.PickJobId()
-		if targetJob then
-			slog("Хоп на JobId:", targetJob)
-			local ok = pcall(function()
-				TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, targetJob, lp)
-			end)
-			if ok then
-				-- Если конкретный JobId не пустил без TeleportInitFailed, через 5с пробуем обычный телепорт в Plaza
-				task.delay(5, function()
-					if Alive and Teleporting and game.JobId == targetJob then
-						slog("JobId не сработал, фоллбэк на PlaceId:", PLAZA_PLACE_ID)
-						TeleportDirectPlaza(lp)
-					end
-				end)
-				return
-			end
-		end
-	end
-
-	TeleportDirectPlaza(lp)
-end
-
-local hopSeq = 0
 local function DoServerHop()
 	if not Alive or Teleporting then return end
-	hopSeq += 1
-	local mySeq = hopSeq
+	local lp = LocalPlayer or Players.LocalPlayer
+	if not lp then return end
 
 	Busy = false
 	BusySince = 0
 	Teleporting = true
 	HopElapsed = 0
-	ClearTable(Attempted)
-	SaveNow()
-	ArmNextServerLaunch(true)
+	if type(ClearTable) == "function" and Attempted then ClearTable(Attempted) end
+	if type(SaveNow) == "function" then pcall(SaveNow) end
+	QueueScriptForNextServer()
 	SetStatus("Смена сервера...")
-	slog("Хоп на PlaceId:", PLAZA_PLACE_ID)
 
-	-- Запускаем подбор сервера и телепорт в отдельном потоке, чтобы не блокировать кадры
 	task.spawn(function()
-		if not Alive or mySeq ~= hopSeq then return end
-		ForceTeleportPlaza((Hopper.failStreak or 0) < 3)
+		local targetJob = PickTargetServer()
+		if targetJob then
+			RememberJob(targetJob)
+			local ok = pcall(function()
+				TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, targetJob, lp)
+			end)
+			if ok then return end
+		end
+		-- Если список пуст или телепорт по JobId не прошёл — обычный вход в Plaza
+		pcall(function()
+			TeleportService:Teleport(PLAZA_PLACE_ID, lp)
+		end)
 	end)
 
-	task.delay(HOP_TIMEOUT_SEC, function()
-		if Alive and Teleporting and mySeq == hopSeq then
+	task.delay(8, function()
+		if Alive and Teleporting then
 			Teleporting = false
 			HopElapsed = 0
-			SetStatus("Ожидание смены сервера...")
-			pcall(RefreshUI)
 		end
 	end)
 end
 
 if TeleportService and TeleportService.TeleportInitFailed then
-	Track(TeleportService.TeleportInitFailed:Connect(function(player, result)
+	Track(TeleportService.TeleportInitFailed:Connect(function(player)
 		local lp = LocalPlayer or Players.LocalPlayer
 		if lp and player == lp then
-			hopSeq += 1
 			Teleporting = false
 			HopElapsed = 0
-			Hopper.failStreak = math.min((Hopper.failStreak or 0) + 1, 8)
-			if Hopper.lastJob then
-				MarkJobCooldown(Hopper.lastJob, 7200)
-				SaveVisitedStore(true)
-				Hopper.lastJob = nil
-			end
-			ArmNextServerLaunch(true)
-			SetStatus("Телепорт отклонён (" .. tostring(result) .. "), ретрай...")
-			local backoff = math.min(2.5 + Hopper.failStreak * 1.5, 10)
-			task.delay(backoff, function()
-				if Alive and State.autoHop and not Teleporting then
-					task.spawn(DoServerHop)
+			QueueScriptForNextServer()
+			task.delay(2, function()
+				if Alive and State and State.autoHop and not Teleporting then
+					DoServerHop()
 				end
 			end)
 		end
