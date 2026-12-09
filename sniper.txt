@@ -1,5 +1,5 @@
 -- ============================================================================
--- PS99 SNIPER v2.4 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT GOP)
+-- PS99 SNIPER v2.4 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
 local SCRIPT_VERSION = "v2.4 Lite"
 local PLAZA_PLACE_ID = 15502339080
@@ -3992,13 +3992,12 @@ local function IsBoothData(t)
 	local okP, pl = pcall(rawget, t, "Player")
 	local okPid, pid = pcall(rawget, t, "PlayerID")
 	local okOwn, own = pcall(rawget, t, "Owner")
-	local okUid, uid = pcall(rawget, t, "UserId")
-	return (okP and pl ~= nil) or (okPid and type(pid) == "number") or (okOwn and own ~= nil) or (okUid and type(uid) == "number")
+	return (okP and pl ~= nil) or (okPid and type(pid) == "number") or (okOwn and own ~= nil)
 end
 
 local function OwnerOf(b)
 	if type(b) ~= "table" then return nil end
-	local pid = rawget(b, "PlayerID") or rawget(b, "Owner") or rawget(b, "UserId")
+	local pid = rawget(b, "PlayerID") or rawget(b, "Owner")
 	if type(pid) == "number" then
 		return pid, Players:GetPlayerByUserId(pid)
 	end
@@ -4020,7 +4019,7 @@ local function GetUpvalSources()
 	if UpvalSources then return UpvalSources end
 	local sources, seen = {}, {}
 	local function walk(fn, depth)
-		if depth > 4 or type(fn) ~= "function" or seen[fn] or not getUpvals then return end
+		if depth > 3 or type(fn) ~= "function" or seen[fn] or not getUpvals then return end
 		seen[fn] = true
 		local ok, ups = pcall(getUpvals, fn)
 		if ok and type(ups) == "table" then
@@ -4043,6 +4042,7 @@ local function GetUpvalSources()
 	return sources
 end
 
+local lastGcScan = 0
 local function CollectBooths()
 	local out, seen = {}, {}
 	local function add(t)
@@ -4056,30 +4056,13 @@ local function CollectBooths()
 		add(src)
 		pcall(function()
 			for _, v in next, src do
-				if type(v) == "table" then
-					add(v)
-					for _, sub in next, v do
-						if type(sub) == "table" then add(sub) end
-					end
-				end
+				if type(v) == "table" then add(v) end
 			end
 		end)
 	end
-	if #out == 0 and type(BoothCmds) == "table" then
-		for _, fnName in ipairs({"GetAllBooths", "GetBooths", "Get"}) do
-			local fn = rawget(BoothCmds, fnName)
-			if type(fn) == "function" then
-				local ok, res = pcall(fn)
-				if ok and type(res) == "table" then
-					add(res)
-					for _, v in next, res do
-						if type(v) == "table" then add(v) end
-					end
-				end
-			end
-		end
-	end
-	if #out == 0 and type(getgc) == "function" then
+	-- Вызов getgc(true) сильно грузит память и может вызывать вылеты; делаем редкий резервный скан
+	if #out == 0 and type(getgc) == "function" and (os.clock() - lastGcScan) >= 25 then
+		lastGcScan = os.clock()
 		local okGc, gcList = pcall(getgc, true)
 		if okGc and type(gcList) == "table" then
 			for _, obj in ipairs(gcList) do
