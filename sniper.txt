@@ -1,5 +1,5 @@
 -- ============================================================================
--- PS99 SNIPER v2.4 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT / HOP)
+-- PS99 SNIPER v2.4 Lite (SHARED SAVES, SAFE LUAU / EXECUTOR COMPAT)
 -- ============================================================================
 local SCRIPT_VERSION = "v2.4 Lite"
 local PLAZA_PLACE_ID = 15502339080
@@ -1018,6 +1018,7 @@ end
 -- ============================================================================
 local HOP_MEMORY_FILE = "ps99_visited_jobs_v24.json"
 local HOP_VISIT_TTL = 2400 -- 40 минут не возвращаться на тот же сервер
+local HOP_TIMEOUT_SEC = 10 -- макс. время ожидания телепорта до сброса флага
 
 local function GetQueueFunctions()
 	local list = {}
@@ -1112,6 +1113,12 @@ if LocalPlayer and LocalPlayer.OnTeleport then
 	Track(LocalPlayer.OnTeleport:Connect(function(tpState)
 		if tpState == Enum.TeleportState.Started or tpState == Enum.TeleportState.InProgress or tpState == Enum.TeleportState.WaitingForServer then
 			ArmNextServerLaunch(true)
+		elseif tpState == Enum.TeleportState.Failed then
+			-- Сбрасываем зависший статус при неудачном телепорте
+			Teleporting = false
+			HopElapsed = 0
+			SetStatus("Сбой телепорта, повтор...")
+			pcall(RefreshUI)
 		end
 	end))
 end
@@ -1200,7 +1207,6 @@ end
 local Hopper = { lastJob = nil, failStreak = 0 }
 
 function Hopper.Score(item)
-	-- Небольшой случайный шум убирает зацикливание на одних и тех же топах
 	return (item.playing or 0) * 1.2 + (item.free or 0) * 1.4 + math.random(0, 12)
 end
 
@@ -1215,7 +1221,8 @@ function Hopper.FetchPage(sortOrder, cursor)
 	local raw = nil
 	if type(req) == "function" then
 		local ok, resp = pcall(function()
-			return req({ Url = url, Method = "GET" })
+			-- Таймаут запроса защищает от зависания на мёртвом сокете
+			return req({ Url = url, Method = "GET", Timeout = 4 })
 		end)
 		if ok and type(resp) == "table" and type(resp.Body) == "string" and #resp.Body > 0 then
 			raw = resp.Body
@@ -1250,7 +1257,7 @@ function Hopper.PickJobId()
 
 	for _, order in ipairs(orders) do
 		local cursor = ""
-		for _ = 1, 4 do
+		for _ = 1, 2 do -- не более 2 страниц на направление, чтобы не тормозить хоп
 			local page = Hopper.FetchPage(order, cursor)
 			if not page or type(page.data) ~= "table" then break end
 
@@ -1274,14 +1281,14 @@ function Hopper.PickJobId()
 				end
 			end
 
-			if #freshGood >= 24 then break end
+			if #freshGood >= 16 then break end
 			if type(page.nextPageCursor) == "string" and page.nextPageCursor ~= "" then
 				cursor = page.nextPageCursor
 			else
 				break
 			end
 		end
-		if #freshGood >= 14 then break end
+		if #freshGood >= 10 then break end
 	end
 
 	local function byScore(a, b) return Hopper.Score(a) > Hopper.Score(b) end
@@ -1289,10 +1296,8 @@ function Hopper.PickJobId()
 	table.sort(freshAny, byScore)
 	table.sort(fallbackGood, byScore)
 
-	-- Не стираем весь кэш разом: сначала берём свежие, при нехватке — старейшие по сроку истечения
 	local pool = (#freshGood > 0 and freshGood) or (#freshAny > 0 and freshAny) or nil
 	if not pool and #fallbackGood > 0 then
-		-- Сортируем fallback по наименьшему оставшемуся времени кулдауна
 		table.sort(fallbackGood, function(a, b)
 			return (tonumber(store[a.id]) or 0) < (tonumber(store[b.id]) or 0)
 		end)
@@ -1312,25 +1317,46 @@ function Hopper.PickJobId()
 	return nil
 end
 
-local function ForceTeleportPlaza()
-	local lp = LocalPlayer or Players.LocalPlayer
-	if not lp then return end
-	ArmNextServerLaunch(true)
-	local targetJob = Hopper.PickJobId()
-	if targetJob then
-		slog("Хоп на JobId:", targetJob)
-		local ok = pcall(function()
-			TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, targetJob, lp)
-		end)
-		if ok then return end
-	end
+local function TeleportDirectPlaza(lp)
 	pcall(function()
 		TeleportService:Teleport(PLAZA_PLACE_ID, lp)
 	end)
 end
 
+local function ForceTeleportPlaza(allowJobId)
+	local lp = LocalPlayer or Players.LocalPlayer
+	if not lp then return end
+	ArmNextServerLaunch(true)
+
+	if allowJobId ~= false then
+		local targetJob = Hopper.PickJobId()
+		if targetJob then
+			slog("Хоп на JobId:", targetJob)
+			local ok = pcall(function()
+				TeleportService:TeleportToPlaceInstance(PLAZA_PLACE_ID, targetJob, lp)
+			end)
+			if ok then
+				-- Если конкретный JobId не пустил без TeleportInitFailed, через 5с пробуем обычный телепорт в Plaza
+				task.delay(5, function()
+					if Alive and Teleporting and game.JobId == targetJob then
+						slog("JobId не сработал, фоллбэк на PlaceId:", PLAZA_PLACE_ID)
+						TeleportDirectPlaza(lp)
+					end
+				end)
+				return
+			end
+		end
+	end
+
+	TeleportDirectPlaza(lp)
+end
+
+local hopSeq = 0
 local function DoServerHop()
 	if not Alive or Teleporting then return end
+	hopSeq += 1
+	local mySeq = hopSeq
+
 	Busy = false
 	BusySince = 0
 	Teleporting = true
@@ -1340,10 +1366,17 @@ local function DoServerHop()
 	ArmNextServerLaunch(true)
 	SetStatus("Смена сервера...")
 	slog("Хоп на PlaceId:", PLAZA_PLACE_ID)
-	ForceTeleportPlaza()
-	task.delay(6, function()
-		if Alive and Teleporting then
+
+	-- Запускаем подбор сервера и телепорт в отдельном потоке, чтобы не блокировать кадры
+	task.spawn(function()
+		if not Alive or mySeq ~= hopSeq then return end
+		ForceTeleportPlaza((Hopper.failStreak or 0) < 3)
+	end)
+
+	task.delay(HOP_TIMEOUT_SEC, function()
+		if Alive and Teleporting and mySeq == hopSeq then
 			Teleporting = false
+			HopElapsed = 0
 			SetStatus("Ожидание смены сервера...")
 			pcall(RefreshUI)
 		end
@@ -1354,18 +1387,18 @@ if TeleportService and TeleportService.TeleportInitFailed then
 	Track(TeleportService.TeleportInitFailed:Connect(function(player, result)
 		local lp = LocalPlayer or Players.LocalPlayer
 		if lp and player == lp then
+			hopSeq += 1
 			Teleporting = false
 			HopElapsed = 0
 			Hopper.failStreak = math.min((Hopper.failStreak or 0) + 1, 8)
 			if Hopper.lastJob then
-				-- Неудачный JobId баним дольше (на 2 часа), чтобы не возвращаться к нему
 				MarkJobCooldown(Hopper.lastJob, 7200)
 				SaveVisitedStore(true)
 				Hopper.lastJob = nil
 			end
 			ArmNextServerLaunch(true)
-			SetStatus("Телепорт отклонён (" .. tostring(result) .. "), быстрый ретрай...")
-			local backoff = math.min(2.5 + Hopper.failStreak * 1.5, 12)
+			SetStatus("Телепорт отклонён (" .. tostring(result) .. "), ретрай...")
+			local backoff = math.min(2.5 + Hopper.failStreak * 1.5, 10)
 			task.delay(backoff, function()
 				if Alive and State.autoHop and not Teleporting then
 					task.spawn(DoServerHop)
